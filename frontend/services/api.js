@@ -172,14 +172,37 @@ export const sendNotification = async (data) => {
   return res.data;
 };
 
-export const getNotifications = async (userId) => {
-  const res = await api.get(`/notifications/${userId}`);
+export const getNotifications = async (userId, params = {}) => {
+  const res = await api.get(`/notifications/${userId}`, { params });
+  return res.data;
+};
+
+export const getNotificationById = async (notificationId) => {
+  const res = await api.get(`/notifications/details/${encodeURIComponent(notificationId)}`);
   return res.data;
 };
 
 export const markNotificationAsRead = async (notificationId) => {
   const res = await api.patch(`/notifications/${notificationId}/read`);
   return res.data;
+};
+
+export const markAllNotificationsAsRead = async () => {
+  const res = await api.patch('/notifications/read-all');
+  return res.data;
+};
+
+export const recordNotificationInteraction = async (notificationId, eventType, options = {}) => {
+  const res = await api.post(`/notifications/${encodeURIComponent(notificationId)}/interactions`, {
+    eventType,
+    ...options,
+  });
+  return res.data;
+};
+
+export const getBusinessNotificationAnalytics = async (companyId, days = 30) => {
+  const res = await api.get(`/notifications/analytics/companies/${encodeURIComponent(companyId)}`, { params: { days } });
+  return res.data?.data || null;
 };
 
 export const deleteNotificationApi = async (notificationId) => {
@@ -194,6 +217,11 @@ export const deleteNotificationApi = async (notificationId) => {
 export const createAppointment = async (data) => {
   const res = await api.post('/appointments', data);
   return res.data;
+};
+
+export const getPublicAppointmentPaymentOptions = async (companyId) => {
+  const res = await api.get(`/appointments/public/company/${companyId}/payment-options`);
+  return res.data?.paymentOptions || { stripe: false, paypal: false };
 };
 
 export const getAppointmentById = async (id) => {
@@ -214,6 +242,11 @@ export const getAppointmentAppreciations = async (id) => {
 export const submitAppointmentAppreciation = async (id, payload) => {
   const res = await api.post(`/appointments/${id}/appreciations`, payload);
   return res.data;
+};
+
+export const respondToAppointmentReview = async (appointmentId, appreciationId, businessResponse) => {
+  const res = await api.patch(`/appointments/${encodeURIComponent(appointmentId)}/appreciations/${encodeURIComponent(appreciationId)}/business-response`, { businessResponse });
+  return res.data?.data || null;
 };
 
 export const getAppointmentsByCompany = async (companyId) => {
@@ -320,6 +353,65 @@ export const createCompany = async (data) => {
   }
 };
 
+export const generateBusinessDraft = async ({ brief, language }) => {
+  const res = await api.post('/ai/business-draft', { brief, language });
+  return res.data?.data;
+};
+
+export const getBusinessInsights = async (companyId, language = 'fr') => {
+  const res = await api.get(`/ai/companies/${encodeURIComponent(companyId)}/insights`, { params: { language } });
+  return res.data?.data || null;
+};
+
+export const getAIActionProposals = async (companyId) => {
+  const res = await api.get(`/ai/companies/${encodeURIComponent(companyId)}/action-proposals`);
+  return Array.isArray(res.data?.data?.proposals) ? res.data.data.proposals : [];
+};
+
+export const createAIActionProposal = async (companyId, payload) => {
+  const res = await api.post(`/ai/companies/${encodeURIComponent(companyId)}/action-proposals`, { payload });
+  return res.data?.data?.proposal || null;
+};
+
+export const approveAIActionProposal = async (companyId, proposalId, payloadHash) => {
+  const res = await api.post(`/ai/companies/${encodeURIComponent(companyId)}/action-proposals/${encodeURIComponent(proposalId)}/approve`, { payloadHash });
+  return res.data?.data || null;
+};
+
+export const rejectAIActionProposal = async (companyId, proposalId, payloadHash) => {
+  const res = await api.post(`/ai/companies/${encodeURIComponent(companyId)}/action-proposals/${encodeURIComponent(proposalId)}/reject`, { payloadHash });
+  return res.data?.data || null;
+};
+
+export const askBusinessAssistant = async ({ companyId, message, conversationId, messages, language }) => {
+  const res = await api.post(`/ai/companies/${encodeURIComponent(companyId)}/chat`, {
+    ...(message !== undefined ? { message } : { messages }),
+    ...(conversationId ? { conversationId } : {}),
+    language,
+  });
+  return res.data?.data || { answer: '', conversationId: null };
+};
+
+export const getBusinessAssistantConversations = async (companyId) => {
+  const res = await api.get(`/ai/companies/${encodeURIComponent(companyId)}/conversations`);
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const getBusinessAssistantConversation = async (companyId, conversationId) => {
+  const res = await api.get(`/ai/companies/${encodeURIComponent(companyId)}/conversations/${encodeURIComponent(conversationId)}`);
+  return res.data?.data || null;
+};
+
+export const deleteBusinessAssistantConversation = async (companyId, conversationId) => {
+  const res = await api.delete(`/ai/companies/${encodeURIComponent(companyId)}/conversations/${encodeURIComponent(conversationId)}`);
+  return Boolean(res.data?.success);
+};
+
+export const askPublicCompanyAssistant = async ({ companyId, messages, language }) => {
+  const res = await api.post(`/ai/public/companies/${encodeURIComponent(companyId)}/chat`, { messages, language });
+  return String(res.data?.data?.answer || '');
+};
+
 export const getCompaniesByCategory = async (categoryId) => {
   const res = await api.get(`/companies/category/${categoryId}`);
   const rows = Array.isArray(res.data) ? res.data : [];
@@ -330,6 +422,42 @@ export const getAllCompanies = async () => {
   const res = await api.get('/companies', { params: { scope: 'all' } });
   const rows = Array.isArray(res.data?.data) ? res.data.data : [];
   return rows.filter(isCompanyPubliclyVisible);
+};
+
+export const getNearbyCompanies = async (coordinates) => {
+  const res = await api.get('/companies/nearby', { params: coordinates });
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const getRecommendedBusinesses = async (limit = 10, coordinates = null) => {
+  const res = await api.get('/recommendations/businesses', {
+    params: { limit, ...(coordinates || {}) },
+  });
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const recordCategorySearch = async (categoryId) => {
+  const res = await api.post('/recommendations/category-search', { categoryId: String(categoryId) });
+  return res.data;
+};
+
+export const checkNearbyBusinessProximity = async (latitude, longitude, businessId) => {
+  const res = await api.post('/recommendations/nearby-check', {
+    latitude,
+    longitude,
+    ...(businessId ? { businessId: String(businessId) } : {}),
+  });
+  return res.data?.data || { notified: 0 };
+};
+
+export const getNearbyBusinessGeofenceRegions = async () => {
+  const res = await api.get('/recommendations/nearby-regions');
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const getOwnedCompanies = async () => {
+  const res = await api.get('/companies', { params: { scope: 'owned', compact: '1' } });
+  return Array.isArray(res.data?.data) ? res.data.data : [];
 };
 
 const isValidCompanyId = (id) => {
@@ -345,6 +473,152 @@ export const getCompanyById = async (id) => {
   }
   const res = await api.get(`/companies/${id}`);
   return res.data;
+};
+
+export const getCompanyActivityFeed = async (id, params = {}) => {
+  const res = await api.get(`/business-activity/companies/${encodeURIComponent(id)}`, { params });
+  return res.data;
+};
+
+export const getPersonalizedBusinessFeed = async (limit = 20, coordinates = null) => {
+  const res = await api.get('/business-activity/feed/personalized', { params: { limit, ...(coordinates || {}) } });
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const getCompanyBusinessTimeline = async (id, params = {}) => {
+  const res = await api.get(`/business-activity/companies/${encodeURIComponent(id)}/timeline`, { params });
+  return res.data;
+};
+
+export const getBusinessPublicEvents = async (companyId) => {
+  const res = await api.get(`/business-events/public/company/${encodeURIComponent(companyId)}`);
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const getBusinessPublicEventDetail = async (eventId) => {
+  const res = await api.get(`/business-events/public/${encodeURIComponent(eventId)}`);
+  return res.data?.data || null;
+};
+
+export const getManageBusinessEvents = async (companyId) => {
+  const res = await api.get(`/business-events/company/${encodeURIComponent(companyId)}`);
+  return res.data;
+};
+
+export const createBusinessPublicEvent = async (companyId, input) => {
+  const res = await api.post(`/business-events/company/${encodeURIComponent(companyId)}`, input);
+  return res.data || null;
+};
+
+export const cancelBusinessPublicEvent = async (eventId) => {
+  const res = await api.patch(`/business-events/${encodeURIComponent(eventId)}/cancel`);
+  return res.data?.data || null;
+};
+
+export const uploadBusinessEventImage = async (companyId, asset) => {
+  const uri = String(asset?.uri || '');
+  if (!uri) throw new Error('Image URI is required.');
+  const formData = new FormData();
+  formData.append('media', {
+    uri,
+    name: asset?.fileName || uri.split('/').pop() || 'business-event.jpg',
+    type: asset?.mimeType || 'image/jpeg',
+  });
+  const res = await api.post(`/companies/${encodeURIComponent(companyId)}/upload-media`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  if (res.data?.resourceType !== 'image' || !res.data?.url) throw new Error('Upload did not return an image.');
+  return res.data.url;
+};
+
+export const recordBusinessPublicEventView = async (eventId) => {
+  const res = await api.post(`/business-events/${encodeURIComponent(eventId)}/view`);
+  return res.data;
+};
+
+export const getMyBusinessEventAttendance = async (companyId) => {
+  const res = await api.get(`/business-events/company/${encodeURIComponent(companyId)}/my-attendance`);
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const attendBusinessPublicEvent = async (eventId) => {
+  const res = await api.put(`/business-events/${encodeURIComponent(eventId)}/attendance`);
+  return res.data?.data || null;
+};
+
+export const cancelBusinessPublicEventAttendance = async (eventId) => {
+  const res = await api.delete(`/business-events/${encodeURIComponent(eventId)}/attendance`);
+  return res.data || null;
+};
+
+export const getBusinessEventAnalytics = async (id, days = 90) => {
+  const res = await api.get(`/business-activity/companies/${encodeURIComponent(id)}/analytics/events`, { params: { days } });
+  return res.data?.data || null;
+};
+
+export const getBusinessProductAnalytics = async (id, days = 90) => {
+  const res = await api.get(`/business-activity/companies/${encodeURIComponent(id)}/analytics/products`, { params: { days } });
+  return res.data?.data || null;
+};
+
+export const getBusinessServiceAnalytics = async (id, days = 90) => {
+  const res = await api.get(`/business-activity/companies/${encodeURIComponent(id)}/analytics/services`, { params: { days } });
+  return res.data?.data || null;
+};
+
+export const getCompanyFollowStatus = async (id) => {
+  const res = await api.get(`/companies/${encodeURIComponent(id)}/follow-status`);
+  return res.data;
+};
+
+export const setCompanyNotificationPreference = async (id, enabled) => {
+  const res = await api.patch(`/companies/${encodeURIComponent(id)}/follow-notifications`, { enabled });
+  return res.data;
+};
+
+export const recordCompanyVisit = async (id) => {
+  const res = await api.post(`/companies/${encodeURIComponent(id)}/visit`);
+  return res.data;
+};
+
+export const followCompany = async (id) => {
+  const res = await api.put(`/companies/${encodeURIComponent(id)}/follow`);
+  return res.data;
+};
+
+export const unfollowCompany = async (id) => {
+  const res = await api.delete(`/companies/${encodeURIComponent(id)}/follow`);
+  return res.data;
+};
+
+export const hideCompany = async (id) => {
+  const res = await api.put(`/companies/${encodeURIComponent(id)}/hide`);
+  return res.data;
+};
+
+export const unhideCompany = async (id) => {
+  const res = await api.delete(`/companies/${encodeURIComponent(id)}/hide`);
+  return res.data;
+};
+
+export const getCompanyAiContentDraft = async (id) => {
+  const res = await api.get(`/companies/${id}/ai-content-draft`);
+  return res.data?.data || null;
+};
+
+export const updateCompanyAiContentDraftReview = async (id, reviewed) => {
+  const res = await api.patch(`/companies/${id}/ai-content-draft`, { reviewed });
+  return res.data?.data;
+};
+
+export const getCompanyMarketingDrafts = async (id) => {
+  const res = await api.get(`/ai/companies/${encodeURIComponent(id)}/marketing/drafts`);
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const createCompanyMarketingDraft = async (id, payload) => {
+  const res = await api.post(`/ai/companies/${encodeURIComponent(id)}/marketing/drafts`, payload);
+  return res.data?.data || null;
 };
 
 export const getBusinessTypes = async () => {
@@ -405,9 +679,165 @@ export const getPublicRetailProducts = async (companyId, params = {}) => {
   return res.data;
 };
 
+export const recordProductView = async (productId) => {
+  const res = await api.post(`/products/${encodeURIComponent(productId)}/view`);
+  return res.data;
+};
+
+export const recordServiceView = async (companyId, serviceId) => {
+  const res = await api.post(`/companies/${encodeURIComponent(companyId)}/services/${encodeURIComponent(serviceId)}/view`);
+  return res.data;
+};
+
+export const getServiceViewCount = async (companyId, serviceId) => {
+  const res = await api.get(`/companies/${encodeURIComponent(companyId)}/services/${encodeURIComponent(serviceId)}/view-count`);
+  return res.data?.viewCount;
+};
+
+export const getServiceViewCounts = async (companyId) => {
+  const res = await api.get(`/companies/${encodeURIComponent(companyId)}/services/view-counts`);
+  return res.data?.data || [];
+};
+
+export const getPublicMarketplaceListings = async (params = {}) => {
+  const res = await api.get('/marketplace/public', { params });
+  return res.data;
+};
+
+export const getPublicMarketplaceListing = async (listingId) => {
+  const res = await api.get(`/marketplace/public/listing/${listingId}`);
+  return res.data?.data;
+};
+
+export const recordMarketplaceListingView = async (listingId) => {
+  const res = await api.post(`/marketplace/${encodeURIComponent(listingId)}/view`);
+  return res.data;
+};
+
+export const applyToMarketplaceJob = async (listingId, details, resume) => {
+  const formData = new FormData();
+  Object.entries(details).forEach(([key, value]) => formData.append(key, value));
+  if (Platform.OS === 'web' && resume.file) formData.append('resume', resume.file, resume.name);
+  else formData.append('resume', { uri: resume.uri, name: resume.name, type: resume.mimeType });
+  const res = await api.post(`/marketplace/${listingId}/applications`, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+  return res.data;
+};
+
+export const getMarketplaceApplications = async (listingId, page = 1) => {
+  const res = await api.get(`/marketplace/${listingId}/applications`, { params: { page, limit: 50 } });
+  return res.data;
+};
+
+export const getMarketplaceViewings = async (listingId, page = 1) => {
+  const res = await api.get(`/marketplace/${encodeURIComponent(listingId)}/viewings`, { params: { page, limit: 50 } });
+  return res.data;
+};
+
+export const updateMarketplaceApplication = async (listingId, applicationId, status) => {
+  const res = await api.patch(`/marketplace/${listingId}/applications/${applicationId}`, { status });
+  return res.data?.data;
+};
+
+export const getMarketplaceApplicationResume = async (listingId, applicationId) => {
+  const res = await api.get(`/marketplace/${listingId}/applications/${applicationId}/resume`);
+  return res.data?.url;
+};
+
+export const getMarketplaceListings = async (companyId, params = {}) => {
+  const res = await api.get(`/marketplace/company/${companyId}`, { params });
+  return res.data;
+};
+
+export const uploadMarketplaceImage = async (companyId, asset) => {
+  const uri = String(asset?.uri || '');
+  if (!uri) throw new Error('Image URI is required.');
+  const formData = new FormData();
+  const extension = asset.mimeType === 'image/png' ? 'png' : asset.mimeType === 'image/webp' ? 'webp' : asset.mimeType === 'image/heic' ? 'heic' : 'jpg';
+  const name = asset.fileName || `listing.${extension}`;
+  if (Platform.OS === 'web') formData.append('image', asset.file || await (await fetch(uri)).blob(), name);
+  else formData.append('image', { uri, name, type: asset.mimeType || 'image/jpeg' });
+  const res = await api.post(`/marketplace/company/${encodeURIComponent(companyId)}/image`, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+  return res.data?.url;
+};
+
+export const createMarketplaceListing = async (companyId, payload) => {
+  const res = await api.post(`/marketplace/company/${companyId}`, payload);
+  return res.data?.data;
+};
+
+export const updateMarketplaceListing = async (listingId, payload) => {
+  const res = await api.patch(`/marketplace/${listingId}`, payload);
+  return res.data?.data;
+};
+
+export const archiveMarketplaceListing = async (listingId) => {
+  const res = await api.delete(`/marketplace/${listingId}`);
+  return res.data;
+};
+
+export const getMarketplaceFavorites = async () => {
+  const res = await api.get('/marketplace/public/favorites');
+  return res.data?.data || [];
+};
+
+export const toggleMarketplaceFavorite = async (listingId) => {
+  const res = await api.post(`/marketplace/public/${listingId}/favorite`);
+  return res.data;
+};
+
 export const createRetailCheckout = async (companyId, payload) => {
   const res = await api.post(`/sales-orders/public/retail/company/${companyId}/checkout`, payload);
   return res.data?.data;
+};
+
+export const validatePromotionCoupon = async (companyId, payload) => {
+  const res = await api.post(`/promotions/public/company/${companyId}/validate`, payload);
+  return res.data?.data;
+};
+
+export const getNotifiedPromotionDetail = async (promotionId) => {
+  const res = await api.get(`/promotions/notification-detail/${encodeURIComponent(promotionId)}`);
+  return res.data?.data || null;
+};
+
+export const getPublicPromotionDetail = async (promotionId) => {
+  const res = await api.get(`/promotions/public-detail/${encodeURIComponent(promotionId)}`);
+  return res.data?.data || null;
+};
+
+export const recordPromotionView = async (promotionId) => {
+  const res = await api.post(`/promotions/${encodeURIComponent(promotionId)}/view`);
+  return res.data;
+};
+
+export const getPromotionCoupons = async (companyId, params = {}) => {
+  const res = await api.get(`/promotions/company/${companyId}`, { params });
+  return res.data;
+};
+
+export const createPromotionCoupon = async (companyId, payload) => {
+  const res = await api.post(`/promotions/company/${companyId}`, payload);
+  return res.data?.data;
+};
+
+export const updatePromotionCoupon = async (couponId, payload) => {
+  const res = await api.patch(`/promotions/${couponId}`, payload);
+  return res.data?.data;
+};
+
+export const archivePromotionCoupon = async (couponId) => {
+  const res = await api.delete(`/promotions/${couponId}`);
+  return res.data;
+};
+
+export const getMyLoyaltyPoints = async (companyId) => {
+  const res = await api.get(`/loyalty/company/${companyId}/me`);
+  return res.data?.data || { accounts: [], transactions: [] };
+};
+
+export const getCompanyLoyaltySummary = async (companyId) => {
+  const res = await api.get(`/loyalty/company/${companyId}/summary`);
+  return res.data?.data || { memberCount: 0, pointsOutstanding: 0, recentTransactions: [] };
 };
 
 export const updateCompanyDeliveryZones = async (companyId, deliveryZones) => {
@@ -452,341 +882,81 @@ export const createPayPalConnectLink = async (companyId, payload) => {
   return res.data?.data;
 };
 
-export const uploadProductImage = async (companyId, asset) => {
+export const getSubscriptionPlans = async () => {
+  const res = await api.get('/subscriptions/plans');
+  return res.data?.data;
+};
+
+export const getCompanySubscription = async (companyId) => {
+  const res = await api.get(`/subscriptions/company/${companyId}`);
+  return res.data?.data;
+};
+
+export const createCompanySubscriptionCheckout = async (companyId, payload) => {
+  const res = await api.post(`/subscriptions/company/${companyId}/checkout`, payload);
+  return res.data?.data;
+};
+
+export const cancelCompanySubscription = async (companyId) => {
+  const res = await api.post(`/subscriptions/company/${companyId}/cancel`);
+  return res.data?.data;
+};
+
+export const resumeCompanySubscription = async (companyId) => {
+  const res = await api.post(`/subscriptions/company/${companyId}/resume`);
+  return res.data?.data;
+};
+
+// BANNERS
+
+export const getBanners = async () => {
+  const res = await api.get('/banners');
+  return Array.isArray(res.data?.banners) ? res.data.banners : [];
+};
+
+export const createBanner = async (payload) => {
+  const res = await api.post('/banners', payload);
+  return res.data;
+};
+
+export const updateBanner = async (bannerId, payload) => {
+  const res = await api.patch(`/banners/${encodeURIComponent(bannerId)}`, payload);
+  return res.data;
+};
+
+export const deleteBanner = async (bannerId) => {
+  const res = await api.delete(`/banners/${encodeURIComponent(bannerId)}`);
+  return res.data;
+};
+
+export const uploadBannerMedia = async (asset) => {
   const uri = typeof asset === 'string' ? asset : asset?.uri;
-  if (!companyId || !uri) throw new Error('Une image produit est requise.');
-
-  const pathname = uri.split('?')[0];
-  const filename = pathname.split('/').pop() || 'menu-item.jpg';
-  const extension = filename.split('.').pop()?.toLowerCase();
-  const type = asset?.mimeType || (extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg');
+  if (!uri) throw new Error('Media URI required');
+  const filename = uri.split('/').pop() || 'banner-media';
+  const mime = asset?.mimeType || (/\.png|\.webp|\.jpg|\.jpeg$/i.test(filename) ? 'image/jpeg' : 'video/mp4');
   const formData = new FormData();
-
-  if (Platform.OS === 'web') {
-    const blob = asset?.file || await (await fetch(uri)).blob();
-    formData.append('image', blob, filename);
+  if (Platform.OS === 'web' && asset?.file) {
+    formData.append('media', asset.file, filename);
   } else {
-    formData.append('image', { uri, name: filename, type });
+    formData.append('media', { uri, name: filename, type: mime });
   }
-
-  const res = await api.post(`/products/company/${companyId}/upload-image`, formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  });
-  return res.data?.url || '';
-};
-
-export const createProduct = async (companyId, payload) => {
-  const res = await api.post(`/products/company/${companyId}`, payload);
-  return res.data?.data;
-};
-
-export const updateProduct = async (productId, payload) => {
-  const res = await api.patch(`/products/${productId}`, payload);
-  return res.data?.data;
-};
-
-export const archiveProduct = async (productId) => {
-  const res = await api.delete(`/products/${productId}`);
-  return res.data?.data;
-};
-
-export const createInventoryMovement = async (productId, payload) => {
-  const res = await api.post(`/products/${productId}/movements`, payload);
-  return res.data?.data;
-};
-
-export const getInventoryMovements = async (productId, params = {}) => {
-  const res = await api.get(`/products/${productId}/movements`, { params });
+  const res = await api.post('/banners/upload-media', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
   return res.data;
 };
 
-export const getSuppliers = async (companyId, params = {}) => {
-  const res = await api.get(`/procurement/suppliers/company/${companyId}`, { params });
+export const recordBannerView = async (bannerId) => {
+  const res = await api.post(`/banners/${encodeURIComponent(bannerId)}/view`);
   return res.data;
 };
 
-export const createSupplier = async (companyId, payload) => {
-  const res = await api.post(`/procurement/suppliers/company/${companyId}`, payload);
-  return res.data?.data;
-};
-
-export const updateSupplier = async (supplierId, payload) => {
-  const res = await api.patch(`/procurement/suppliers/${supplierId}`, payload);
-  return res.data?.data;
-};
-
-export const getPurchaseOrders = async (companyId, params = {}) => {
-  const res = await api.get(`/procurement/purchase-orders/company/${companyId}`, { params });
-  return res.data;
-};
-
-export const createPurchaseOrder = async (companyId, payload) => {
-  const res = await api.post(`/procurement/purchase-orders/company/${companyId}`, payload);
-  return res.data?.data;
-};
-
-export const receivePurchaseOrder = async (orderId, payload) => {
-  const res = await api.post(`/procurement/purchase-orders/${orderId}/receive`, payload);
-  return res.data?.data;
-};
-
-export const getInvoices = async (companyId, params = {}) => {
-  const res = await api.get(`/invoices/company/${companyId}`, { params });
-  return res.data;
-};
-
-export const getInvoiceSummary = async (companyId) => {
-  const res = await api.get(`/invoices/company/${companyId}/summary`);
-  return res.data?.data || {};
-};
-
-export const createInvoice = async (companyId, payload) => {
-  const res = await api.post(`/invoices/company/${companyId}`, payload);
-  return res.data?.data;
-};
-
-export const updateInvoice = async (invoiceId, payload) => {
-  const res = await api.patch(`/invoices/${invoiceId}`, payload);
-  return res.data?.data;
-};
-
-export const issueInvoice = async (invoiceId) => {
-  const res = await api.post(`/invoices/${invoiceId}/issue`);
-  return res.data?.data;
-};
-
-export const recordInvoicePayment = async (invoiceId, payload) => {
-  const res = await api.post(`/invoices/${invoiceId}/payments`, payload);
-  return res.data?.data;
-};
-
-export const getInvoicePayments = async (invoiceId) => {
-  const res = await api.get(`/invoices/${invoiceId}/payments`);
-  return res.data?.data || [];
-};
-
-export const getSalesOrders = async (companyId, params = {}) => {
-  const res = await api.get(`/sales-orders/company/${companyId}`, { params });
-  return res.data;
-};
-
-export const createSalesOrder = async (companyId, payload) => {
-  const res = await api.post(`/sales-orders/company/${companyId}`, payload);
-  return res.data?.data;
-};
-
-export const transitionSalesOrder = async (orderId, action) => {
-  const res = await api.post(`/sales-orders/${orderId}/${action}`);
-  return res.data?.data;
-};
-
-export const getMyOrders = async () => {
-  const res = await api.get('/sales-orders/mine');
-  return res.data?.data || [];
-};
-
-export const getMyOrderReceipt = async (orderId) => {
-  const res = await api.get(`/sales-orders/mine/${orderId}/receipt`);
-  return res.data?.data;
-};
-
-export const recordSalesOrderPayment = async (orderId, payload) => {
-  const res = await api.post(`/sales-orders/${orderId}/payments`, payload);
-  return res.data?.data;
-};
-
-export const createInvoiceFromSalesOrder = async (orderId) => {
-  const res = await api.post(`/sales-orders/${orderId}/invoice`);
-  return res.data;
+export const getMyBannerViewCounts = async () => {
+  const res = await api.get('/banners/mine/view-counts');
+  return Array.isArray(res.data?.data) ? res.data.data : [];
 };
 
 export const getMyCompany = async () => {
   const res = await api.get('/companies/me');
-  return res.data;
-};
-
-export const getCompanyModules = async (id) => {
-  if (!isValidCompanyId(id)) {
-    const error = new Error('Invalid companyId: request skipped');
-    error.code = 'INVALID_COMPANY_ID';
-    throw error;
-  }
-
-  const res = await api.get(`/companies/${id}/modules`);
-  return Array.isArray(res.data?.data) ? res.data.data : [];
-};
-
-export const getCompanyModuleSettings = async (id) => {
-  if (!isValidCompanyId(id)) {
-    const error = new Error('Invalid companyId: request skipped');
-    error.code = 'INVALID_COMPANY_ID';
-    throw error;
-  }
-
-  const res = await api.get(`/companies/${id}/modules`);
-  return {
-    modules: Array.isArray(res.data?.data) ? res.data.data : [],
-    canManage: Boolean(res.data?.canManage),
-  };
-};
-
-export const updateCompanyModules = async (id, modules) => {
-  if (!isValidCompanyId(id)) {
-    const error = new Error('Invalid companyId: request skipped');
-    error.code = 'INVALID_COMPANY_ID';
-    throw error;
-  }
-
-  const res = await api.patch(`/companies/${id}/modules`, { modules });
-  return Array.isArray(res.data?.data) ? res.data.data : [];
-};
-
-export const getCustomers = async (companyId, params = {}) => {
-  const res = await api.get(`/customers/company/${companyId}`, { params });
-  return res.data;
-};
-
-export const createCustomer = async (companyId, customer) => {
-  const res = await api.post(`/customers/company/${companyId}`, customer);
-  return res.data?.data;
-};
-
-export const updateCustomer = async (customerId, customer) => {
-  const res = await api.patch(`/customers/${customerId}`, customer);
-  return res.data?.data;
-};
-
-export const deleteCustomer = async (customerId) => {
-  const res = await api.delete(`/customers/${customerId}`);
-  return res.data;
-};
-
-export const getCompanyTeam = async (companyId) => {
-  const res = await api.get(`/employees/company/${companyId}`);
-  return res.data?.data || { roles: [], employees: [], permissions: [], canManage: false };
-};
-
-export const addCompanyEmployee = async (companyId, payload) => {
-  const res = await api.post(`/employees/company/${companyId}`, payload);
-  return res.data?.data;
-};
-
-export const acceptCompanyInvitation = async (token) => {
-  const res = await api.post('/employees/invitations/accept', { token });
-  return res.data?.data;
-};
-
-export const revokeCompanyInvitation = async (invitationId) => {
-  const res = await api.patch(`/employees/invitations/${invitationId}/revoke`);
-  return res.data;
-};
-
-export const updateCompanyEmployee = async (employeeId, payload) => {
-  const res = await api.patch(`/employees/${employeeId}`, payload);
-  return res.data?.data;
-};
-
-export const createCompanyRole = async (companyId, payload) => {
-  const res = await api.post(`/employees/company/${companyId}/roles`, payload);
-  return res.data?.data;
-};
-
-export const updateCompanyRole = async (companyId, roleId, payload) => {
-  const res = await api.patch(`/employees/company/${companyId}/roles/${roleId}`, payload);
-  return res.data?.data;
-};
-
-export const getCompanyAuditLogs = async (companyId, params = {}) => {
-  const res = await api.get(`/audit-logs/company/${companyId}`, { params });
-  return res.data;
-};
-
-export const updateCompany = async (id, data) => {
-  const res = await api.patch(`/companies/${id}`, data);
-  return res.data;
-};
-
-export const createService = async (companyId, data) => {
-  const res = await api.post(`/companies/${companyId}/services`, data);
-  return res.data;
-};
-
-export const deleteCompany = async (id) => {
-  const res = await api.delete(`/companies/${id}`);
-  return res.data;
-};
-
-export const getMessages = async (companyId) => {
-  const res = await api.get(`/messages/${companyId}`);
-  return res.data;
-};
-
-//////////////////////////////
-// BANNERS
-//////////////////////////////
-
-export const getBanners = async () => {
-  const res = await api.get('/banners');
-  return res.data?.banners || [];
-};
-
-export const createBanner = async (data) => {
-  const res = await api.post('/banners', data);
-  return res.data;
-};
-
-export const uploadBannerMedia = async (mediaFile) => {
-  const formData = new FormData();
-  formData.append('media', mediaFile);
-
-  const res = await api.post('/banners/upload-media', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  });
-  return res.data;
-};
-
-export const updateBanner = async (id, data) => {
-  const res = await api.patch(`/banners/${id}`, data);
-  return res.data;
-};
-
-export const deleteBanner = async (id) => {
-  const res = await api.delete(`/banners/${id}`);
-  return res.data;
-};
-
-export const sendMessageApi = async (body) => {
-  const res = await api.post(
-    `/messages`,
-    body,
-    body instanceof FormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined,
-  );
-  return res.data;
-};
-
-export const updateMessageApi = async (messageId, text) => {
-  const res = await api.patch(`/messages/${messageId}`, { text });
-  return res.data;
-};
-
-export const deleteMessageApi = async (messageId) => {
-  const res = await api.delete(`/messages/${messageId}`);
-  return res.data;
-};
-
-export const sendTypingStatus = async ({ companyId, receiverId, isTyping }) => {
-  const res = await api.post('/messages/typing', { companyId, receiverId, isTyping });
-  return res.data;
-};
-
-export const getTypingStatus = async ({ companyId, peerId }) => {
-  const res = await api.get(`/messages/typing/${companyId}/${peerId}`);
-  return res.data;
-};
-
-export const createReport = async ({ targetType, targetId, reason, details }) => {
-  const res = await api.post('/reports', { targetType, targetId, reason, details });
-  return res.data;
+  return res.data?.data || res.data || null;
 };
 
 export default api;

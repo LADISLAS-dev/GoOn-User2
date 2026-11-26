@@ -1,12 +1,12 @@
 // navigation/AppNavigator.js
 import React, { useCallback } from "react";
 import { useEffect, useState } from "react";
-import { NavigationContainer, getFocusedRouteNameFromRoute, useFocusEffect } from "@react-navigation/native";
+import { NavigationContainer, getFocusedRouteNameFromRoute, getStateFromPath, useFocusEffect } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { ActivityIndicator, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getCompanyById, getCompanyModules } from '../services/api';
+import api, { getCompanyById, getCompanyModules, getCompanySubscription } from '../services/api';
 
 import { useUser }       from "../context/UserContext";
 import { navigationRef, flushPendingNavigationActions } from "./navigationRef";
@@ -31,6 +31,7 @@ import CompanyDetailScreen      from "../screens/CompanyDetailScreen";
 import ProCompanyDetailScreen   from "../screens/ProCompanyDetailScreen";
 import ProRestaurantDashboardScreen from "../screens/ProRestaurantDashboardScreen";
 import ProBeautyDashboardScreen from "../screens/ProBeautyDashboardScreen";
+import ProBusinessDashboardScreen from "../screens/ProBusinessDashboardScreen";
 import ServiceDetailScreen      from "../screens/ServiceDetailScreen";
 import ProServiceDetailScreen   from "../screens/ProServiceDetailScreen";
 import CreateAppointmentScreen  from "../screens/CreateAppointmentScreen";
@@ -52,21 +53,37 @@ import MyOrdersScreen from "../screens/MyOrdersScreen";
 import SettingsScreen  from "../screens/SettingsScreen";
 import ProSettingsScreen from "../screens/ProSettingsScreen";
 import NotificationLabsScreen from "../screens/NotificationLabsScreen";
+import BusinessLocationScreen from "../screens/BusinessLocationScreen";
 import ProNotificationLabsScreen from "../screens/ProNotificationLabsScreen";
+import NotificationsScreen from "../screens/NotificationsScreen";
+import NotificationDetailScreen from "../screens/NotificationDetailScreen";
+import PromotionDetailScreen from "../screens/PromotionDetailScreen";
+import BusinessEventDetailScreen from "../screens/BusinessEventDetailScreen";
 import AnalyticsDashboardScreen from "../screens/AnalyticsDashboardScreen";
 import ProAnalyticsDashboardScreen from "../screens/ProAnalyticsDashboardScreen";
 import ProBusinessModulesScreen from "../screens/ProBusinessModulesScreen";
 import ProCustomersScreen from "../screens/ProCustomersScreen";
 import ProTeamScreen from "../screens/ProTeamScreen";
 import ProAuditLogsScreen from "../screens/ProAuditLogsScreen";
+import ProBusinessTimelineScreen from "../screens/ProBusinessTimelineScreen";
 import ProAdminCatalogScreen from "../screens/ProAdminCatalogScreen";
 import ProAcceptTeamInvitationScreen from "../screens/ProAcceptTeamInvitationScreen";
 import ProInventoryScreen from "../screens/ProInventoryScreen";
 import ProProcurementScreen from "../screens/ProProcurementScreen";
 import ProInvoicesScreen from "../screens/ProInvoicesScreen";
 import ProSalesOrdersScreen from "../screens/ProSalesOrdersScreen";
+import ProPromotionsScreen from "../screens/ProPromotionsScreen";
+import ProBusinessEventsScreen from "../screens/ProBusinessEventsScreen";
+import ProLoyaltyScreen from "../screens/ProLoyaltyScreen";
+import ProMarketplaceListingsScreen from "../screens/ProMarketplaceListingsScreen";
+import MarketplaceBrowseScreen from "../screens/MarketplaceBrowseScreen";
+import ProTasksScreen from "../screens/ProTasksScreen";
+import ProWorkflowsScreen from "../screens/ProWorkflowsScreen";
+import ProDocumentsScreen from "../screens/ProDocumentsScreen";
+import ProAIContentDraftScreen from "../screens/ProAIContentDraftScreen";
 import VideoCallScreen from "../screens/VideoCallScreen";
 import ProVideoCallScreen from "../screens/ProVideoCallScreen";
+import ProSubscriptionPlanScreen from "../screens/ProSubscriptionPlanScreen";
 
 // ─── Navigators ───────────────────────────────────────────────────────────────
 const RootStack    = createNativeStackNavigator();
@@ -74,8 +91,105 @@ const Tab          = createBottomTabNavigator();
 const CompanyStack = createNativeStackNavigator(); // Stack interne au Tab
 const APP_MODE_STORAGE_KEY = '@goon:app-mode';
 
+const linking = {
+  prefixes: ['goon://'],
+  config: {
+    screens: {
+      MainTabs: {
+        screens: {
+          CompanyHome: {
+            screens: {
+              CompanyOverview: 'business/:companyId',
+              AppointmentDetails: 'appointment/:id',
+            },
+          },
+          Messages: 'messages',
+        },
+      },
+      AllCompanies: 'businesses',
+      MyOrders: 'orders',
+      Notifications: 'notifications',
+      NotificationDetail: 'notification/:notificationId',
+      PromotionDetail: 'promotion/:promotionId',
+      BusinessEventDetail: 'event/:eventId',
+    },
+  },
+  getStateFromPath(path, options) {
+    let url;
+    try {
+      url = new URL(path, 'https://goon.invalid');
+    } catch (_) {
+      return getStateFromPath(path, options);
+    }
+    const pathSegments = url.pathname.split('/').filter(Boolean);
+    const segments = url.hostname && url.hostname !== 'goon.invalid'
+      ? [url.hostname, ...pathSegments]
+      : pathSegments;
+    if (segments[0] === 'promotion' && segments[1]) {
+      const promotionId = decodeURIComponent(segments[1]);
+      if (!/^[a-f\d]{24}$/i.test(promotionId)) return undefined;
+      return { index: 0, routes: [{ name: 'PromotionDetail', params: { promotionId } }] };
+    }
+    if (segments[0] === 'event' && segments[1]) {
+      const eventId = decodeURIComponent(segments[1]);
+      const businessId = String(url.searchParams.get('businessId') || '');
+      if (!/^[a-f\d]{24}$/i.test(eventId) || !/^[a-f\d]{24}$/i.test(businessId)) return undefined;
+      return {
+        index: 0,
+        routes: [{
+          name: 'BusinessEventDetail',
+          params: { eventId, targetId: eventId, businessId },
+        }],
+      };
+    }
+    const targetType = segments[0] === 'product' ? 'PRODUCT' : '';
+    if (targetType && segments[1]) {
+      const targetId = decodeURIComponent(segments[1]);
+      const businessId = String(url.searchParams.get('businessId') || '');
+      if (!/^[a-f\d]{24}$/i.test(targetId) || !/^[a-f\d]{24}$/i.test(businessId)) return undefined;
+      return {
+        index: 0,
+        routes: [{
+          name: 'MainTabs',
+          params: { companyId: businessId },
+          state: {
+            index: 0,
+            routes: [{
+              name: 'CompanyHome',
+              params: { companyId: businessId },
+              state: {
+                index: 0,
+                routes: [{ name: 'CompanyOverview', params: { companyId: businessId, targetType, targetId } }],
+              },
+            }],
+          },
+        }],
+      };
+    }
+    if (segments[0] === 'order' && segments[1]) {
+      const orderId = decodeURIComponent(segments[1]);
+      if (!/^[a-f\d]{24}$/i.test(orderId)) return undefined;
+      return { index: 0, routes: [{ name: 'MyOrders', params: { orderId } }] };
+    }
+    if (segments[0] === 'conversation' && segments[1]) {
+      const selectedUserId = decodeURIComponent(segments[1]);
+      const businessId = String(url.searchParams.get('businessId') || '');
+      if (!/^[a-f\d]{24}$/i.test(selectedUserId)) return undefined;
+      return {
+        index: 0,
+        routes: [{
+          name: 'MainTabs',
+          params: businessId ? { companyId: businessId } : undefined,
+          state: { index: 0, routes: [{ name: 'Messages', params: { selectedUserId, ...(businessId ? { companyId: businessId } : {}) } }] },
+        }],
+      };
+    }
+    return getStateFromPath(path, options);
+  },
+};
+
 /**
- * Stack imbriqué dans l'onglet principal de l'entreprise.
+ * Stack imbriqué dans l'onglet principal de l'enterprise.
  * Tous les écrans ici affichent la tab bar.
  */
 function CompanyTabStack({ route }) {
@@ -199,8 +313,8 @@ function ProCompanyTabStack({ route, moduleConfigs, isRestaurantCompany, isBeaut
 
   return (
     <CompanyStack.Navigator
-      key={isRestaurantCompany ? 'restaurant-company-stack' : isBeautyCompany ? 'beauty-company-stack' : 'standard-company-stack'}
-      initialRouteName={isRestaurantCompany ? 'RestaurantDashboard' : isBeautyCompany ? 'BeautyDashboard' : 'CompanyOverview'}
+      key={`${companyId || 'company'}-${isRestaurantCompany ? 'restaurant' : isBeautyCompany ? 'beauty' : 'business'}`}
+      initialRouteName={isRestaurantCompany ? 'RestaurantDashboard' : isBeautyCompany ? 'BeautyDashboard' : 'BusinessDashboard'}
       screenOptions={{ headerShown: false }}
     >
       <CompanyStack.Screen
@@ -208,6 +322,7 @@ function ProCompanyTabStack({ route, moduleConfigs, isRestaurantCompany, isBeaut
         component={ProCompanyDetailScreen}
         initialParams={{ companyId, currentUserId, onboardingFlow, justCreatedCompany }}
       />
+      <CompanyStack.Screen name="AIContentDraft" component={ProAIContentDraftScreen} initialParams={{ companyId }} />
       <CompanyStack.Screen name="RestaurantDashboard">
         {(props) => (
           <ProRestaurantDashboardScreen
@@ -221,6 +336,15 @@ function ProCompanyTabStack({ route, moduleConfigs, isRestaurantCompany, isBeaut
       <CompanyStack.Screen name="BeautyDashboard">
         {(props) => (
           <ProBeautyDashboardScreen
+            {...props}
+            companyId={companyId}
+            moduleConfigs={moduleConfigs}
+          />
+        )}
+      </CompanyStack.Screen>
+      <CompanyStack.Screen name="BusinessDashboard">
+        {(props) => (
+          <ProBusinessDashboardScreen
             {...props}
             companyId={companyId}
             moduleConfigs={moduleConfigs}
@@ -249,12 +373,14 @@ function ProMainTabs({ route }) {
   const [moduleConfigs, setModuleConfigs] = useState(null);
   const [isRestaurantCompany, setIsRestaurantCompany] = useState(null);
   const [isBeautyCompany, setIsBeautyCompany] = useState(null);
+  const [isRetailCompany, setIsRetailCompany] = useState(null);
 
   useFocusEffect(useCallback(() => {
     let isCurrent = true;
     setModuleConfigs(companyId ? [] : null);
     setIsRestaurantCompany(companyId ? null : false);
     setIsBeautyCompany(companyId ? null : false);
+    setIsRetailCompany(companyId ? null : false);
 
     if (!companyId) {
       return () => {
@@ -281,12 +407,14 @@ function ProMainTabs({ route }) {
         if (isCurrent) {
           setIsRestaurantCompany(categoryIds.includes('2'));
           setIsBeautyCompany(categoryIds.includes('3'));
+          setIsRetailCompany(categoryIds.some((id) => ['12', '13', '15', '25', '36'].includes(id)));
         }
       })
       .catch(() => {
         if (isCurrent) {
           setIsRestaurantCompany(false);
           setIsBeautyCompany(false);
+          setIsRetailCompany(false);
         }
       });
 
@@ -343,6 +471,10 @@ function ProMainTabs({ route }) {
             }}
           />
         )}
+      </Tab.Screen>
+
+      <Tab.Screen name="BusinessEvents">
+        {(props) => <ProBusinessEventsScreen {...props} companyId={companyId} />}
       </Tab.Screen>
 
       {hasModule('appointments') && (
@@ -425,6 +557,7 @@ function ProMainTabs({ route }) {
               {...props}
               companyId={companyId}
               restaurantMode={isRestaurantCompany}
+              retailMode={isRetailCompany}
             />
           )}
         </Tab.Screen>
@@ -464,6 +597,47 @@ function ProMainTabs({ route }) {
         </Tab.Screen>
       )}
 
+      {hasModule('promotions') && (
+        <Tab.Screen name="Promotions">
+          {(props) => <ProPromotionsScreen {...props} companyId={companyId} />}
+        </Tab.Screen>
+      )}
+
+      {hasModule('loyalty') && (
+        <Tab.Screen name="Loyalty">
+          {(props) => <ProLoyaltyScreen {...props} companyId={companyId} />}
+        </Tab.Screen>
+      )}
+
+      {hasModule('marketplace_listings') && (
+        <Tab.Screen name="MarketplaceListings">
+          {(props) => (
+            <ProMarketplaceListingsScreen
+              {...props}
+              companyId={companyId}
+            />
+          )}
+        </Tab.Screen>
+      )}
+
+      {hasModule('tasks') && (
+        <Tab.Screen name="Tasks">
+          {(props) => <ProTasksScreen {...props} companyId={companyId} />}
+        </Tab.Screen>
+      )}
+
+      {hasModule('workflows') && (
+        <Tab.Screen name="Workflows">
+          {(props) => <ProWorkflowsScreen {...props} companyId={companyId} />}
+        </Tab.Screen>
+      )}
+
+      {hasModule('documents') && (
+        <Tab.Screen name="Documents">
+          {(props) => <ProDocumentsScreen {...props} companyId={companyId} />}
+        </Tab.Screen>
+      )}
+
       <Tab.Screen name="About">
         {(props) => (
           <ProAboutScreen
@@ -490,6 +664,8 @@ export default function AppNavigator() {
   const [onboardingLoaded, setOnboardingLoaded] = useState(false);
   const [appMode, setAppMode] = useState('user');
   const [appModeLoaded, setAppModeLoaded] = useState(false);
+  const [proEntryRoute, setProEntryRoute] = useState('ProHome');
+  const [proCompanyId, setProCompanyId] = useState('');
 
   useEffect(() => {
     const loadOnboardingState = async () => {
@@ -509,16 +685,50 @@ export default function AppNavigator() {
     const loadAppMode = async () => {
       try {
         const storedMode = await AsyncStorage.getItem(APP_MODE_STORAGE_KEY);
-        setAppMode(storedMode === 'pro' ? 'pro' : 'user');
+        if (storedMode !== 'pro') {
+          setAppMode('user');
+          setProEntryRoute('UserHome');
+          setProCompanyId('');
+          return;
+        }
+
+        if (!isAuthenticated) {
+          setAppMode('user');
+          setProEntryRoute('UserHome');
+          setProCompanyId('');
+          return;
+        }
+
+        const companyResponse = await api.get('/companies/me');
+        const companyId = String(companyResponse?.data?._id || '').trim();
+        if (!companyId) {
+          setAppMode('pro');
+          setProEntryRoute('CreateCompany');
+          setProCompanyId('');
+          return;
+        }
+
+        const subscription = await getCompanySubscription(companyId);
+        if (subscription && ['trialing', 'active'].includes(subscription.status)) {
+          setAppMode('pro');
+          setProEntryRoute('ProHome');
+          setProCompanyId(companyId);
+        } else {
+          setAppMode('pro');
+          setProEntryRoute('SubscriptionPlan');
+          setProCompanyId(companyId);
+        }
       } catch (_) {
         setAppMode('user');
+        setProEntryRoute('UserHome');
+        setProCompanyId('');
       } finally {
         setAppModeLoaded(true);
       }
     };
 
     loadAppMode();
-  }, []);
+  }, [isAuthenticated]);
 
   if (isLoading || !onboardingLoaded || !appModeLoaded) return null;
 
@@ -555,12 +765,13 @@ export default function AppNavigator() {
   return (
     <NavigationContainer
       ref={navigationRef}
+      linking={linking}
       onStateChange={handleNavigationStateChange}
       onReady={flushPendingNavigationActions}
     >
       <RootStack.Navigator
         screenOptions={{ headerShown: false }}
-        initialRouteName={showOnboardingFirst ? "Onboarding" : (isProMode ? "ProHome" : "UserHome")}
+        initialRouteName={showOnboardingFirst ? "Onboarding" : (isProMode ? proEntryRoute : "UserHome")}
       >
         {/* Onboarding — premier lancement uniquement */}
         {showOnboardingFirst && (
@@ -589,17 +800,30 @@ export default function AppNavigator() {
         <RootStack.Screen name="MyCompany"          component={MyCompanyComponent}         />
         <RootStack.Screen name="Profile"            component={ProfileComponent}           />
         <RootStack.Screen name="PaymentMethods"     component={PaymentMethodsScreen}       />
+        <RootStack.Screen name="SubscriptionPlan" component={ProSubscriptionPlanScreen} initialParams={{ companyId: proCompanyId }} />
         <RootStack.Screen name="MyOrders"           component={MyOrdersScreen}             />
+        <RootStack.Screen name="MarketplaceBrowse" component={MarketplaceBrowseScreen} />
+        <RootStack.Screen name="JobApplications">
+          {(props) => <ProMarketplaceListingsScreen {...props} companyId={props.route.params?.companyId} initialListingId={props.route.params?.listingId} />}
+        </RootStack.Screen>
         <RootStack.Screen name="Settings"           component={SettingsComponent}          />
+        <RootStack.Screen name="Notifications"      component={NotificationsScreen}       />
+        <RootStack.Screen name="NotificationDetail" component={NotificationDetailScreen} />
+        <RootStack.Screen name="PromotionDetail" component={PromotionDetailScreen} />
+        <RootStack.Screen name="BusinessEventDetail" component={BusinessEventDetailScreen} />
+        <RootStack.Screen name="BusinessLocation" component={BusinessLocationScreen} />
         <RootStack.Screen name="NotificationLabs"   component={NotificationLabsComponent}  />
         <RootStack.Screen name="AnalyticsDashboard" component={AnalyticsDashboardComponent} />
+        <RootStack.Screen name="BusinessTimeline" component={ProBusinessTimelineScreen} />
         <RootStack.Screen name="BusinessModules" component={ProBusinessModulesScreen} />
         <RootStack.Screen name="SuperAdminCatalog" component={ProAdminCatalogScreen} />
         <RootStack.Screen name="AcceptTeamInvitation" component={ProAcceptTeamInvitationScreen} />
         <RootStack.Screen name="VideoCall"          component={VideoCallComponent}         />
+        <RootStack.Screen name="ProSubscriptionPlan" component={ProSubscriptionPlanScreen} />
 
         {/* Tab bar */}
         <RootStack.Screen name="MainTabs" component={MainTabsComponent} />
+        <RootStack.Screen name="ProWorkspace" component={ProMainTabs} />
 
         {/* Auth screens — accessibles depuis partout */}
         <RootStack.Screen name="Login"    component={LoginComponent}    />

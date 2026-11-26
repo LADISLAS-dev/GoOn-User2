@@ -21,12 +21,13 @@ import {
   Modal,
   Pressable,
   Linking,
-  Share,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { ArrowUpRight, CheckCheck, Newspaper, X } from 'lucide-react-native';
+import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Swipeable } from 'react-native-gesture-handler';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -38,16 +39,27 @@ import {
   deleteBanner,
   deleteNotificationApi,
   getAllCompanies,
+  getNotificationPreferencesApi,
+  getRecommendedBusinesses,
+  getPublicMarketplaceListings,
+  hideCompany,
+  unhideCompany,
+  checkNearbyBusinessProximity,
+  updateNotificationPreferencesApi,
   getBanners,
+  recordBannerView,
   uploadBannerMedia,
   updateBanner,
 } from '../services/api';
+import api from '../services/api';
 import { resolveAvatarUri } from '../utils/profileUtils';
 import { getLocalizedNotificationCopy, getNotificationTagKey } from '../utils/notificationI18n';
 import { isCompanyPubliclyVisible } from '../utils/companyVisibility';
+import { getDemoMarketplaceListings } from '../utils/marketplaceDemoListings';
 import { useBusinessTypes } from '../hooks/useBusinessTypes';
-
-
+import { syncNearbyBusinessGeofences } from '../services/backgroundGeofencing';
+import BusinessDiscoveryFeed from '../components/BusinessDiscoveryFeed';
+import NotificationCard from '../components/NotificationCard';
 
 const { width } = Dimensions.get('window');
 const BANNER_CARD_WIDTH = width - 48;
@@ -835,7 +847,7 @@ const CATEGORY_LABELS = {
     "28": "写真",
     "29": "観光と旅行",
     "30": "イベント管理",
-    "31": "警備サービス",
+    "31": "セキュリティサービス",
     "32": "配管とHVAC",
     "33": "電気サービス",
     "34": "清掃サービス",
@@ -977,12 +989,12 @@ const CATEGORY_LABELS = {
 
 const FEATURED_COLORS = ['#E8402A', C.purple, '#2ECC71', C.blue, '#F39C12', '#14B8A6', '#E11D48'];
 const FEATURED_COMPANIES_CACHE_KEY = '@goon:featured-companies-cache';
+const MARKETPLACE_SEEN_LISTINGS_KEY_PREFIX = __DEV__
+  ? '@goon:marketplace-demo-seen-listings:v1:'
+  : '@goon:marketplace-seen-listings:';
 const APP_MODE_STORAGE_KEY = '@goon:app-mode';
 const MODE_SWITCH_GIF_DURATION_MS = 4400;
 const INLINE_BANNER_VIDEO_ENABLED = true;
-const APP_STORE_URL = 'https://apps.apple.com/app/id6783525610';
-const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.notificationapp.test';
-
 const isSafeHttpUrl = (value) => {
   const raw = String(value || '').trim();
   if (!raw) return false;
@@ -1376,7 +1388,7 @@ function dedupeReminderNotifications(list = []) {
 export default function HomeScreen() {
   const navigation = useNavigation();
   const route = useRoute();
-  const { user, isGuest, logout, deleteAccount, refreshUserProfile, pushReadiness } = useUser();
+  const { user, isGuest, logout, deleteAccount, refreshUserProfile, pushReadiness, resyncPushToken } = useUser();
   const { t, language } = useLanguage();
   const {
     notifications = [],
@@ -1388,6 +1400,8 @@ export default function HomeScreen() {
     return value === key ? fallback : value;
   }, [t]);
   const isProMode = String(route?.params?.appMode || 'user').toLowerCase() === 'pro';
+  const marketplaceSeenKey = `${MARKETPLACE_SEEN_LISTINGS_KEY_PREFIX}${user?._id || 'guest'}`;
+  const backgroundPermissionPromptedRef = useRef(false);
 
   const activeLanguage = useMemo(() => language, [language]);
 
@@ -1406,6 +1420,8 @@ export default function HomeScreen() {
   const [notifOnlyUnread, setNotifOnlyUnread] = useState(true);
   const [notifPreview, setNotifPreview] = useState(true);
   const [featuredCompanies, setFeaturedCompanies] = useState([]);
+  const [newMarketplaceCount, setNewMarketplaceCount] = useState(0);
+  const [recommendedCompanies, setRecommendedCompanies] = useState([]);
   const [bannerAds, setBannerAds] = useState([]);
   const [refreshingHome, setRefreshingHome] = useState(false);
   const [bannerDetails, setBannerDetails] = useState(null);
@@ -1466,6 +1482,11 @@ export default function HomeScreen() {
     setBannerDetails(null);
   }, []);
 
+  useEffect(() => {
+    const bannerId = String(bannerDetails?._id || bannerDetails?.id || '');
+    if (!isGuest && /^[a-f\d]{24}$/i.test(bannerId)) recordBannerView(bannerId).catch(() => {});
+  }, [bannerDetails?._id, bannerDetails?.id, isGuest]);
+
   const initials = (user?.name || 'U')
     .split(' ')
     .map((part) => part[0])
@@ -1478,6 +1499,45 @@ export default function HomeScreen() {
       refreshUserProfile?.();
     }, [refreshUserProfile])
   );
+
+  useFocusEffect(useCallback(() => {
+    if (isProMode) return undefined;
+
+    let active = true;
+    const refreshMarketplaceBadge = async () => {
+      try {
+        const [result, storedSeenIds] = await Promise.all([
+          getPublicMarketplaceListings({ limit: 30 }),
+          AsyncStorage.getItem(marketplaceSeenKey),
+        ]);
+        const apiListings = result?.data || [];
+        const previewListings = apiListings.length || !__DEV__ ? apiListings : getDemoMarketplaceListings();
+        const listingIds = previewListings.map((listing) => String(listing?._id || '')).filter(Boolean);
+        let seenIds;
+
+        if (storedSeenIds === null) {
+          seenIds = __DEV__ && apiListings.length === 0 ? new Set() : new Set(listingIds);
+          await AsyncStorage.setItem(marketplaceSeenKey, JSON.stringify([...seenIds]));
+        } else {
+          try {
+            const parsedIds = JSON.parse(storedSeenIds);
+            if (!Array.isArray(parsedIds)) throw new Error('Invalid saved listing IDs');
+            seenIds = new Set(parsedIds.map(String));
+          } catch (_) {
+            seenIds = new Set(listingIds);
+            await AsyncStorage.setItem(marketplaceSeenKey, JSON.stringify(listingIds));
+          }
+        }
+
+        if (active) setNewMarketplaceCount(listingIds.filter((id) => !seenIds.has(id)).length);
+      } catch (error) {
+        console.warn('marketplace badge refresh failed:', error?.message || error);
+      }
+    };
+
+    void refreshMarketplaceBadge();
+    return () => { active = false; };
+  }, [isProMode, marketplaceSeenKey]));
 
   const handleLogout = async () => {
     try {
@@ -1729,6 +1789,70 @@ export default function HomeScreen() {
     }
   }, []);
 
+  const loadRecommendedCompanies = useCallback(async () => {
+    if (isGuest || isProMode) {
+      setRecommendedCompanies([]);
+      return;
+    }
+    try {
+      let coordinates = null;
+      if (Platform.OS !== 'web') {
+        const permission = await Location.getForegroundPermissionsAsync();
+        if (permission.status === 'granted') {
+          const lastKnownPosition = await Location.getLastKnownPositionAsync().catch(() => null);
+          if (lastKnownPosition?.coords) {
+            coordinates = {
+              latitude: lastKnownPosition.coords.latitude,
+              longitude: lastKnownPosition.coords.longitude,
+            };
+          }
+        }
+      }
+      const companies = await getRecommendedBusinesses(8, coordinates);
+      setRecommendedCompanies((Array.isArray(companies) ? companies : [])
+        .filter((company) => getCompanyPrimaryId(company))
+        .map((company, index) => ({
+          id: getCompanyPrimaryId(company),
+          name: getCompanyDisplayName(company) || 'Entreprise',
+          logo: resolveCompanyLogo(company.logo),
+          color: FEATURED_COLORS[index % FEATURED_COLORS.length],
+          recommendation: company.recommendation || {},
+        })));
+    } catch (error) {
+      console.warn('load recommended businesses error:', error?.message || error);
+      setRecommendedCompanies([]);
+    }
+  }, [isGuest, isProMode]);
+
+  const hideRecommendedCompany = useCallback(async (company) => {
+    const companyId = String(company?.id || '').trim();
+    if (!companyId) return;
+    try {
+      await hideCompany(companyId);
+      setRecommendedCompanies((current) => current.filter((item) => item.id !== companyId));
+      Alert.alert(
+        activeLanguage === 'fr' ? 'Entreprise masquée' : 'Business hidden',
+        activeLanguage === 'fr' ? `${company.name} ne sera plus recommandé.` : `${company.name} will no longer be recommended.`,
+        [
+          { text: activeLanguage === 'fr' ? 'Annuler' : 'Undo', onPress: async () => {
+            try {
+              await unhideCompany(companyId);
+              await loadRecommendedCompanies();
+            } catch (error) {
+              console.warn('unhide business failed:', error?.message || error);
+            }
+          } },
+          { text: activeLanguage === 'fr' ? 'OK' : 'OK', style: 'cancel' },
+        ],
+      );
+    } catch (error) {
+      Alert.alert(
+        activeLanguage === 'fr' ? 'Erreur' : 'Error',
+        error?.response?.data?.error || (activeLanguage === 'fr' ? 'Impossible de masquer cette entreprise.' : 'Unable to hide this business.'),
+      );
+    }
+  }, [activeLanguage, loadRecommendedCompanies]);
+
   const loadBanners = useCallback(async () => {
     try {
       const data = await getBanners();
@@ -1758,6 +1882,7 @@ export default function HomeScreen() {
     try {
       await Promise.all([
         loadFeaturedCompanies(),
+        loadRecommendedCompanies(),
         loadBanners(),
         fetchNotifications?.(),
       ]);
@@ -1766,7 +1891,7 @@ export default function HomeScreen() {
       homeRefreshInFlightRef.current = false;
       if (manual) setRefreshingHome(false);
     }
-  }, [loadFeaturedCompanies, loadBanners, fetchNotifications]);
+  }, [loadFeaturedCompanies, loadRecommendedCompanies, loadBanners, fetchNotifications]);
 
   useEffect(() => {
     let isMounted = true;
@@ -1809,6 +1934,103 @@ export default function HomeScreen() {
       clearInterval(autoRefreshInterval);
     };
   }, [navigation, refreshHomeData]);
+
+  useFocusEffect(useCallback(() => {
+    if (isGuest || isProMode || !user?._id) return undefined;
+
+    let active = true;
+    let locationSubscription = null;
+    let lastCheckAt = 0;
+
+    const checkProximity = async (position) => {
+      const currentTime = Date.now();
+      if (!active || currentTime - lastCheckAt < 5 * 60 * 1000) return;
+      lastCheckAt = currentTime;
+      try {
+        await checkNearbyBusinessProximity(position.coords.latitude, position.coords.longitude);
+      } catch (error) {
+        console.warn('nearby business check failed:', error?.message || error);
+      }
+    };
+
+    const requestBackgroundAccess = async (preferences) => {
+      try {
+        const foreground = await Location.getForegroundPermissionsAsync();
+        const foregroundPermission = foreground.status === 'granted'
+          ? foreground
+          : await Location.requestForegroundPermissionsAsync();
+        if (foregroundPermission.status !== 'granted') {
+          await updateNotificationPreferencesApi({ nearbyBackgroundNotifications: false }).catch(() => null);
+          return;
+        }
+
+        const backgroundPermission = await Location.requestBackgroundPermissionsAsync();
+        if (backgroundPermission.status === 'granted') {
+          await syncNearbyBusinessGeofences();
+        } else {
+          await updateNotificationPreferencesApi({ nearbyBackgroundNotifications: false }).catch(() => null);
+        }
+      } catch (error) {
+        console.warn('background geofence permission failed:', error?.message || error);
+      }
+    };
+
+    const startLocationChecks = async () => {
+      try {
+        const preferences = await getNotificationPreferencesApi();
+        if (!active || !preferences?.nearbyBusinessNotifications || !preferences?.masterEnabled || !preferences?.allowGeneral) return;
+
+        if (Platform.OS !== 'web' && preferences.nearbyBackgroundNotifications) {
+          const backgroundPermission = await Location.getBackgroundPermissionsAsync();
+          if (backgroundPermission.status === 'granted') {
+            await syncNearbyBusinessGeofences();
+          } else if (backgroundPermission.status === 'undetermined' && !backgroundPermissionPromptedRef.current) {
+            backgroundPermissionPromptedRef.current = true;
+            Alert.alert(
+              language?.startsWith('fr') ? 'Alertes de proximite en arriere-plan' : 'Background nearby alerts',
+              language?.startsWith('fr')
+                ? 'GoOn peut vous alerter pres des commerces que vous suivez ou avez visites, meme lorsque l’application est fermee. Votre position n’est pas conservee et vous pouvez desactiver cette option.'
+                : 'GoOn can alert you near businesses you follow or have visited, even when the app is closed. Your location is not stored, and you can turn this off at any time.',
+              [
+                {
+                  text: language?.startsWith('fr') ? 'Pas maintenant' : 'Not now',
+                  style: 'cancel',
+                  onPress: () => updateNotificationPreferencesApi({ nearbyBackgroundNotifications: false }).catch(() => null),
+                },
+                {
+                  text: language?.startsWith('fr') ? 'Continuer' : 'Continue',
+                  onPress: () => { void requestBackgroundAccess(preferences); },
+                },
+              ],
+            );
+          }
+        }
+
+        const permission = await Location.getForegroundPermissionsAsync();
+        if (!active || permission.status !== 'granted') return;
+
+        const currentPosition = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        await checkProximity(currentPosition);
+        if (!active) return;
+
+        const subscription = await Location.watchPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+          distanceInterval: 250,
+          timeInterval: 180000,
+        }, checkProximity);
+        if (active) locationSubscription = subscription;
+        else subscription.remove();
+      } catch (error) {
+        console.warn('nearby business location setup failed:', error?.message || error);
+      }
+    };
+
+    startLocationChecks();
+    return () => {
+      active = false;
+      locationSubscription?.remove();
+    };
+  }, [isGuest, isProMode, user?._id]));
 
   useEffect(() => {
     return () => {
@@ -2102,28 +2324,7 @@ export default function HomeScreen() {
     });
   };
 
-  const handleShareApp = useCallback(async () => {
-    const inviteTitle = tr('shareAppTitle', 'Partager GoOn');
-    const inviteMessage = tr(
-      'shareAppMessage',
-      `Decouvre GoOn et telecharge l'app ici:\n\n📱 iPhone (App Store): ${APP_STORE_URL}\n🤖 Android (Play Store): ${PLAY_STORE_URL}`
-    );
-
-    try {
-      await Share.share({
-        title: inviteTitle,
-        message: inviteMessage,
-        url: APP_STORE_URL,
-      });
-    } catch (error) {
-      Alert.alert(
-        tr('error', 'Erreur'),
-        tr('shareAppError', 'Impossible de partager l\'application pour le moment.')
-      );
-    }
-  }, [tr]);
-
-  const handleSwitchToProSpace = useCallback(() => {
+  const handleSwitchToProSpace = useCallback(async () => {
     if (isGuest) {
       setDrawerOpen(false);
       navigation.navigate('Login');
@@ -2132,16 +2333,51 @@ export default function HomeScreen() {
 
     if (isSwitchingMode) return;
 
-    const nextRoute = isProMode ? 'UserHome' : 'ProHome';
-    const nextMode = isProMode ? 'user' : 'pro';
+    if (isProMode) {
+      setDrawerOpen(false);
+      setIsSwitchingMode(true);
+      AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
+      modeSwitchTimeoutRef.current = setTimeout(() => {
+        setIsSwitchingMode(false);
+        navigation.navigate('UserHome');
+      }, MODE_SWITCH_GIF_DURATION_MS);
+      return;
+    }
+
     setDrawerOpen(false);
     setIsSwitchingMode(true);
-    AsyncStorage.setItem(APP_MODE_STORAGE_KEY, nextMode).catch(() => {});
+    try {
+      const companyResponse = await api.get('/companies/me');
+      const companyId = String(companyResponse?.data?._id || '').trim();
+      if (!companyId) {
+        setIsSwitchingMode(false);
+        navigation.navigate('CreateCompany');
+        return;
+      }
 
-    modeSwitchTimeoutRef.current = setTimeout(() => {
+      let subscription = null;
+      try {
+        const subscriptionResponse = await api.get(`/subscriptions/company/${companyId}`);
+        subscription = subscriptionResponse?.data?.data || null;
+      } catch (_) {
+        subscription = null;
+      }
+
+      if (!subscription || !['trialing', 'active'].includes(subscription.status)) {
+        setIsSwitchingMode(false);
+        navigation.navigate('SubscriptionPlan', { companyId });
+        return;
+      }
+
+      AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'pro').catch(() => {});
+      modeSwitchTimeoutRef.current = setTimeout(() => {
+        setIsSwitchingMode(false);
+        navigation.navigate('ProHome');
+      }, MODE_SWITCH_GIF_DURATION_MS);
+    } catch (_) {
       setIsSwitchingMode(false);
-      navigation.navigate(nextRoute);
-    }, MODE_SWITCH_GIF_DURATION_MS);
+      navigation.navigate('CreateCompany');
+    }
   }, [isGuest, navigation, isProMode, isSwitchingMode]);
 
   const drawerMainItems = [
@@ -2274,20 +2510,36 @@ export default function HomeScreen() {
       >
         <Pressable style={styles.notifBackdrop} onPress={() => setNotifOpen(false)}>
           <Pressable style={styles.notifPanel} onPress={() => {}}>
+            <View style={styles.notifHandle} />
             <View style={styles.notifHeaderRow}>
-              <View>
+              <View style={styles.notifHeading}>
                 <Text style={styles.notifTitle}>{t('notificationCenter')}</Text>
                 <Text style={styles.notifSubTitle}>
                   {notifStats.total} {t('total')} · {notifStats.unread} {t('pending')}
                 </Text>
               </View>
-              <TouchableOpacity
-                style={[styles.notifActionBtn, effectiveUnreadCount === 0 && { opacity: 0.45 }]}
-                disabled={effectiveUnreadCount === 0}
-                onPress={handleMarkAllRead}
-              >
-                <Text style={styles.notifActionText}>{t('markAllRead')}</Text>
+              <TouchableOpacity style={styles.notifCloseBtn} onPress={() => setNotifOpen(false)} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Fermer' : 'Close'}>
+                <X size={19} color="#44534B" />
               </TouchableOpacity>
+            </View>
+            <View style={styles.notifHeaderActions}>
+                <TouchableOpacity
+                  style={styles.notifFullCenterBtn}
+                  onPress={() => { setNotifOpen(false); navigation.navigate('Notifications'); }}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.notifFullCenterText}>{language === 'fr' ? 'Centre complet' : 'Full center'}</Text>
+                  <ArrowUpRight size={15} color="#176B55" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.notifActionBtn, effectiveUnreadCount === 0 && { opacity: 0.45 }]}
+                  disabled={effectiveUnreadCount === 0}
+                  onPress={handleMarkAllRead}
+                  accessibilityRole="button"
+                >
+                  <CheckCheck size={15} color="#625AA6" />
+                  <Text style={styles.notifActionText}>{t('markAllRead')}</Text>
+                </TouchableOpacity>
             </View>
 
             <View style={styles.notifStatsRow}>
@@ -2302,6 +2554,8 @@ export default function HomeScreen() {
                 style={[styles.notifSwitch, notifOnlyUnread && styles.notifSwitchActive]}
                 onPress={() => setNotifOnlyUnread((v) => !v)}
                 activeOpacity={0.85}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: notifOnlyUnread }}
               >
                 <Text style={[styles.notifSwitchText, notifOnlyUnread && styles.notifSwitchTextActive]}>
                   {t('unreadOnly')}
@@ -2311,6 +2565,8 @@ export default function HomeScreen() {
                 style={[styles.notifSwitch, notifPreview && styles.notifSwitchActive]}
                 onPress={() => setNotifPreview((v) => !v)}
                 activeOpacity={0.85}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: notifPreview }}
               >
                 <Text style={[styles.notifSwitchText, notifPreview && styles.notifSwitchTextActive]}>
                   {t('showPreview')}
@@ -2320,6 +2576,7 @@ export default function HomeScreen() {
 
             <ScrollView
               horizontal
+              style={styles.notifFiltersScroll}
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.notifFiltersRow}
             >
@@ -2331,6 +2588,8 @@ export default function HomeScreen() {
                     style={[styles.notifFilterChip, active && styles.notifFilterChipActive]}
                     onPress={() => setNotifFilter(f.key)}
                     activeOpacity={0.85}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
                   >
                     <Text
                       style={[styles.notifFilterText, active && styles.notifFilterTextActive]}
@@ -2346,10 +2605,14 @@ export default function HomeScreen() {
 
             <FlatList
               data={filteredNotifications}
+              style={styles.notifListViewport}
               keyExtractor={(item, index) => String(item?._id || item?.id || `notif-${index}`)}
               contentContainerStyle={styles.notifList}
               showsVerticalScrollIndicator={false}
               renderItem={({ item }) => {
+                if (notifPreview) {
+                  return <NotificationCard notification={item} onNavigate={() => setNotifOpen(false)} />;
+                }
                 const meta = getNotificationMeta(item);
                 const senderName = String(item?.senderId?.name || tr('unknownSender', 'Unknown sender')).trim();
                 const { title: displayTitle, message: displayMessage } = getLocalizedNotificationCopy(item, activeLanguage, {
@@ -2416,7 +2679,11 @@ export default function HomeScreen() {
         </Pressable>
       </Modal>
 
-      <Modal visible={isSwitchingMode} transparent animationType="fade">
+      <Modal
+        visible={isSwitchingMode}
+        transparent
+        animationType="fade"
+      >
         <View style={styles.modeSwitchOverlay}>
           <Image
             source={require('../assets/LogoAnimeGoOn.gif')}
@@ -2535,6 +2802,7 @@ export default function HomeScreen() {
         animationType="slide"
         onRequestClose={closeBannerDetails}
       >
+        <SafeAreaProvider>
         <View style={styles.bannerDetailsOverlay}>
           <Pressable style={styles.bannerDetailsBackdrop} onPress={closeBannerDetails} />
           <SafeAreaView style={styles.bannerDetailsScreen}>
@@ -2615,6 +2883,7 @@ export default function HomeScreen() {
             </ScrollView>
           </SafeAreaView>
         </View>
+        </SafeAreaProvider>
       </Modal>
 
       <Modal
@@ -2622,37 +2891,39 @@ export default function HomeScreen() {
         animationType="fade"
         onRequestClose={closeBannerMediaViewer}
       >
-        <SafeAreaView style={styles.bannerMediaViewerFullscreen}>
-          <View style={styles.bannerMediaViewerHeader}>
-            <Text style={styles.bannerMediaViewerTitle}>{tr('mediaPreview', 'Apercu media')}</Text>
-            <TouchableOpacity style={styles.bannerDetailsCloseBtn} onPress={closeBannerMediaViewer}>
-              <Text style={styles.bannerDetailsCloseBtnText}>{tr('close', 'Fermer')}</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.bannerMediaViewerBody}>
-            {bannerMediaViewer?.type === 'video' && !!bannerMediaViewerUrl ? (
-              <BannerVideo
-                uri={isSafeHttpUrl(bannerMediaViewerUrl) ? bannerMediaViewerUrl : ''}
-                style={styles.bannerMediaViewerVideo}
-                contentFit="contain"
-                autoPlay
-                looping
-                muted={false}
-                startAtBeginning
-                isActive={!!bannerMediaViewer}
-                nativeControls
-              />
-            ) : bannerMediaViewer?.type === 'image' && !!bannerMediaViewerUrl ? (
-              <Image
-                source={{ uri: bannerMediaViewerUrl }}
-                style={styles.bannerMediaViewerImage}
-                resizeMode="contain"
-              />
-            ) : (
-              <Text style={styles.bannerMediaViewerEmptyText}>{tr('noMediaAvailable', 'Aucun media disponible')}</Text>
-            )}
-          </View>
-        </SafeAreaView>
+        <SafeAreaProvider>
+          <SafeAreaView style={styles.bannerMediaViewerFullscreen}>
+            <View style={styles.bannerMediaViewerHeader}>
+              <Text style={styles.bannerMediaViewerTitle}>{tr('mediaPreview', 'Apercu media')}</Text>
+              <TouchableOpacity style={styles.bannerDetailsCloseBtn} onPress={closeBannerMediaViewer}>
+                <Text style={styles.bannerDetailsCloseBtnText}>{tr('close', 'Fermer')}</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.bannerMediaViewerBody}>
+              {bannerMediaViewer?.type === 'video' && !!bannerMediaViewerUrl ? (
+                <BannerVideo
+                  uri={isSafeHttpUrl(bannerMediaViewerUrl) ? bannerMediaViewerUrl : ''}
+                  style={styles.bannerMediaViewerVideo}
+                  contentFit="contain"
+                  autoPlay
+                  looping
+                  muted={false}
+                  startAtBeginning
+                  isActive={!!bannerMediaViewer}
+                  nativeControls
+                />
+              ) : bannerMediaViewer?.type === 'image' && !!bannerMediaViewerUrl ? (
+                <Image
+                  source={{ uri: bannerMediaViewerUrl }}
+                  style={styles.bannerMediaViewerImage}
+                  resizeMode="contain"
+                />
+              ) : (
+                <Text style={styles.bannerMediaViewerEmptyText}>{tr('noMediaAvailable', 'Aucun media disponible')}</Text>
+              )}
+            </View>
+          </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
 
       {/* ── Header ── */}
@@ -2717,7 +2988,16 @@ export default function HomeScreen() {
             </Text>
             <TouchableOpacity
               style={styles.pushWarningBtn}
-              onPress={() => navigation.navigate('NotificationLabs')}
+              onPress={async () => {
+                if (typeof resyncPushToken === 'function') {
+                  const result = await resyncPushToken();
+                  if (result?.success) {
+                    Alert.alert(homeText('pushReadyTitle', 'Notifications prêtes'), homeText('pushReadyBody', 'Votre appareil est synchronisé.'));
+                    return;
+                  }
+                }
+                navigation.navigate('NotificationLabs');
+              }}
               activeOpacity={0.85}
             >
               <Text style={styles.pushWarningBtnText}>{homeText('openNotificationLabs', 'Ouvrir Notification Labs')}</Text>
@@ -2827,6 +3107,79 @@ export default function HomeScreen() {
           }
         />
 
+        {!isGuest && !isProMode ? (
+          <BusinessDiscoveryFeed
+            onOpenCompany={(companyId) => navigation.navigate('MainTabs', {
+              screen: 'CompanyHome',
+              params: { companyId, currentUserId: user?._id },
+            })}
+            onOpenLocation={(companyId) => navigation.navigate('BusinessLocation', { companyId })}
+            onOpenEvent={(eventId, item) => navigation.navigate('BusinessEventDetail', {
+              eventId,
+              targetId: eventId,
+              businessId: String(item.company?._id || ''),
+              companyName: item.company?.name || '',
+              language: activeLanguage === 'fr' ? 'fr' : 'en',
+              event: {
+                ...item.snapshot,
+                companyName: item.company?.name || '',
+              },
+            })}
+            onOpenPromotion={(promotionId) => navigation.navigate('PromotionDetail', {
+              promotionId,
+              source: 'discovery',
+            })}
+          />
+        ) : null}
+
+        {!isProMode && recommendedCompanies.length ? (
+          <View style={{ marginTop: 4 }}>
+            <View style={[styles.sectionTitleRow, { marginTop: 8 }]}>
+              <Text style={styles.sectionTitle}>{activeLanguage === 'fr' ? 'Recommandé pour vous' : 'Recommended for you'}</Text>
+              <View style={styles.sectionTitleLine} />
+            </View>
+            <FlatList
+              data={recommendedCompanies}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyExtractor={(item) => `recommendation-${item.id}`}
+              contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}
+              renderItem={({ item }) => {
+                const categoryLabel = localizedCategories.find((category) => String(category.id) === String(item.recommendation?.categoryId))?.label;
+                const reason = item.recommendation?.reason || (item.recommendation?.reasonType === 'shared_category'
+                  ? (activeLanguage === 'fr'
+                    ? `Dans une catégorie qui vous intéresse${categoryLabel ? ` · ${categoryLabel}` : ''}`
+                    : `In a category you are interested in${categoryLabel ? ` · ${categoryLabel}` : ''}`)
+                  : (activeLanguage === 'fr' ? 'Récemment publiée sur GoOn' : 'Recently published on GoOn'));
+                return (
+                  <View key={`recommendation-${item.id}`} style={{ width: 148, minHeight: 128, borderRadius: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E8E1D7' }}>
+                    <TouchableOpacity
+                      style={{ width: '100%', minHeight: 128, padding: 12, paddingTop: 24, alignItems: 'center' }}
+                      activeOpacity={0.85}
+                      onPress={() => navigation.navigate('MainTabs', { screen: 'CompanyHome', params: { companyId: item.id, currentUserId: user?._id } })}
+                      accessibilityRole="button"
+                    >
+                      <View style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, borderWidth: 2, borderColor: item.color, overflow: 'hidden', marginBottom: 8 }}>
+                        {item.logo ? <Image source={{ uri: item.logo }} style={{ width: 44, height: 44, borderRadius: 22 }} /> : <Text style={{ color: item.color, fontSize: 20, fontWeight: '800' }}>{item.name.slice(0, 1)}</Text>}
+                      </View>
+                      <Text style={styles.featuredName} numberOfLines={1}>{item.name}</Text>
+                      <Text style={{ color: C.textSecondary, fontSize: 9, lineHeight: 12, textAlign: 'center', marginTop: 4 }} numberOfLines={2}>{reason}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{ position: 'absolute', top: 5, right: 5, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}
+                      onPress={() => hideRecommendedCompany(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={activeLanguage === 'fr' ? `Masquer ${item.name}` : `Hide ${item.name}`}
+                    >
+                      <X size={14} color={C.textSecondary} />
+                    </TouchableOpacity>
+                  </View>
+                );
+              }}
+            />
+          </View>
+        ) : null}
+
         {/* ── Catégories ── */}
         <View style={styles.sectionTitleRow}>
           <Text style={styles.sectionTitle}>{t('categories')}</Text>
@@ -2870,14 +3223,25 @@ export default function HomeScreen() {
         <View style={{ height: 100 }} />
       </ScrollView>
 
-      {/* ── Bouton flottant Partager application ── */}
-      <TouchableOpacity
-        style={styles.fab}
-        onPress={handleShareApp}
-        activeOpacity={0.85}
-      >
-        <Text style={styles.fabIcon}>📤</Text>
-      </TouchableOpacity>
+      {!isProMode ? (
+        <Pressable
+          style={styles.classifiedFab}
+          onPress={() => navigation.navigate('MarketplaceBrowse')}
+          accessibilityRole="button"
+          accessibilityLabel={activeLanguage === 'fr'
+            ? `Ouvrir les petites annonces${newMarketplaceCount ? `, ${newMarketplaceCount} nouvelles` : ''}`
+            : `Open classifieds${newMarketplaceCount ? `, ${newMarketplaceCount} new` : ''}`}
+        >
+          <Newspaper size={19} color={C.white} />
+          <Text style={styles.classifiedFabText}>{activeLanguage === 'fr' ? 'Petites annonces' : 'Classifieds'}</Text>
+          {newMarketplaceCount > 0 ? (
+            <View style={styles.classifiedBadge}>
+              <Text style={styles.classifiedBadgeText}>{newMarketplaceCount > 99 ? '99+' : newMarketplaceCount}</Text>
+            </View>
+          ) : null}
+        </Pressable>
+      ) : null}
+
     </View>
   );
 }
@@ -3143,36 +3507,53 @@ const styles = StyleSheet.create({
   },
   notifPanel: {
     height: '78%',
-    backgroundColor: '#fff',
+    backgroundColor: '#F3F6F5',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    paddingTop: 16,
+    paddingTop: 10,
     paddingHorizontal: 16,
+  },
+  notifHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#CED9D3',
+    alignSelf: 'center',
+    marginBottom: 14,
   },
   notifHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    gap: 12,
+    marginBottom: 14,
   },
+  notifHeading: { flex: 1 },
+  notifCloseBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#E7EDE9' },
+  notifHeaderActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
+  notifFullCenterBtn: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#DDEDE6' },
+  notifFullCenterText: { color: '#176B55', fontSize: 12, fontWeight: '800' },
   notifTitle: {
     fontSize: 20,
     fontWeight: '800',
-    color: C.textPrimary,
+    color: '#202823',
   },
   notifSubTitle: {
     fontSize: 12,
-    color: C.textSecondary,
-    marginTop: 2,
+    color: '#69766F',
+    marginTop: 4,
   },
   notifActionBtn: {
-    backgroundColor: '#EEF2FF',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 10,
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#EDEAF6',
+    paddingHorizontal: 12,
+    borderRadius: 8,
   },
   notifActionText: {
-    color: '#3730A3',
+    color: '#625AA6',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -3183,10 +3564,10 @@ const styles = StyleSheet.create({
   },
   notifStatChip: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
+    borderColor: '#E0E9E4',
+    borderRadius: 8,
     paddingVertical: 10,
     alignItems: 'center',
   },
@@ -3202,9 +3583,9 @@ const styles = StyleSheet.create({
   },
   notifSwitch: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#E8EEEB',
     paddingVertical: 10,
-    borderRadius: 12,
+    borderRadius: 8,
     alignItems: 'center',
   },
   notifSwitchActive: {
@@ -3219,17 +3600,22 @@ const styles = StyleSheet.create({
   notifSwitchTextActive: {
     color: C.purpleDark,
   },
+  notifFiltersScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+    marginBottom: 10,
+  },
   notifFiltersRow: {
     gap: 8,
     paddingHorizontal: 2,
-    paddingBottom: 10,
+    alignItems: 'center',
   },
   notifFilterChip: {
     borderRadius: 999,
     paddingHorizontal: 12,
-    backgroundColor: '#F3F4F6',
-    alignSelf: 'flex-start',
-
+    minHeight: 36,
+    justifyContent: 'center',
+    backgroundColor: '#E8EEEB',
   },
   notifFilterChipActive: {
     backgroundColor: C.purple,
@@ -3239,13 +3625,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
-    paddingBottom: 8,
-    paddingTop: 8,
-    marginBottom: 2,
   },
   notifFilterTextActive: {
     color: '#fff',
   },
+  notifListViewport: { flex: 1 },
   notifList: {
     paddingBottom: 24,
   },
@@ -3386,7 +3770,7 @@ const styles = StyleSheet.create({
     width: 120,
     height: 120,
     borderRadius: 999,
-    left: -36,
+       left: -36,
     bottom: -50,
     zIndex: 0,
   },
@@ -3644,6 +4028,8 @@ const styles = StyleSheet.create({
   bannerEditorActions: {
     marginTop: 8,
     flexDirection: 'row',
+    marginTop: 8,
+    flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: 8,
   },
@@ -3893,23 +4279,28 @@ const styles = StyleSheet.create({
   categoryIcon:  { fontSize: 28, marginBottom: 10},
   categoryLabel: { fontSize: 14, fontWeight: '700', color: C.white, lineHeight: 19 },
 
-  // FAB
-  fab: {
+  classifiedFab: {
     position: 'absolute',
+    left: '50%',
     bottom: 32,
-    right: 24,
-    width: 50,
+    width: 190,
+    maxWidth: '90%',
     height: 50,
-    borderRadius: 98,
-    backgroundColor: C.purple,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 9,
+    paddingHorizontal: 16,
+    borderRadius: 25,
+    backgroundColor: C.purple,
+    transform: [{ translateX: -95 }],
     shadowColor: C.purple,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.45,
-    shadowRadius: 13,
-    elevation: 10,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.32,
+    shadowRadius: 10,
+    elevation: 9,
   },
-  fabIcon: { fontSize: 18, position: 'absolute' },
-  fabPlus: { fontSize: 18, color: C.white, fontWeight: '300', marginTop: -4 },
+  classifiedFabText: { color: C.white, fontSize: 13, fontWeight: '800' },
+  classifiedBadge: { position: 'absolute', top: -5, right: -5, minWidth: 21, height: 21, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 11, borderWidth: 2, borderColor: C.white, backgroundColor: '#E11D48' },
+  classifiedBadgeText: { color: C.white, fontSize: 10, fontWeight: '800' },
 });
