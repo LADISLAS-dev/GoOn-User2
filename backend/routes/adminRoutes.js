@@ -16,6 +16,12 @@ const {
   normalizeBusinessTypeKey,
   normalizeBusinessTypePayload,
 } = require('../services/businessTypeService');
+const crypto = require('crypto');
+const firebaseAdmin = require('../services/firebaseAdmin');
+const Employee = require('../models/Employee');
+const Role = require('../models/Role');
+const PlatformDelegation = require('../models/PlatformDelegation');
+const { ensureCompanyDefaultRoles } = require('../services/rbacService');
 
 const router = express.Router();
 
@@ -304,6 +310,187 @@ router.get('/audit-logs', async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ error: 'Impossible de charger le journal plateforme.' });
+  }
+});
+
+router.get('/delegations', async (req, res) => {
+  try {
+    const delegations = await PlatformDelegation.find({})
+      .populate('userId', 'name email avatar')
+      .populate('companyIds', 'name businessTypeId setupStatus isVerified')
+      .populate('createdBy', 'name email')
+      .sort({ updatedAt: -1 })
+      .lean();
+    return res.json({ success: true, data: delegations });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger les délégations administratives.' });
+  }
+});
+
+router.post('/delegations', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim().slice(0, 120);
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const companyIds = [...new Set((Array.isArray(req.body?.companyIds) ? req.body.companyIds : []).map((id) => String(id || '').trim()).filter(Boolean))];
+    const roleKey = ['manager', 'staff'].includes(String(req.body?.roleKey || 'manager')) ? String(req.body.roleKey || 'manager') : 'manager';
+
+    if (!name) return res.status(400).json({ error: 'Le nom est obligatoire.' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Adresse e-mail invalide.' });
+    if (!companyIds.length) return res.status(400).json({ error: 'Sélectionnez au moins une entreprise.' });
+    if (companyIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+
+    const [companies, actorId] = await Promise.all([
+      Company.find({ _id: { $in: companyIds } }).select('_id name').lean(),
+      getAdminActorId(req, res),
+    ]);
+    if (!actorId) return;
+    if (companies.length !== companyIds.length) return res.status(400).json({ error: 'Une entreprise sélectionnée est introuvable.' });
+
+    let firebaseUser;
+    let isNewFirebaseUser = false;
+    try {
+      firebaseUser = await firebaseAdmin.auth().getUserByEmail(email);
+    } catch (error) {
+      if (error?.code !== 'auth/user-not-found') throw error;
+      const temporaryPassword = crypto.randomBytes(18).toString('base64url');
+      firebaseUser = await firebaseAdmin.auth().createUser({
+        email,
+        password: temporaryPassword,
+        displayName: name,
+        emailVerified: false,
+        disabled: false,
+      });
+      isNewFirebaseUser = true;
+    }
+
+    let user = await User.findOne({ firebaseUid: firebaseUser.uid });
+    if (!user) {
+      user = await User.create({ firebaseUid: firebaseUser.uid, name, email });
+    } else {
+      user.name = name;
+      user.email = email;
+      await user.save();
+    }
+
+    for (const company of companies) {
+      await ensureCompanyDefaultRoles(company._id);
+      const role = await Role.findOne({ companyId: company._id, key: roleKey });
+      if (!role) return res.status(500).json({ error: `Le rôle ${roleKey} est introuvable pour ${company.name}.` });
+      await Employee.findOneAndUpdate(
+        { companyId: company._id, userId: user._id },
+        { $set: { roleId: role._id, status: 'active', addedBy: actorId } },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      );
+    }
+
+    const delegation = await PlatformDelegation.findOneAndUpdate(
+      { firebaseUid: firebaseUser.uid },
+      {
+        $set: {
+          userId: user._id,
+          name,
+          email,
+          companyIds: companies.map((company) => company._id),
+          roleKey,
+          status: 'active',
+          createdBy: actorId,
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    await logAuditEvent(req, {
+      scope: 'platform',
+      actorId,
+      action: 'delegation.create',
+      entityType: 'platform_delegation',
+      entityId: delegation._id,
+      changedFields: ['name', 'email', 'status', 'roleKey', 'companyIds'],
+    });
+
+    let resetLink;
+    try {
+      resetLink = await firebaseAdmin.auth().generatePasswordResetLink(email);
+    } catch (error) {
+      return res.status(500).json({ error: 'Impossible de créer le lien de réinitialisation du mot de passe.' });
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: await PlatformDelegation.findById(delegation._id)
+        .populate('userId', 'name email avatar')
+        .populate('companyIds', 'name businessTypeId setupStatus isVerified')
+        .populate('createdBy', 'name email')
+        .lean(),
+      setup: { isNewFirebaseUser, resetLink },
+    });
+  } catch (error) {
+    if (error?.code === 'auth/email-already-exists') return res.status(409).json({ error: 'Ce compte Firebase existe déjà.' });
+    return res.status(500).json({ error: error.message || 'Impossible de créer cette délégation.' });
+  }
+});
+
+router.patch('/delegations/:id', async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Identifiant de délégation invalide.' });
+    const delegation = await PlatformDelegation.findById(req.params.id);
+    if (!delegation) return res.status(404).json({ error: 'Délégation introuvable.' });
+
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+
+    const status = ['active', 'suspended', 'revoked'].includes(req.body?.status) ? req.body.status : delegation.status;
+    let companyIds = delegation.companyIds.map((id) => String(id));
+    if (Array.isArray(req.body?.companyIds)) {
+      companyIds = [...new Set(req.body.companyIds.map((id) => String(id || '').trim()).filter(Boolean))];
+      if (companyIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+      const existingCount = await Company.countDocuments({ _id: { $in: companyIds } });
+      if (existingCount !== companyIds.length) return res.status(400).json({ error: 'Une entreprise sélectionnée est introuvable.' });
+    }
+
+    if (status === 'revoked') {
+      await Employee.deleteMany({ companyId: { $in: companyIds }, userId: delegation.userId });
+    } else {
+      const roleKey = delegation.roleKey === 'staff' ? 'staff' : 'manager';
+      for (const companyId of companyIds) {
+        await ensureCompanyDefaultRoles(companyId);
+        const role = await Role.findOne({ companyId, key: roleKey });
+        if (!role) continue;
+        await Employee.findOneAndUpdate(
+          { companyId, userId: delegation.userId },
+          { $set: { roleId: role._id, status: status === 'active' ? 'active' : 'suspended', addedBy: actorId } },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
+      }
+
+      const selected = new Set(companyIds);
+      await Employee.updateMany(
+        { userId: delegation.userId, companyId: { $nin: [...selected].map((id) => new mongoose.Types.ObjectId(id)) } },
+        { $set: { status: 'suspended' } }
+      );
+    }
+
+    delegation.status = status;
+    delegation.companyIds = companyIds.map((id) => new mongoose.Types.ObjectId(id));
+    await delegation.save();
+
+    await logAuditEvent(req, {
+      scope: 'platform',
+      actorId,
+      action: status === 'revoked' ? 'delegation.revoke' : 'delegation.update',
+      entityType: 'platform_delegation',
+      entityId: delegation._id,
+      changedFields: ['status', 'companyIds'],
+    });
+
+    const updated = await PlatformDelegation.findById(delegation._id)
+      .populate('userId', 'name email avatar')
+      .populate('companyIds', 'name businessTypeId setupStatus isVerified')
+      .populate('createdBy', 'name email')
+      .lean();
+    return res.json({ success: true, data: updated });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Impossible de modifier cette délégation.' });
   }
 });
 

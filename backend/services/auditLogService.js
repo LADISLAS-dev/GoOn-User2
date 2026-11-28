@@ -5,28 +5,33 @@ const AUDIT_ACTIONS = new Set([
   'employee.add', 'employee.update', 'employee.invite', 'employee.accept_invite', 'employee.invite_revoke', 'role.create', 'role.update',
   'module.update', 'appointment.update', 'appointment.delete',
   'business_type.create', 'business_type.update', 'business_module.update',
+  'company.update', 'ai_action_proposal.reject',
   'product.create', 'product.update', 'product.archive', 'inventory.movement',
+  'promotion.create', 'promotion.update', 'promotion.archive',
   'supplier.create', 'supplier.update', 'purchase_order.create', 'purchase_order.receive',
   'invoice.create', 'invoice.update', 'invoice.issue', 'invoice.payment',
   'sales_order.create', 'sales_order.confirm', 'sales_order.fulfill', 'sales_order.cancel', 'sales_order.payment',
+  'delegation.create', 'delegation.update', 'delegation.revoke',
 ]);
 
 const AUDIT_ENTITY_TYPES = new Set([
-  'customer', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'appointment', 'product', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment',
+  'customer', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'appointment', 'product', 'promotion_coupon', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment', 'company', 'ai_action_proposal', 'platform_delegation',
 ]);
 
 const PLATFORM_ACTIONS = new Set([
   'business_type.create', 'business_type.update', 'business_module.update',
+  'delegation.create', 'delegation.update', 'delegation.revoke',
 ]);
 
 const AUDIT_FIELDS = new Set([
   'name', 'email', 'phone', 'status', 'tags', 'notes',
-  'cancellationReason', 'roleKey', 'permissions', 'enabledModules', 'roleId',
+  'cancellationReason', 'roleKey', 'permissions', 'enabledModules', 'roleId', 'companyIds',
   'moduleKeys', 'labels', 'icon', 'active', 'sortOrder',
   'sku', 'barcode', 'category', 'priceMinor', 'currency', 'reorderPoint', 'stockOnHand', 'reason',
   'supplierId', 'lines', 'expectedAt', 'unitCostMinor', 'receivedQuantity',
   'invoiceNumber', 'customerId', 'subtotalMinor', 'taxMinor', 'totalMinor', 'paidMinor', 'amountMinor', 'method',
-  'actorType', 'channel', 'tableNumber', 'tipRateBps', 'tipMinor', 'paymentMethod', 'paymentStatus', 'reference',
+  'actorType', 'channel', 'tableNumber', 'tipRateBps', 'tipMinor', 'paymentMethod', 'paymentStatus', 'reference', 'description', 'status',
+  'code', 'title', 'discountPercent', 'minSubtotalMinor', 'maxDiscountMinor', 'maxRedemptions', 'startsAt', 'expiresAt', 'applicableProductIds',
 ]);
 
 function buildAuditLogRecord(req, event) {
@@ -57,6 +62,7 @@ function buildAuditLogRecord(req, event) {
     action: event.action,
     entityType: event.entityType,
     entityId,
+    ...(event.actionProposalId ? { actionProposalId: event.actionProposalId } : {}),
     changedFields: [...new Set(
       (Array.isArray(event.changedFields) ? event.changedFields : [])
         .map((field) => String(field || '').trim())
@@ -70,7 +76,11 @@ function buildAuditLogRecord(req, event) {
 async function logAuditEvent(req, event) {
   try {
     const record = buildAuditLogRecord(req, event);
-    await AuditLog.create(record);
+    if (event.actionProposalId) {
+      await AuditLog.updateOne({ actionProposalId: event.actionProposalId }, { $setOnInsert: record }, { upsert: true });
+    } else {
+      await AuditLog.create(record);
+    }
     return true;
   } catch (error) {
     console.error('Audit log write failed:', error?.message || error);
