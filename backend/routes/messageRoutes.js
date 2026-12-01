@@ -7,11 +7,13 @@ const Message = require('../models/Message');
 const Appointment = require('../models/Appointment');
 const Company = require('../models/company');
 const User = require('../models/User');
-const Notification = require('../models/Notification');
 const authMiddleware = require('../middleware/authMiddleware');
 const { messageFileFilter } = require('../middleware/upload');
-const { sendExpoPushNotificationToUser } = require('../utils/expoPush');
 const { extractAllPushTokens } = require('../utils/pushTokenSelection');
+const { notificationEngine } = require('../services/notificationEngine');
+const { businessEventEngine } = require('../services/businessEventEngine');
+const { buildMessageReceivedEvent } = require('../services/businessEventPayloads');
+
 
 const typingMap = new Map();
 const typingKey = (companyId, senderId, receiverId) => `${companyId}:${senderId}:${receiverId}`;
@@ -345,84 +347,45 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
       attachmentSize: hasAttachment ? req.file.size : null,
     });
 
+    try {
+      await businessEventEngine.publish(buildMessageReceivedEvent(message, receiver._id));
+    } catch (eventError) {
+      console.error('MESSAGE_RECEIVED event persistence failed:', eventError?.message || eventError);
+    }
+
     const previewMessage = hasAttachment
       ? `${req.file.mimetype?.startsWith('image/') ? 'Photo' : 'Document'}: ${req.file.originalname}`
       : cleanedText;
 
-    const notification = await Notification.create({
-      companyId: company._id,
-      senderId: currentUser._id,
-      receiverId: receiver._id,
-      title: currentUser.name,
-      message: previewMessage,
-      type: 'message',
-      read: false,
-      status: 'pending',
-    });
-
     const senderTokens = new Set(extractAllPushTokens(currentUser));
     const receiverTokens = extractAllPushTokens(receiver);
     const targetTokens = receiverTokens.filter((token) => !senderTokens.has(token));
+    const skipPushReason = targetTokens.length ? '' : receiverTokens.length
+      ? 'Receiver tokens match sender tokens (same device/session), push skipped to avoid self-delivery'
+      : 'No push tokens found for receiver user';
 
-    let notificationStatus = 'failed';
-    let pushErrorMessage = null;
-    let successCount = 0;
-
-    if (targetTokens.length) {
-      const pushResult = await sendExpoPushNotificationToUser(receiver, {
+    await notificationEngine.notify({
+      receiver,
+      notification: {
+        companyId: company._id,
+        senderId: currentUser._id,
         title: currentUser.name,
-        body: previewMessage,
-        data: {
-          type: 'message',
-          messageId: String(message._id),
-          notificationId: String(notification._id),
-          companyId: String(company._id),
-          senderId: String(currentUser._id),
-          senderName: currentUser.name,
-        },
-      }, {
-        tokens: targetTokens,
-      });
-
-      successCount = pushResult.successCount || 0;
-
-      if (pushResult.queuedForDigest) {
-        notificationStatus = 'pending';
-        pushErrorMessage = 'Queued for digest summary delivery';
-        console.log('[PUSH] Message notification queued for digest delivery');
-      } else if (successCount > 0) {
-        notificationStatus = 'sent';
-        console.log(`[PUSH] Message notification sent to ${successCount}/${targetTokens.length} tokens`);
-      } else {
-        pushErrorMessage = pushResult.error || 'Push delivery failed for all recipient tokens';
-        console.log(`[PUSH] Failed to send message notification to all ${targetTokens.length} tokens`);
-      }
-    } else if (receiverTokens.length) {
-      pushErrorMessage = 'Receiver tokens match sender tokens (same device/session), push skipped to avoid self-delivery';
-      console.warn(
-        `Skipped push for message ${message._id}: all receiver tokens are owned by sender`
-      );
-    } else {
-      pushErrorMessage = 'No push tokens found for receiver user';
-      console.warn(
-        `Skipped push for message ${message._id}: receiver has no expoPushToken`
-      );
-    }
-
-    // Update notification status after send attempt
-    await Notification.findByIdAndUpdate(
-      notification._id,
-      {
-        status: notificationStatus,
-        deliveryState: pushErrorMessage === 'Queued for digest summary delivery'
-          ? 'digest_queued'
-          : notificationStatus === 'sent'
-            ? 'sent'
-            : 'failed',
-        ...(pushErrorMessage ? { errorMessage: pushErrorMessage } : {}),
+        message: previewMessage,
+        type: 'message',
+        read: false,
+        status: 'pending',
+        idempotencyKey: `message:${message._id}:created`,
       },
-      { new: true }
-    );
+      data: {
+        messageId: String(message._id),
+        companyId: String(company._id),
+        senderId: String(currentUser._id),
+        senderName: currentUser.name,
+      },
+      pushOptions: { tokens: targetTokens },
+      legacyDeliveryStatus: true,
+      skipPushReason,
+    });
 
     res.status(201).json(message);
   } catch (err) {

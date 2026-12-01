@@ -7,6 +7,7 @@ const {
   canDisplayPublicRestaurantMenu,
   normalizeProductInput,
   normalizeStockMovement,
+  validateProductVariant,
 } = require('../services/productService');
 
 test('public menus are limited to validated restaurant companies', () => {
@@ -99,4 +100,21 @@ test('dish tags, allergens and bulk pricing', () => {
 test('featured flag must be a boolean', () => {
   assert.deepEqual(normalizeProductInput({ isFeatured: true }, { partial: true }), { isFeatured: true });
   assert.throws(() => normalizeProductInput({ isFeatured: 'yes' }, { partial: true }));
+});
+
+test('product size and color options are normalized and bounded', () => {
+  assert.deepEqual(normalizeProductInput({ sizes: [' s ', 'M', 'm'], colors: [' Navy ', 'Navy'] }, { partial: true }), {
+    sizes: ['S', 'M'],
+    colors: ['Navy'],
+  });
+  assert.throws(() => normalizeProductInput({ sizes: 'S,M' }, { partial: true }));
+  assert.throws(() => normalizeProductInput({ colors: Array(21).fill('Blue') }, { partial: true }));
+});
+
+test('retail variant selections must match options configured on the product', () => {
+  const product = { name: 'T-shirt', sizes: ['S', 'M'], colors: ['Navy', 'White'] };
+  assert.deepEqual(validateProductVariant(product, { size: 'M', color: 'Navy' }), { size: 'M', color: 'Navy' });
+  assert.throws(() => validateProductVariant(product, { size: '', color: 'Navy' }));
+  assert.throws(() => validateProductVariant(product, { size: 'XL', color: 'Navy' }));
+  assert.deepEqual(validateProductVariant({ name: 'Cable', sizes: [], colors: [] }, {}), { size: '', color: '' });
 });

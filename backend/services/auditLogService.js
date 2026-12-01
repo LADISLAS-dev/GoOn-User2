@@ -5,32 +5,45 @@ const AUDIT_ACTIONS = new Set([
   'employee.add', 'employee.update', 'employee.invite', 'employee.accept_invite', 'employee.invite_revoke', 'role.create', 'role.update',
   'module.update', 'appointment.update', 'appointment.delete',
   'business_type.create', 'business_type.update', 'business_module.update',
-  'company.update', 'ai_action_proposal.reject',
+  'moderation.report.review', 'moderation.report.dismiss', 'moderation.report.review_attempt', 'moderation.report.dismiss_attempt',
+  'user.access.update',
+  'company.update', 'company.update_attempt', 'company.category_transfer_attempt', 'company.category_transfer', 'company.archive_attempt', 'company.archive', 'company.restore_attempt', 'company.restore', 'company.delete', 'ai_action_proposal.reject',
   'product.create', 'product.update', 'product.archive', 'inventory.movement',
   'promotion.create', 'promotion.update', 'promotion.archive',
   'supplier.create', 'supplier.update', 'purchase_order.create', 'purchase_order.receive',
   'invoice.create', 'invoice.update', 'invoice.issue', 'invoice.payment',
   'sales_order.create', 'sales_order.confirm', 'sales_order.fulfill', 'sales_order.cancel', 'sales_order.payment',
+  'sales_order.ready_attempt', 'sales_order.fulfill_attempt', 'sales_order.cancel_attempt', 'sales_order.confirm_attempt',
+  'subscription.cancel', 'subscription.resume', 'subscription.cancel_attempt', 'subscription.resume_attempt',
   'delegation.create', 'delegation.update', 'delegation.revoke',
+  'communication.send_attempt', 'communication.send',
 ]);
 
 const AUDIT_ENTITY_TYPES = new Set([
-  'customer', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'appointment', 'product', 'promotion_coupon', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment', 'company', 'ai_action_proposal', 'platform_delegation',
+  'customer', 'user', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'moderation_report', 'appointment', 'product', 'promotion_coupon', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment', 'company', 'ai_action_proposal', 'platform_delegation', 'communication_campaign',
 ]);
 
 const PLATFORM_ACTIONS = new Set([
-  'business_type.create', 'business_type.update', 'business_module.update',
+  'business_type.create', 'business_type.update', 'business_module.update', 'company.update', 'company.update_attempt', 'company.category_transfer_attempt', 'company.category_transfer', 'company.archive_attempt', 'company.archive', 'company.restore_attempt', 'company.restore', 'company.delete',
+  'moderation.report.review', 'moderation.report.dismiss', 'moderation.report.review_attempt', 'moderation.report.dismiss_attempt',
+  'sales_order.confirm', 'sales_order.ready', 'sales_order.fulfill', 'sales_order.cancel',
+  'sales_order.confirm_attempt', 'sales_order.ready_attempt', 'sales_order.fulfill_attempt', 'sales_order.cancel_attempt',
+  'subscription.cancel', 'subscription.resume', 'subscription.cancel_attempt', 'subscription.resume_attempt',
+  'user.access.update',
   'delegation.create', 'delegation.update', 'delegation.revoke',
+  'communication.send_attempt', 'communication.send',
 ]);
 
 const AUDIT_FIELDS = new Set([
-  'name', 'email', 'phone', 'status', 'tags', 'notes',
+  'name', 'email', 'phone', 'status', 'tags', 'notes', 'description', 'website', 'location', 'latitude', 'longitude',
+  'openingHours', 'deliveryZones', 'designPresetId', 'businessExperience', 'businessTypeId', 'categoryId', 'categoryIds',
+  'beautyServiceCategories', 'serviceCategories', 'logo', 'backgroundImage', 'carouselImages', 'galleryImages', 'services', 'setupStatus', 'profileValidatedAt', 'isDraft', 'isVerified',
   'cancellationReason', 'roleKey', 'permissions', 'enabledModules', 'roleId', 'companyIds',
   'moduleKeys', 'labels', 'icon', 'active', 'sortOrder',
   'sku', 'barcode', 'category', 'priceMinor', 'currency', 'reorderPoint', 'stockOnHand', 'reason',
   'supplierId', 'lines', 'expectedAt', 'unitCostMinor', 'receivedQuantity',
   'invoiceNumber', 'customerId', 'subtotalMinor', 'taxMinor', 'totalMinor', 'paidMinor', 'amountMinor', 'method',
-  'actorType', 'channel', 'tableNumber', 'tipRateBps', 'tipMinor', 'paymentMethod', 'paymentStatus', 'reference', 'description', 'status',
+  'actorType', 'channel', 'tableNumber', 'tipRateBps', 'tipMinor', 'paymentMethod', 'paymentStatus', 'reference', 'description', 'status', 'cancelAtPeriodEnd', 'cancelledAt',
   'code', 'title', 'discountPercent', 'minSubtotalMinor', 'maxDiscountMinor', 'maxRedemptions', 'startsAt', 'expiresAt', 'applicableProductIds',
 ]);
 
@@ -62,6 +75,13 @@ function buildAuditLogRecord(req, event) {
     action: event.action,
     entityType: event.entityType,
     entityId,
+    ...(event.assistanceSessionId ? { assistanceSessionId: event.assistanceSessionId } : {}),
+    ...(['company.category_transfer_attempt', 'company.category_transfer'].includes(event.action)
+      ? { previousValue: String(event.previousValue || '').slice(0, 80), newValue: String(event.newValue || '').slice(0, 80) }
+      : {}),
+    ...(scope === 'platform' && event.reason
+      ? { reason: String(event.reason).trim().slice(0, 500) }
+      : {}),
     ...(event.actionProposalId ? { actionProposalId: event.actionProposalId } : {}),
     changedFields: [...new Set(
       (Array.isArray(event.changedFields) ? event.changedFields : [])

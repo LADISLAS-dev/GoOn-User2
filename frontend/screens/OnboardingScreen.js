@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLanguage } from '../context/LanguageContext';
 
 const { width, height } = Dimensions.get('window');
 const ONBOARDING_KEY = 'has_seen_onboarding';
@@ -85,8 +86,28 @@ export default function OnboardingScreen({ navigation }) {
   const listRef = useRef(null);
   const [index, setIndex] = useState(0);
   const insets = useSafeAreaInsets();
+  const { t } = useLanguage();
 
-  const translatedSlides = useMemo(() => slides, []);
+  const translatedSlides = useMemo(() => [
+    {
+      ...slides[0],
+      eyebrow: t('onboarding1Eyebrow', 'WELCOME'),
+      title: t('onboarding1Title', 'Welcome to\nGo On'),
+      subtitle: t('onboarding1Subtitle', 'Organize your activity, clients and appointments in one elegant space.'),
+    },
+    {
+      ...slides[1],
+      eyebrow: t('onboarding2Eyebrow', 'SMART PLANNING'),
+      title: t('onboarding2Title', 'Manage your appointments\nwith ease.'),
+      subtitle: t('onboarding2Subtitle', 'Stay on time with reminders and keep your workflow fluid every day.'),
+    },
+    {
+      ...slides[2],
+      eyebrow: t('onboarding3Eyebrow', 'BUSINESS GROWTH'),
+      title: t('onboarding3Title', 'Boost your business\nwith us'),
+      subtitle: t('onboarding3Subtitle', 'Turn every interaction into growth with a professional mobile experience.'),
+    },
+  ], [t]);
 
   const activeSlide = useMemo(() => translatedSlides[index] || translatedSlides[0], [translatedSlides, index]);
   const isLast = index === slides.length - 1;
@@ -163,7 +184,7 @@ export default function OnboardingScreen({ navigation }) {
         {!isLast && (
           <View style={styles.rowTop}>
             <TouchableOpacity onPress={finish} activeOpacity={0.8} style={styles.secondaryAction}>
-              <Text style={styles.skipText}>Skip</Text>
+              <Text style={styles.skipText}>{t('skip', 'Skip')}</Text>
             </TouchableOpacity>
 
             <View style={styles.dots}>
@@ -180,14 +201,14 @@ export default function OnboardingScreen({ navigation }) {
               activeOpacity={0.86}
               style={styles.primaryAction}
             >
-              <Text style={styles.nextText}>{isLast ? 'Done' : 'Next'}</Text>
+              <Text style={styles.nextText}>{isLast ? t('doneLabel', 'Done') : t('nextLabel', 'Next')}</Text>
             </TouchableOpacity>
           </View>
         )}
 
         {isLast ? (
           <TouchableOpacity style={styles.getStartedBtn} onPress={finish} activeOpacity={0.88}>
-            <Text style={styles.getStartedText}>Get Started</Text>
+            <Text style={styles.getStartedText}>{t('getStarted', 'Get Started')}</Text>
           </TouchableOpacity>
         ) : null}
       </View>

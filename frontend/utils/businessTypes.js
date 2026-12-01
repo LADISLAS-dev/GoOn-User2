@@ -36,6 +36,12 @@ const MODULE_LABELS = {
   invoices: { en: 'Invoices', fr: 'Factures' },
   procurement: { en: 'Suppliers & purchasing', fr: 'Fournisseurs et achats' },
   sales_orders: { en: 'Sales orders', fr: 'Commandes de vente' },
+  promotions: { en: 'Promotions & coupons', fr: 'Promotions et coupons' },
+  loyalty: { en: 'Loyalty program', fr: 'Programme fidélité' },
+  marketplace_listings: { en: 'Marketplace listings', fr: 'Annonces Marketplace' },
+  tasks: { en: 'Tasks', fr: 'Tâches' },
+  workflows: { en: 'Workflows', fr: 'Workflows' },
+  documents: { en: 'Documents', fr: 'Documents' },
 };
 
 export function getBusinessModuleLabel(key, language = 'en') {

@@ -42,6 +42,9 @@ const appointmentAppreciationSchema = new mongoose.Schema(
       trim: true,
       maxlength: 300,
     },
+    businessResponse: { type: String, default: '', trim: true, maxlength: 500 },
+    businessRespondedAt: { type: Date, default: null },
+    businessResponderId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }
 );

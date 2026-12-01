@@ -4,9 +4,11 @@ const multer = require('multer');
 
 const UPLOAD_DIR = path.join(__dirname, '../uploads');
 const TEMP_UPLOAD_DIR = path.join(__dirname, '../uploads-temp');
+const PRIVATE_DOCUMENT_TEMP_DIR = path.join(TEMP_UPLOAD_DIR, 'private-documents');
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(TEMP_UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(PRIVATE_DOCUMENT_TEMP_DIR, { recursive: true });
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -125,8 +127,29 @@ const mediaUpload = multer({
   },
 });
 
+const documentStorage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, PRIVATE_DOCUMENT_TEMP_DIR),
+  filename: (req, file, cb) => {
+    const uniqueName = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+    cb(null, uniqueName + path.extname(file.originalname).toLowerCase());
+  },
+});
+
+const documentUpload = multer({
+  storage: documentStorage,
+  fileFilter: (req, file, cb) => {
+    const extension = path.extname(file.originalname || '').toLowerCase();
+    const isPdf = file.mimetype === 'application/pdf' && extension === '.pdf';
+    const isText = file.mimetype === 'text/plain' && extension === '.txt';
+    if (!isPdf && !isText) return cb(new Error('Only PDF and TXT documents are allowed'), false);
+    return cb(null, true);
+  },
+  limits: { fileSize: 20 * 1024 * 1024, files: 1 },
+});
+
 module.exports = upload;
 module.exports.tempUpload = tempUpload;
 module.exports.mediaUpload = mediaUpload;
+module.exports.documentUpload = documentUpload;
 module.exports.validate = validateImageFiles;
 module.exports.messageFileFilter = messageFileFilter;

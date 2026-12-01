@@ -7,17 +7,37 @@ const Invoice = require('../models/Invoice');
 const Customer = require('../models/Customer');
 const User = require('../models/User');
 const Product = require('../models/Product');
+const PromotionCoupon = require('../models/PromotionCoupon');
 const SalesOrder = require('../models/SalesOrder');
 const SalesOrderPayment = require('../models/SalesOrderPayment');
 const authMiddleware = require('../middleware/authMiddleware');
+const superAdminMiddleware = require('../middleware/superAdminMiddleware');
 const { resolveCompanyAccess } = require('../services/rbacService');
+const { findActiveAssistanceSession } = require('../services/adminAssistanceService');
+const { getCompanyModuleKeys } = require('../services/businessModuleService');
 const { logAuditEvent } = require('../services/auditLogService');
 const { normalizePagination } = require('../services/customerService');
 const { buildInvoiceInputFromSalesOrder, normalizeManualPayment } = require('../services/invoiceService');
-const { canDisplayPublicRetailCatalog, canDisplayPublicRestaurantMenu, isProductCatalogCategory, lineUnitPriceMinor } = require('../services/productService');
+const { canDisplayPublicRetailCatalog, canDisplayPublicRestaurantMenu, isProductCatalogCategory, lineUnitPriceMinor, validateProductVariant } = require('../services/productService');
 const { convertMinorAmount, getExchangeRates } = require('../services/exchangeRateService');
 const { distanceBetweenCoordinatesKm, findDeliveryZone } = require('../services/deliveryService');
 const { notifyOrderStatusChange } = require('../services/orderNotificationService');
+const { businessEventEngine } = require('../services/businessEventEngine');
+const { buildOrderBusinessEvent } = require('../services/businessEventPayloads');
+const {
+  awardLoyaltyPointsForPaidOrder,
+  commitLoyaltyReservationForPaidOrder,
+  releaseLoyaltyReservation,
+  reserveLoyaltyPoints,
+} = require('../services/loyaltyService');
+
+async function publishOrderEvent(eventType, order, actorId = null) {
+  try {
+    await businessEventEngine.publish(buildOrderBusinessEvent(eventType, order, actorId));
+  } catch (error) {
+    console.error(`${eventType} event persistence failed:`, error?.message || error);
+  }
+}
 const { toAbsoluteMediaUrl } = require('../utils/mediaUrl');
 const {
   calculateRestaurantOrderTotals,
@@ -26,7 +46,17 @@ const {
   normalizeRetailCheckoutInput,
   normalizeRestaurantCheckoutInput,
   normalizeSalesOrderInput,
+  salesOrderLineKey,
 } = require('../services/salesOrderService');
+const {
+  calculateCouponDiscount,
+  commitCouponReservation,
+  releaseCouponRedemption,
+  releaseCouponReservation,
+  releaseExpiredCouponReservations,
+  reserveCouponRedemption,
+} = require('../services/promotionCouponService');
+const { restoreLoyaltyForCancelledOrder } = require('../services/loyaltyService');
 const {
   assertOnlinePaymentReady,
   authorizeSavedStripeCard,
@@ -68,13 +98,86 @@ function allowPublicRestaurantOrder(req, companyId) {
   return true;
 }
 
+async function reserveCheckoutCoupon(company, couponCode, subtotalMinor, currency, orderLines = []) {
+  if (!couponCode) return { coupon: null, discountMinor: 0 };
+  if (!getCompanyModuleKeys(company).includes('promotions')) {
+    throw Object.assign(new Error('Les promotions ne sont pas activées pour ce commerce.'), { status: 400 });
+  }
+  let coupon = await PromotionCoupon.findOne({
+    companyId: company._id,
+    code: couponCode,
+    status: 'active',
+  }).lean();
+  if (!coupon) throw Object.assign(new Error('Code promotionnel invalide.'), { status: 400 });
+  await releaseExpiredCouponReservations(coupon._id);
+  coupon = await PromotionCoupon.findById(coupon._id).lean();
+  const scopedIds = new Set((coupon.applicableProductIds || []).map((id) => String(id)));
+  const eligibleSubtotalMinor = scopedIds.size
+    ? orderLines.filter((line) => scopedIds.has(String(line.productId))).reduce((sum, line) => sum + Number(line.lineTotalMinor || 0), 0)
+    : subtotalMinor;
+  if (scopedIds.size && eligibleSubtotalMinor <= 0) {
+    throw Object.assign(new Error('Ce code ne s’applique à aucun produit de votre panier.'), { status: 400 });
+  }
+  const discountMinor = calculateCouponDiscount(coupon, subtotalMinor, new Date(), currency, eligibleSubtotalMinor);
+  const reservedCoupon = await reserveCouponRedemption(coupon);
+  return { coupon: reservedCoupon, discountMinor };
+}
+
+async function releaseCheckoutReservation(couponId, orderId) {
+  if (!couponId) return;
+  if (orderId) {
+    const order = await SalesOrder.findOneAndUpdate(
+      { _id: orderId, promotionCouponId: couponId, promotionReservationStatus: 'reserved' },
+      { $set: { promotionReservationStatus: 'released' } },
+      { new: true },
+    ).select('_id').lean();
+    if (!order) return;
+  }
+  await releaseCouponReservation(couponId);
+}
+
+async function reserveCheckoutLoyalty(company, userId, points, currency, subtotalMinor) {
+  if (!points) return { accountId: null, points: 0, discountMinor: 0 };
+  if (!getCompanyModuleKeys(company).includes('loyalty')) {
+    throw Object.assign(new Error('Le programme fidélité n’est pas activé pour ce commerce.'), { status: 400 });
+  }
+  return reserveLoyaltyPoints({ companyId: company._id, userId, currency, points, subtotalMinor });
+}
+
+async function releaseCheckoutLoyalty(reservation, { companyId, userId, currency, orderId } = {}) {
+  if (!reservation?.accountId) return;
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      if (orderId) {
+        const order = await SalesOrder.findOneAndUpdate(
+          { _id: orderId, loyaltyReservationStatus: 'reserved' },
+          { $set: { loyaltyReservationStatus: 'released' } },
+          { new: true, session },
+        );
+        if (!order) return;
+      }
+      await releaseLoyaltyReservation({ companyId, userId, currency, points: reservation.points, session });
+    });
+  } finally {
+    await session.endSession();
+  }
+}
+
 router.post('/public/company/:companyId/checkout', optionalAuthMiddleware, async (req, res) => {
+  let couponReservationId = null;
+  let couponReservationCommitted = false;
+  let couponOrderId = null;
+  let loyaltyReservation = null;
+  let loyaltyReservationCommitted = false;
+  let loyaltyOrderId = null;
+  let loyaltyUserId = null;
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.companyId)) {
       return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
     }
     const company = await Company.findById(req.params.companyId)
-      .select('categoryId categoryIds businessTypeId setupStatus profileValidatedAt paymentAccounts')
+      .select('categoryId categoryIds businessTypeId platformConfig enabledModules setupStatus profileValidatedAt paymentAccounts')
       .lean();
     if (!canDisplayPublicRestaurantMenu(company)) {
       return res.status(404).json({ error: 'Restaurant introuvable.' });
@@ -105,7 +208,7 @@ router.post('/public/company/:companyId/checkout', optionalAuthMiddleware, async
         return res.status(403).json({ error: 'Enregistre une carte et accepte son utilisation future dans ton profil.' });
       }
     }
-    const productIds = input.lines.map((line) => line.productId);
+    const productIds = [...new Set(input.lines.map((line) => line.productId))];
     if (productIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) {
       return res.status(400).json({ error: 'Identifiant article invalide.' });
     }
@@ -150,9 +253,16 @@ router.post('/public/company/:companyId/checkout', optionalAuthMiddleware, async
         note: line.note,
       };
     });
-    const { tipMinor, totalMinor } = calculateRestaurantOrderTotals(subtotalMinor, input.tipRateBps);
     const orderUser = authenticatedUser
       || (req.user?.uid ? await User.findOne({ firebaseUid: req.user.uid }).select('_id') : null);
+    loyaltyUserId = orderUser?._id || null;
+    const promotion = await reserveCheckoutCoupon(company, input.couponCode, subtotalMinor, input.currency, lines);
+    couponReservationId = promotion.coupon?._id || null;
+    const subtotalAfterCouponMinor = subtotalMinor - promotion.discountMinor;
+    loyaltyReservation = await reserveCheckoutLoyalty(company, loyaltyUserId, input.loyaltyPointsToRedeem, input.currency, subtotalAfterCouponMinor);
+    const loyaltyDiscountMinor = loyaltyReservation.discountMinor;
+    const discountedSubtotalMinor = subtotalAfterCouponMinor - loyaltyDiscountMinor;
+    const { tipMinor, totalMinor } = calculateRestaurantOrderTotals(discountedSubtotalMinor, input.tipRateBps);
     const orderNumber = `SO-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const order = await SalesOrder.create({
       companyId: company._id,
@@ -169,9 +279,20 @@ router.post('/public/company/:companyId/checkout', optionalAuthMiddleware, async
       currency: input.currency,
       customer: input.customer,
       lines,
+      promotionCode: promotion.coupon?.code || '',
+      promotionCouponId: promotion.coupon?._id || null,
+      promotionReservationStatus: promotion.coupon ? 'reserved' : '',
+      promotionReservationExpiresAt: promotion.coupon ? new Date(Date.now() + 24 * 60 * 60 * 1000) : null,
+      discountMinor: promotion.discountMinor,
+      loyaltyPointsRedeemed: loyaltyReservation.points,
+      loyaltyDiscountMinor,
+      loyaltyReservationStatus: loyaltyReservation.points ? 'reserved' : '',
+      loyaltyReservationExpiresAt: loyaltyReservation.points ? new Date(Date.now() + 48 * 60 * 60 * 1000) : null,
       totalMinor,
       notes: input.notes,
     });
+    couponOrderId = order._id;
+    loyaltyOrderId = order._id;
     let checkoutUrl = '';
     if (input.paymentMethod !== 'pay_at_venue') {
       try {
@@ -200,6 +321,8 @@ router.post('/public/company/:companyId/checkout', optionalAuthMiddleware, async
         throw error;
       }
     }
+    couponReservationCommitted = true;
+    loyaltyReservationCommitted = true;
     await logAuditEvent(req, {
       companyId: company._id,
       actorId: authenticatedUser?._id || null,
@@ -207,25 +330,42 @@ router.post('/public/company/:companyId/checkout', optionalAuthMiddleware, async
       action: 'sales_order.create',
       entityType: 'sales_order',
       entityId: order._id,
-      changedFields: ['channel', 'tableNumber', 'customer', 'lines', 'tipMinor', 'totalMinor', 'paymentMethod'],
+      changedFields: ['channel', 'tableNumber', 'customer', 'lines', 'promotionCode', 'discountMinor', 'loyaltyPointsRedeemed', 'loyaltyDiscountMinor', 'tipMinor', 'totalMinor', 'paymentMethod'],
     });
+    await publishOrderEvent('ORDER_CREATED', order, authenticatedUser?._id || null);
     return res.status(201).json({
       success: true,
       data: { ...order.toObject(), ...(checkoutUrl ? { checkoutUrl } : {}) },
     });
   } catch (error) {
+    if (couponReservationId && !couponReservationCommitted) await releaseCheckoutReservation(couponReservationId, couponOrderId).catch(() => {});
+    if (loyaltyReservation?.accountId && !loyaltyReservationCommitted) {
+      await releaseCheckoutLoyalty(loyaltyReservation, {
+        companyId: req.params.companyId,
+        userId: loyaltyUserId,
+        currency: req.body?.currency,
+        orderId: loyaltyOrderId,
+      }).catch(() => {});
+    }
     if (error?.status) return res.status(error.status).json({ error: error.message });
     return res.status(500).json({ error: 'Impossible d’envoyer la commande.' });
   }
 });
 
 router.post('/public/retail/company/:companyId/checkout', authMiddleware, async (req, res) => {
+  let couponReservationId = null;
+  let couponReservationCommitted = false;
+  let couponOrderId = null;
+  let loyaltyReservation = null;
+  let loyaltyReservationCommitted = false;
+  let loyaltyOrderId = null;
+  let loyaltyUserId = null;
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.companyId)) {
       return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
     }
     const company = await Company.findById(req.params.companyId)
-      .select('name categoryId categoryIds businessTypeId setupStatus profileValidatedAt paymentAccounts latitude longitude deliveryZones')
+      .select('name categoryId categoryIds businessTypeId platformConfig enabledModules setupStatus profileValidatedAt paymentAccounts latitude longitude deliveryZones')
       .lean();
     if (!canDisplayPublicRetailCatalog(company)) {
       return res.status(404).json({ error: 'Catalogue Retail introuvable.' });
@@ -240,6 +380,7 @@ router.post('/public/retail/company/:companyId/checkout', authMiddleware, async 
     assertOnlinePaymentReady(input.paymentMethod, input.currency, company);
     const user = await User.findOne({ firebaseUid: req.user?.uid }).select('_id firebaseUid name email');
     if (!user) return res.status(401).json({ error: 'Connecte-toi pour passer cette commande.' });
+    loyaltyUserId = user._id;
 
     let deliveryDistanceKm = 0;
     let deliveryFeeMinor = 0;
@@ -266,12 +407,30 @@ router.post('/public/retail/company/:companyId/checkout', authMiddleware, async 
       companyId: company._id,
       status: 'active',
       isAvailable: { $ne: false },
-    }).select('_id name sku priceMinor currency discountPercent bulkMinQuantity bulkDiscountPercent stockOnHand');
+    }).select('_id name sku sizes colors priceMinor currency discountPercent bulkMinQuantity bulkDiscountPercent stockOnHand');
     if (products.length !== productIds.length) {
       return res.status(409).json({ error: 'Un ou plusieurs produits ne sont plus disponibles.' });
     }
 
     const productsById = new Map(products.map((product) => [String(product._id), product]));
+    const variantsByLineKey = new Map();
+    try {
+      for (const line of input.lines) {
+        variantsByLineKey.set(salesOrderLineKey(line), validateProductVariant(productsById.get(line.productId), line));
+      }
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    const quantityByProductId = new Map();
+    for (const line of input.lines) {
+      quantityByProductId.set(line.productId, (quantityByProductId.get(line.productId) || 0) + line.quantity);
+    }
+    for (const [productId, quantity] of quantityByProductId) {
+      const product = productsById.get(productId);
+      if (product.stockOnHand < quantity) {
+        throw Object.assign(new Error(`Stock insuffisant pour ${product.name}.`), { status: 409 });
+      }
+    }
     const needsExchangeRates = products.some((product) => product.currency !== 'USD') || (deliveryZone && deliveryZone.currency !== 'USD');
     const { rates } = needsExchangeRates ? await getExchangeRates() : { rates: null };
     if (deliveryZone) {
@@ -282,10 +441,7 @@ router.post('/public/retail/company/:companyId/checkout', authMiddleware, async 
     let subtotalMinor = 0;
     const lines = input.lines.map((line) => {
       const product = productsById.get(line.productId);
-      if (product.stockOnHand < line.quantity) {
-        throw Object.assign(new Error(`Stock insuffisant pour ${product.name}.`), { status: 409 });
-      }
-      let unitPriceMinor = lineUnitPriceMinor(product, line.quantity);
+      let unitPriceMinor = lineUnitPriceMinor(product, quantityByProductId.get(line.productId));
       if (product.currency !== 'USD') {
         unitPriceMinor = convertMinorAmount(unitPriceMinor, product.currency, 'USD', rates);
         if (unitPriceMinor === null) throw Object.assign(new Error('Conversion de prix indisponible.'), { status: 503 });
@@ -299,13 +455,20 @@ router.post('/public/retail/company/:companyId/checkout', authMiddleware, async 
         productId: product._id,
         productName: product.name,
         sku: product.sku,
+        ...variantsByLineKey.get(salesOrderLineKey(line)),
         quantity: line.quantity,
         unitPriceMinor,
         lineTotalMinor,
         note: line.note,
       };
     });
-    const totalMinor = subtotalMinor + deliveryFeeMinor;
+    const promotion = await reserveCheckoutCoupon(company, input.couponCode, subtotalMinor, input.currency);
+    couponReservationId = promotion.coupon?._id || null;
+    const subtotalAfterCouponMinor = subtotalMinor - promotion.discountMinor;
+    loyaltyReservation = await reserveCheckoutLoyalty(company, user._id, input.loyaltyPointsToRedeem, input.currency, subtotalAfterCouponMinor);
+    const loyaltyDiscountMinor = loyaltyReservation.discountMinor;
+    const discountedSubtotalMinor = subtotalAfterCouponMinor - loyaltyDiscountMinor;
+    const totalMinor = discountedSubtotalMinor + deliveryFeeMinor;
     if (!Number.isSafeInteger(totalMinor) || totalMinor <= 0) {
       return res.status(400).json({ error: 'Le total de la commande est invalide.' });
     }
@@ -328,9 +491,20 @@ router.post('/public/retail/company/:companyId/checkout', authMiddleware, async 
       currency: 'USD',
       customer: input.customer,
       lines,
+      promotionCode: promotion.coupon?.code || '',
+      promotionCouponId: promotion.coupon?._id || null,
+      promotionReservationStatus: promotion.coupon ? 'reserved' : '',
+      promotionReservationExpiresAt: promotion.coupon ? new Date(Date.now() + 24 * 60 * 60 * 1000) : null,
+      discountMinor: promotion.discountMinor,
+      loyaltyPointsRedeemed: loyaltyReservation.points,
+      loyaltyDiscountMinor,
+      loyaltyReservationStatus: loyaltyReservation.points ? 'reserved' : '',
+      loyaltyReservationExpiresAt: loyaltyReservation.points ? new Date(Date.now() + 48 * 60 * 60 * 1000) : null,
       totalMinor,
       notes: input.notes,
     });
+    couponOrderId = order._id;
+    loyaltyOrderId = order._id;
 
     let checkoutUrl = '';
     try {
@@ -351,6 +525,8 @@ router.post('/public/retail/company/:companyId/checkout', authMiddleware, async 
       throw error;
     }
 
+    couponReservationCommitted = true;
+    loyaltyReservationCommitted = true;
     await logAuditEvent(req, {
       companyId: company._id,
       actorId: user._id,
@@ -358,10 +534,20 @@ router.post('/public/retail/company/:companyId/checkout', authMiddleware, async 
       action: 'sales_order.create',
       entityType: 'sales_order',
       entityId: order._id,
-      changedFields: ['channel', 'fulfillmentType', 'deliveryAddress', 'deliveryFeeMinor', 'customer', 'lines', 'totalMinor', 'paymentMethod'],
+      changedFields: ['channel', 'fulfillmentType', 'deliveryAddress', 'deliveryFeeMinor', 'customer', 'lines', 'promotionCode', 'discountMinor', 'loyaltyPointsRedeemed', 'loyaltyDiscountMinor', 'totalMinor', 'paymentMethod'],
     });
+    await publishOrderEvent('ORDER_CREATED', order, user._id);
     return res.status(201).json({ success: true, data: { ...order.toObject(), checkoutUrl } });
   } catch (error) {
+    if (couponReservationId && !couponReservationCommitted) await releaseCheckoutReservation(couponReservationId, couponOrderId).catch(() => {});
+    if (loyaltyReservation?.accountId && !loyaltyReservationCommitted) {
+      await releaseCheckoutLoyalty(loyaltyReservation, {
+        companyId: req.params.companyId,
+        userId: loyaltyUserId,
+        currency: req.body?.currency,
+        orderId: loyaltyOrderId,
+      }).catch(() => {});
+    }
     if (error?.status) return res.status(error.status).json({ error: error.message });
     return res.status(500).json({ error: 'Impossible de créer la commande Retail.' });
   }
@@ -430,6 +616,10 @@ router.get('/mine/:orderId/receipt', async (req, res) => {
           deliveryAddress: order.deliveryAddress || '',
           deliveryFeeMinor: order.deliveryFeeMinor || 0,
           currency: order.currency,
+          promotionCode: order.promotionCode || '',
+          discountMinor: order.discountMinor || 0,
+          loyaltyPointsRedeemed: order.loyaltyPointsRedeemed || 0,
+          loyaltyDiscountMinor: order.loyaltyDiscountMinor || 0,
           lines: order.lines.map((line) => ({
             productName: line.productName,
             quantity: line.quantity,
@@ -456,7 +646,7 @@ router.get('/mine', async (req, res) => {
     const user = await User.findOne({ firebaseUid: req.user?.uid }).select('_id');
     if (!user) return res.json({ success: true, data: [] });
     const orders = await SalesOrder.find({ createdBy: user._id, channel: { $in: ['restaurant_app', 'retail_app'] } })
-      .select('companyId channel orderNumber status fulfillmentType tableNumber deliveryAddress deliveryFeeMinor deliveryDistanceKm lines totalMinor tipMinor currency paymentMethod paymentStatus createdAt confirmedAt readyAt fulfilledAt cancelledAt')
+      .select('companyId channel orderNumber status fulfillmentType tableNumber deliveryAddress deliveryFeeMinor deliveryDistanceKm promotionCode discountMinor loyaltyPointsRedeemed loyaltyDiscountMinor lines totalMinor tipMinor currency paymentMethod paymentStatus createdAt confirmedAt readyAt fulfilledAt cancelledAt')
       .sort({ createdAt: -1 })
       .limit(50)
       .lean();
@@ -483,6 +673,33 @@ async function resolveSalesAccess(req, res, companyId, permission) {
   if (!mongoose.Types.ObjectId.isValid(companyId)) {
     res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
     return null;
+  }
+  const assistanceId = String(req.get('X-Admin-Assistance-Session') || '').trim();
+  if (assistanceId) {
+    if (!superAdminMiddleware.isSuperAdmin(req.user)) {
+      res.status(403).json({ error: 'Session d’assistance réservée au Super Admin.' });
+      return null;
+    }
+    const user = await User.findOne({ firebaseUid: req.user?.uid }).select('_id name email');
+    if (!user) {
+      res.status(401).json({ error: 'Compte administrateur introuvable.' });
+      return null;
+    }
+    const assistanceSession = await findActiveAssistanceSession({ sessionId: assistanceId, actorId: user._id, companyId });
+    if (!assistanceSession) {
+      res.status(403).json({ error: 'Session d’assistance invalide, expirée ou terminée.' });
+      return null;
+    }
+    const company = await Company.findById(companyId);
+    if (!company) {
+      res.status(404).json({ error: 'Entreprise introuvable.' });
+      return null;
+    }
+    if (company.archive?.archivedAt) {
+      res.status(403).json({ error: 'Cette entreprise est archivée.' });
+      return null;
+    }
+    return { user, company, role: null, employee: null, isOwner: false, isSuperAdmin: true, assistanceSession };
   }
   const access = await resolveCompanyAccess({ firebaseUid: req.user?.uid, companyId, permission });
   if (access.error) {
@@ -607,6 +824,15 @@ router.post('/:orderId/payments', async (req, res) => {
         freshOrder.paymentStatus = getSalesOrderPaymentStatus(freshOrder.totalMinor, freshOrder.paidMinor);
         freshOrder.updatedBy = access.user._id;
         await freshOrder.save({ session });
+        if (freshOrder.paymentStatus === 'paid'
+          && freshOrder.promotionCouponId
+          && freshOrder.promotionReservationStatus === 'reserved') {
+          await commitCouponReservation(freshOrder.promotionCouponId, session);
+          freshOrder.promotionReservationStatus = 'redeemed';
+          await freshOrder.save({ session });
+        }
+        await commitLoyaltyReservationForPaidOrder(freshOrder, session);
+        await awardLoyaltyPointsForPaidOrder(freshOrder, { session, company: access.company });
         updatedOrder = freshOrder;
       });
     } finally {
@@ -730,6 +956,7 @@ router.post('/company/:companyId', async (req, res) => {
       entityId: order._id,
       changedFields: ['customer', 'lines', 'totalMinor'],
     });
+    await publishOrderEvent('ORDER_CREATED', order, access.user._id);
     return res.status(201).json({ success: true, data: order });
   } catch (error) {
     if (error?.status) return res.status(error.status).json({ error: error.message });
@@ -799,6 +1026,23 @@ async function transitionSalesOrder(req, res, action) {
   if (!summary) return res.status(404).json({ error: 'Commande introuvable.' });
   const access = await resolveSalesAccess(req, res, summary.companyId, 'orders:manage');
   if (!access) return;
+  if (access.assistanceSession) {
+    const attemptRecorded = await logAuditEvent(req, {
+      companyId: access.company._id,
+      scope: 'platform',
+      actorId: access.user._id,
+      action: `sales_order.${action}_attempt`,
+      entityType: 'sales_order',
+      entityId: String(req.params.orderId),
+      changedFields: ['status', ...(action === 'confirm' || action === 'cancel' ? ['stockOnHand'] : [])],
+      reason: access.assistanceSession.reason,
+      assistanceSessionId: access.assistanceSession._id,
+    });
+    if (!attemptRecorded) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    if (!await findActiveAssistanceSession({ sessionId: access.assistanceSession._id, actorId: access.user._id, companyId: access.company._id })) {
+      return res.status(403).json({ error: 'Session d’assistance expirée ou terminée.' });
+    }
+  }
 
   if (action === 'cancel') {
     const cancellationOrder = await SalesOrder.findOne({ _id: req.params.orderId, companyId: access.company._id })
@@ -882,6 +1126,19 @@ async function transitionSalesOrder(req, res, action) {
         order.status = 'cancelled';
         order.cancelledAt = new Date();
       }
+
+      if (action === 'cancel' && order.promotionCouponId) {
+        if (order.promotionReservationStatus === 'reserved') {
+          await releaseCouponReservation(order.promotionCouponId, session);
+          order.promotionReservationStatus = 'released';
+        } else if (order.promotionReservationStatus === 'redeemed') {
+          await releaseCouponRedemption(order.promotionCouponId, session);
+          order.promotionReservationStatus = 'released';
+        }
+      }
+      if (action === 'cancel') {
+        await restoreLoyaltyForCancelledOrder(order, session);
+      }
       order.updatedBy = access.user._id;
       await order.save({ session });
       finalOrder = order;
@@ -916,6 +1173,21 @@ async function transitionSalesOrder(req, res, action) {
       finalOrder = recorded.order;
     }
 
+    if (action === 'confirm'
+      && finalOrder.promotionCouponId
+      && finalOrder.promotionReservationStatus === 'reserved') {
+      await commitCouponReservation(finalOrder.promotionCouponId);
+      finalOrder.promotionReservationStatus = 'redeemed';
+      await finalOrder.save();
+    }
+
+    if (statusChanged && action === 'fulfill') {
+      await publishOrderEvent('ORDER_COMPLETED', finalOrder, access.user._id);
+    }
+    if (statusChanged && action === 'cancel') {
+      await publishOrderEvent('ORDER_CANCELLED', finalOrder, access.user._id);
+    }
+
     if (statusChanged) {
       await notifyOrderStatusChange({ order: finalOrder, companyName: access.company.name, actorId: access.user._id });
     }
@@ -923,6 +1195,7 @@ async function transitionSalesOrder(req, res, action) {
     await logAuditEvent(req, {
       companyId: access.company._id,
       actorId: access.user._id,
+      ...(access.assistanceSession ? { scope: 'platform', reason: access.assistanceSession.reason, assistanceSessionId: access.assistanceSession._id } : {}),
       action: `sales_order.${action}`,
       entityType: 'sales_order',
       entityId: finalOrder._id,

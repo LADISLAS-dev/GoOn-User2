@@ -1,3 +1,4 @@
+import { Bell, BellOff, ChevronLeft, Heart, Home, MapPin, Menu, MessageCircle, MoreHorizontal, Send, Sparkles, X } from 'lucide-react-native';
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   View,
@@ -18,12 +19,12 @@ import {
   Keyboard,
   KeyboardAvoidingView
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import { Share } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import api, { getCompanyById, getPublicRestaurantMenu, getMyDishLikes, toggleDishLike } from "../services/api";
+import api, { getCompanyById, getCompanyFollowStatus, setCompanyNotificationPreference, recordCompanyVisit, followCompany, unfollowCompany, getPublicRestaurantMenu, getPublicAppointmentPaymentOptions, getMyDishLikes, toggleDishLike, askPublicCompanyAssistant, updateMyProfile } from "../services/api";
 import { useUser } from "../context/UserContext";
 import AuthPromptModal from "../components/AuthPromptModal";
 import { useLanguage } from "../context/LanguageContext";
@@ -34,15 +35,18 @@ import { isLocalAssetUri, resolveAvatarUri } from "../utils/profileUtils";
 import { isCompanyPubliclyVisible } from '../utils/companyVisibility';
 import { useBusinessTypes } from '../hooks/useBusinessTypes';
 import { getProductCatalogCategoryId, getServiceRequestCategoryId } from '../utils/businessTypes';
+import { getRestaurantMenuImageSuggestions } from '../utils/restaurantMenuMedia';
+import { isVehicleRentalCompany } from '../utils/vehicleRentalPresentation';
 import { CompanyCategoryCover, CompanyCategoryPhotoBadge, getCompanyCategoryVisual } from '../components/CompanyCategoryVisual';
 import PublicRestaurantMenuExperience from '../components/PublicRestaurantMenuExperience';
 import PublicRetailStorefront from '../components/PublicRetailStorefront';
 import BeautyFashionProfileExperience from '../components/BeautyFashionProfileExperience';
+import BusinessActivityFeed from '../components/BusinessActivityFeed';
+import PublicBusinessEvents from '../components/PublicBusinessEvents';
 import { LayoutAnimation, UIManager } from "react-native";
 import { Animated } from "react-native";
 import { BlurView } from "expo-blur";
 import { WebView } from "react-native-webview";
-import { ChevronLeft, MoreHorizontal } from 'lucide-react-native';
 
 
 if (Platform.OS === "android") {
@@ -383,7 +387,7 @@ const buildCarouselMediaSource = (rawValue = "") => {
 
 // ─── main component ───────────────────────────────────────────────────────────
 export default function CompanyDetailScreen({ route, navigation }) {
-  const { user, isGuest } = useUser();
+  const { user, isGuest, updateUserProfile } = useUser();
   const { colors: themeColors } = useTheme();
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const { t, activeLanguage } = useLanguage();
@@ -395,9 +399,16 @@ export default function CompanyDetailScreen({ route, navigation }) {
     route?.params?.company?._id ??
     route?.params?.company?.companyId;
   const companyId = String(rawCompanyId || '').trim();
+  const savedHomeBusinessId = String(user?.homeBusinessId?._id || user?.homeBusinessId || '').trim();
+  const isHomeBusiness = savedHomeBusinessId === companyId;
   const currentUserId = route?.params?.currentUserId ?? user?._id;
 
   const [company, setCompany] = useState(null);
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [businessNotificationsEnabled, setBusinessNotificationsEnabled] = useState(false);
+  const [followerCount, setFollowerCount] = useState(0);
+  const [followLoading, setFollowLoading] = useState(false);
+  const [homeBusinessSaving, setHomeBusinessSaving] = useState(false);
   const [publicMenu, setPublicMenu] = useState([]);
   const [likedDishIds, setLikedDishIds] = useState([]);
   const [dishCategory, setDishCategory] = useState('all');
@@ -406,9 +417,15 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const [publicPaymentOptions, setPublicPaymentOptions] = useState({ stripe: false, paypal: false });
   const [menuLoading, setMenuLoading] = useState(false);
   const [menuError, setMenuError] = useState('');
+  const [customerAssistantMessages, setCustomerAssistantMessages] = useState([]);
+  const [customerAssistantInput, setCustomerAssistantInput] = useState('');
+  const [customerAssistantLoading, setCustomerAssistantLoading] = useState(false);
+  const [customerAssistantError, setCustomerAssistantError] = useState('');
+  const [customerAssistantVisible, setCustomerAssistantVisible] = useState(false);
+  const customerAssistantScrollRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [carouselIndex, setCarouselIndex] = useState(0);
-  const [activeTab, setActiveTab] = useState("services");
+  const [activeTab, setActiveTab] = useState(['PRODUCT', 'PROMOTION'].includes(String(route?.params?.targetType || '').toUpperCase()) ? 'products' : 'services');
   const [uploading, setUploading] = useState(false);
   const [galleryViewerVisible, setGalleryViewerVisible] = useState(false);
   const [galleryViewerIndex, setGalleryViewerIndex] = useState(0);
@@ -457,20 +474,83 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const primaryCategoryId = normalizeCompanyCategories(company)[0] || '';
   const isRestaurantBusiness = normalizeCompanyCategories(company).includes('2');
   const isTechnologyBusiness = normalizeCompanyCategories(company).includes('1');
-  const isBeautyBusiness = normalizeCompanyCategories(company).includes('3')
-    || normalizeCompanyCategories(route?.params?.company).includes('3');
+  const isBeautyBusiness = String(company?.businessTypeId || primaryCategoryId) === '3';
+  const businessTypeLabel = businessTypes.find((category) => category.id === primaryCategoryId)?.label || '';
+  const isVehicleRentalBusiness = isVehicleRentalCompany(company, services, businessTypeLabel);
   const isHealthBusiness = normalizeCompanyCategories(company).includes('4');
   const productCatalogCategoryId = getProductCatalogCategoryId(normalizeCompanyCategories(company));
   const isProductCatalogBusiness = !!productCatalogCategoryId;
+  const isMarketplaceBusiness = company?.platformConfig?.family === 'marketplace'
+    || normalizeCompanyCategories(company).includes('7');
+  const useBeautyStyleExperience = !isRestaurantBusiness && !isProductCatalogBusiness;
   const serviceRequestCategoryId = getServiceRequestCategoryId(normalizeCompanyCategories(company));
   const isServiceRequestBusiness = !isRestaurantBusiness && !isTechnologyBusiness && !isBeautyBusiness && !isHealthBusiness && !!serviceRequestCategoryId;
-  const categoryVisual = getCompanyCategoryVisual(primaryCategoryId, businessTypes, t('categories', 'Business'));
+  const categoryVisual = getCompanyCategoryVisual(
+    primaryCategoryId,
+    businessTypes,
+    t('categories', 'Business'),
+    company?.designPresetId,
+    company?.businessExperience?.layoutId,
+  );
 
   const serviceCategoryVisual = getCompanyCategoryVisual(
     isTechnologyBusiness ? '1' : isBeautyBusiness ? '3' : isHealthBusiness ? '4' : isProductCatalogBusiness ? productCatalogCategoryId : isServiceRequestBusiness ? serviceRequestCategoryId : primaryCategoryId,
     businessTypes,
     t('categories', 'Business'),
+    company?.designPresetId,
+    company?.businessExperience?.layoutId,
   );
+  const businessExperienceSections = Array.isArray(company?.businessExperience?.sections)
+    ? company.businessExperience.sections
+    : [];
+  const businessExperienceLayout = company?.businessExperience?.layoutId || 'professional';
+  const canBookAppointments = Array.isArray(company?.enabledModules)
+    ? company.enabledModules.some((module) => module.key === 'appointments' && module.enabled !== false)
+    : !isProductCatalogBusiness;
+  const supportedPublicSections = new Set([
+    ...(!isProductCatalogBusiness ? ['services'] : []),
+    'gallery',
+    ...(isRestaurantBusiness ? ['menu'] : []),
+    ...(isProductCatalogBusiness ? ['products'] : []),
+    ...(canBookAppointments ? ['booking'] : []),
+    ...(Number(company?.appreciationSummary?.total || 0) > 0 ? ['testimonials'] : []),
+    ...(company?.location || company?.openingHours ? ['location'] : []),
+    ...(company?.phone || company?.email || company?.website ? ['contact'] : []),
+  ]);
+  const defaultPublicSections = isRestaurantBusiness
+    ? ['menu', 'booking', 'gallery']
+    : isProductCatalogBusiness
+      ? ['products', 'gallery']
+      : ['services', 'booking', 'gallery'];
+  const requestedPublicSections = businessExperienceSections.length
+    ? businessExperienceSections.map((section) => section.key)
+    : defaultPublicSections;
+  const publicTabs = [...new Set(requestedPublicSections)]
+    .filter((key) => supportedPublicSections.has(key))
+    .sort((left, right) => {
+      const leftIndex = requestedPublicSections.indexOf(left);
+      const rightIndex = requestedPublicSections.indexOf(right);
+      return (leftIndex < 0 ? 99 : leftIndex) - (rightIndex < 0 ? 99 : rightIndex);
+    });
+  const publicTabSignature = publicTabs.join('|');
+  const isPortfolioLayout = businessExperienceLayout === 'portfolio';
+  const isConsultingLayout = businessExperienceLayout === 'consulting';
+  const experienceSectionTitle = (key, fallback) => (
+    businessExperienceSections.find((section) => section.key === key)?.title || fallback
+  );
+
+  useEffect(() => {
+    if (isProductCatalogBusiness) {
+      if (activeTab !== 'products') setActiveTab('products');
+      return;
+    }
+    if (isRestaurantBusiness) {
+      if (activeTab !== 'menu') setActiveTab('menu');
+      return;
+    }
+    if (isBeautyBusiness || !publicTabs.length || publicTabs.includes(activeTab)) return;
+    setActiveTab(publicTabs[0]);
+  }, [activeTab, isBeautyBusiness, isProductCatalogBusiness, isRestaurantBusiness, publicTabSignature]);
   useEffect(() => {
     let isCurrent = true;
     if (!isRestaurantBusiness || !companyId) {
@@ -503,6 +583,15 @@ export default function CompanyDetailScreen({ route, navigation }) {
     return () => { isCurrent = false; };
   }, [companyId, isRestaurantBusiness, activeLanguage]);
 
+    useEffect(() => {
+      let isCurrent = true;
+      if (isRestaurantBusiness || !companyId) return () => { isCurrent = false; };
+      getPublicAppointmentPaymentOptions(companyId)
+        .then((options) => { if (isCurrent) setPublicPaymentOptions(options); })
+        .catch(() => { if (isCurrent) setPublicPaymentOptions({ stripe: false, paypal: false }); });
+      return () => { isCurrent = false; };
+    }, [companyId, isRestaurantBusiness]);
+
   useEffect(() => {
     if (!isRestaurantBusiness || !companyId || isGuest) {
       setLikedDishIds([]);
@@ -530,12 +619,47 @@ export default function CompanyDetailScreen({ route, navigation }) {
       Alert.alert(t('error', 'Erreur'), t('likeError', "Impossible d'enregistrer votre j'aime."));
     }
   };
+  useEffect(() => {
+    setCustomerAssistantMessages([]);
+    setCustomerAssistantInput('');
+    setCustomerAssistantError('');
+  }, [companyId]);
+
+  const sendCustomerAssistantMessage = async () => {
+    const question = customerAssistantInput.trim();
+    if (!companyId || !question || customerAssistantLoading) return;
+    const previousMessages = customerAssistantMessages.slice(-6);
+    const requestMessages = [...previousMessages, { role: 'user', content: question }];
+    setCustomerAssistantMessages(requestMessages);
+    setCustomerAssistantInput('');
+    setCustomerAssistantError('');
+    setCustomerAssistantLoading(true);
+    try {
+      const answer = await askPublicCompanyAssistant({
+        companyId,
+        messages: requestMessages,
+        language: activeLanguage,
+      });
+      setCustomerAssistantMessages([...requestMessages, { role: 'assistant', content: answer }].slice(-8));
+    } catch (error) {
+      setCustomerAssistantMessages(previousMessages);
+      setCustomerAssistantError(
+        error?.response?.data?.error || (activeLanguage === 'fr' ? 'Le service client est indisponible pour le moment.' : 'Customer support is unavailable right now.')
+      );
+    } finally {
+      setCustomerAssistantLoading(false);
+    }
+  };
 
   useEffect(() => {
     setActiveTab((currentTab) => (
-      isRestaurantBusiness ? 'menu' : currentTab === 'menu' ? 'services' : currentTab
+      isRestaurantBusiness
+        ? 'menu'
+        : ['PRODUCT', 'PROMOTION'].includes(String(route?.params?.targetType || '').toUpperCase()) && isProductCatalogBusiness
+          ? 'products'
+          : currentTab === 'menu' ? 'services' : currentTab
     ));
-  }, [isRestaurantBusiness]);
+  }, [isProductCatalogBusiness, isRestaurantBusiness, route?.params?.targetType]);
   const ownerId =
     typeof company?.ownerId === "object"
       ? company?.ownerId?._id
@@ -546,6 +670,31 @@ export default function CompanyDetailScreen({ route, navigation }) {
     String(ownerId || "") === String(currentUserId);
   const canViewCompany = isOwner || isCompanyPubliclyVisible(company);
   const canEdit = false;
+
+  useEffect(() => {
+    let isCurrent = true;
+    if (!companyId || !user?._id || isGuest || isOwner || !isCompanyPubliclyVisible(company)) {
+      setIsFollowing(false);
+      setBusinessNotificationsEnabled(false);
+      setFollowerCount(0);
+      return () => { isCurrent = false; };
+    }
+    getCompanyFollowStatus(companyId)
+      .then((result) => {
+        if (!isCurrent) return;
+        setIsFollowing(Boolean(result?.following));
+        setBusinessNotificationsEnabled(Boolean(result?.notificationsEnabled));
+        setFollowerCount(Number(result?.followerCount) || 0);
+      })
+      .catch(() => {
+        if (isCurrent) {
+          setIsFollowing(false);
+          setBusinessNotificationsEnabled(false);
+          setFollowerCount(0);
+        }
+      });
+    return () => { isCurrent = false; };
+  }, [companyId, user?._id, isGuest, isOwner, company?.setupStatus, company?.profileValidatedAt]);
   const appreciationSummary = company?.appreciationSummary || {};
   const appreciationLikes = Number(appreciationSummary.likes || 0);
   const appreciationTotal = Number(appreciationSummary.total || 0);
@@ -619,6 +768,13 @@ export default function CompanyDetailScreen({ route, navigation }) {
     };
   }, [companyId, currentUserId]);
 
+  useEffect(() => {
+    if (!companyId || !user?._id || isGuest || isOwner || !isCompanyPubliclyVisible(company)) return;
+    recordCompanyVisit(companyId).catch((error) => {
+      console.warn('record company visit failed:', error?.message || error);
+    });
+  }, [companyId, user?._id, isGuest, isOwner, company?.setupStatus, company?.profileValidatedAt]);
+
   // Company detail is read-only here; no location prompt or distance computation.
   useEffect(() => {}, []);
 
@@ -647,6 +803,120 @@ export default function CompanyDetailScreen({ route, navigation }) {
       });
     } catch (_) {}
   };
+
+  const handleSetHomeBusiness = () => {
+    if (isGuest || !user?._id) {
+      setShowAuthPrompt(true);
+      return;
+    }
+    if (!companyId || homeBusinessSaving) return;
+    const restoring = isHomeBusiness;
+    Alert.alert(
+      restoring
+        ? (activeLanguage === 'fr' ? 'Restaurer l’accueil GoOn ?' : 'Restore GoOn home?')
+        : (activeLanguage === 'fr' ? 'Définir comme accueil ?' : 'Set as home page?'),
+      restoring
+        ? (activeLanguage === 'fr' ? 'La page d’accueil GoOn d’origine sera rétablie.' : 'Your original GoOn home page will be restored.')
+        : (activeLanguage === 'fr' ? 'Cette entreprise sera affichée à l’ouverture de l’onglet Accueil.' : 'This business will open when you select Home.'),
+      [
+        { text: t('cancel', 'Annuler'), style: 'cancel' },
+        {
+          text: restoring
+            ? (activeLanguage === 'fr' ? 'Restaurer' : 'Restore')
+            : (activeLanguage === 'fr' ? 'Définir' : 'Set as home'),
+          onPress: async () => {
+            setHomeBusinessSaving(true);
+            try {
+              const updatedUser = await updateMyProfile({ homeBusinessId: restoring ? null : companyId });
+              await updateUserProfile?.(updatedUser);
+              Alert.alert(
+                activeLanguage === 'fr' ? 'Accueil mis à jour' : 'Home updated',
+                restoring
+                  ? (activeLanguage === 'fr' ? 'L’accueil GoOn d’origine est rétabli.' : 'Your original GoOn home page is restored.')
+                  : (activeLanguage === 'fr' ? 'Cette entreprise est maintenant ta page d’accueil.' : 'This business is now your home page.'),
+              );
+              if (restoring) navigation.navigate('UserHome');
+            } catch (error) {
+              Alert.alert(
+                activeLanguage === 'fr' ? 'Modification impossible' : 'Unable to update home',
+                error?.response?.data?.error || error?.message || (activeLanguage === 'fr' ? 'Réessaie dans un instant.' : 'Please try again.'),
+              );
+            } finally {
+              setHomeBusinessSaving(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleToggleBusinessFollow = async () => {
+    if (isOwner || followLoading) return;
+    if (isGuest || !user?._id) {
+      setShowAuthPrompt(true);
+      return;
+    }
+    setFollowLoading(true);
+    try {
+      const result = isFollowing ? await unfollowCompany(companyId) : await followCompany(companyId);
+      setIsFollowing(Boolean(result?.following));
+      setBusinessNotificationsEnabled(Boolean(result?.notificationsEnabled));
+      setFollowerCount(Number(result?.followerCount) || 0);
+    } catch (error) {
+      Alert.alert(
+        t('error', 'Error'),
+        error?.response?.data?.error || (activeLanguage === 'fr' ? 'Impossible de modifier le suivi.' : 'Unable to update this follow.'),
+      );
+    } finally {
+      setFollowLoading(false);
+    }
+  };
+
+  const handleToggleBusinessNotifications = async () => {
+    if (!isFollowing || followLoading) return;
+    setFollowLoading(true);
+    try {
+      const result = await setCompanyNotificationPreference(companyId, !businessNotificationsEnabled);
+      setBusinessNotificationsEnabled(Boolean(result?.notificationsEnabled));
+    } catch (error) {
+      Alert.alert(
+        t('error', 'Error'),
+        error?.response?.data?.error || (activeLanguage === 'fr' ? 'Impossible de modifier les notifications.' : 'Unable to update notifications.'),
+      );
+    } finally {
+      setFollowLoading(false);
+    }
+  };
+
+  const followControl = !isOwner && isCompanyPubliclyVisible(company) ? (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <TouchableOpacity
+        style={[styles.iconBtn, styles.followButton]}
+        onPress={handleToggleBusinessFollow}
+        disabled={followLoading}
+        accessibilityRole="button"
+        accessibilityLabel={isFollowing ? t('unfollowBusiness', 'Unfollow business') : t('followBusiness', 'Follow business')}
+        accessibilityState={{ selected: isFollowing, disabled: followLoading }}
+      >
+        {followLoading
+          ? <ActivityIndicator size="small" color="#FFFFFF" />
+          : <Heart size={17} color="#FFFFFF" fill={isFollowing ? '#FFFFFF' : 'transparent'} />}
+        <Text style={styles.followCountText}>{followerCount}</Text>
+      </TouchableOpacity>
+      {isFollowing ? (
+        <TouchableOpacity
+          style={[styles.iconBtn, styles.followButton]}
+          onPress={handleToggleBusinessNotifications}
+          disabled={followLoading}
+          accessibilityRole="button"
+          accessibilityLabel={businessNotificationsEnabled ? 'Mute business notifications' : 'Enable business notifications'}
+          accessibilityState={{ selected: businessNotificationsEnabled, disabled: followLoading }}
+        >
+          {businessNotificationsEnabled ? <Bell size={17} color="#FFFFFF" /> : <BellOff size={17} color="#FFFFFF" />}
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  ) : null;
 
   const toggleSector = (id) => {
     setSelectedCategoryIds((prev) => (
@@ -1082,55 +1352,125 @@ export default function CompanyDetailScreen({ route, navigation }) {
     );
   }
 
-  if (isBeautyBusiness) {
+  const activityFeed = (company?.setupStatus === 'ready' || company?.profileValidatedAt) ? (
+    <BusinessActivityFeed
+      companyId={companyId}
+      isFrench={activeLanguage === 'fr'}
+      accentColor={categoryVisual.accent}
+      palette={useBeautyStyleExperience ? { text: '#202823', muted: '#56635D', border: '#DCE4DE' } : themeColors}
+      onOpenLocation={() => navigation.navigate('BusinessLocation', { companyId })}
+      onOpenEvent={(entry) => navigation.navigate('BusinessEventDetail', {
+        eventId: String(entry.entityId),
+        businessId: companyId,
+        companyName: company?.name || '',
+        language: activeLanguage,
+        event: { ...entry.snapshot, companyName: company?.name || '' },
+      })}
+    />
+  ) : null;
+
+  if (useBeautyStyleExperience) {
     return (
-      <View style={styles.root}>
-        <StatusBar barStyle="light-content" backgroundColor="#7026B9" />
-        <SafeAreaView style={[styles.header, styles.restaurantHeader]} edges={["top"]}>
+      <View style={[styles.root, { backgroundColor: categoryVisual.accent }]}>
+        <StatusBar barStyle="light-content" backgroundColor={categoryVisual.accent} />
+        <SafeAreaView style={[styles.header, styles.restaurantHeader, { backgroundColor: categoryVisual.accent }]} edges={["top"]}>
           <View style={styles.headerRow}>
             <TouchableOpacity
               style={styles.iconBtn}
               onPress={() => {
+                if (isHomeBusiness) {
+                  navigation.navigate('UserHome', { openDrawer: true });
+                  return;
+                }
                 if (navigation?.canGoBack?.()) navigation.goBack();
                 else navigation.navigate('UserHome');
               }}
               accessibilityRole="button"
-              accessibilityLabel={t('back', 'Back')}
+              accessibilityLabel={isHomeBusiness ? (activeLanguage === 'fr' ? 'Ouvrir le menu' : 'Open menu') : t('back', 'Back')}
             >
-              <ChevronLeft size={21} color="#FFFFFF" />
+              {isHomeBusiness ? <Menu size={20} color="#FFFFFF" /> : <ChevronLeft size={21} color="#FFFFFF" />}
             </TouchableOpacity>
             <View style={styles.headerCenter}>
               <Text style={styles.headerTitle} numberOfLines={1}>{company?.name}</Text>
             </View>
-            <TouchableOpacity style={styles.iconBtn} onPress={onShare} accessibilityRole="button" accessibilityLabel={t('share', 'Share')}>
-              <Text style={styles.iconText}>⤴</Text>
-            </TouchableOpacity>
+            <View style={styles.headerActions}>
+              {followControl}
+              {!isGuest && isCompanyPubliclyVisible(company) ? <TouchableOpacity style={styles.iconBtn} onPress={handleSetHomeBusiness} disabled={homeBusinessSaving} accessibilityRole="button" accessibilityLabel={isHomeBusiness ? (activeLanguage === 'fr' ? 'Restaurer l’accueil GoOn' : 'Restore GoOn home') : (activeLanguage === 'fr' ? 'Définir comme page d’accueil' : 'Set as home page')} accessibilityState={{ selected: isHomeBusiness, disabled: homeBusinessSaving }}><Home size={18} color="#FFFFFF" fill={isHomeBusiness ? '#FFFFFF' : 'transparent'} /></TouchableOpacity> : null}
+              <TouchableOpacity style={styles.iconBtn} onPress={onShare} accessibilityRole="button" accessibilityLabel={t('share', 'Share')}>
+                <Text style={styles.iconText}>⤴</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </SafeAreaView>
         <View style={{ flex: 1 }}>
+          {isMarketplaceBusiness ? (
+            <TouchableOpacity
+              style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginHorizontal: 14, marginTop: 10, borderRadius: 9, backgroundColor: '#176B55' }}
+              onPress={() => navigation.navigate('MarketplaceBrowse')}
+              accessibilityRole="button"
+              accessibilityLabel={activeLanguage === 'fr' ? 'Parcourir les annonces' : 'Browse listings'}
+            >
+              <MapPin size={17} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>{activeLanguage === 'fr' ? 'Parcourir les annonces' : 'Browse listings'}</Text>
+            </TouchableOpacity>
+          ) : null}
           <BeautyFashionProfileExperience
             company={company}
             services={services}
             isFrench={activeLanguage === 'fr'}
+            businessTypeLabel={categoryVisual.label || t('categories', 'Business')}
+            isBeautyBusiness={isBeautyBusiness}
+            isVehicleRental={isVehicleRentalBusiness}
+            accentColor={categoryVisual.accent}
+            designVisual={categoryVisual}
+            experienceSections={company?.businessExperience?.sections || []}
             user={user}
+            paymentOptions={publicPaymentOptions}
+            initialCouponCode={route?.params?.promoCode || ''}
             onOpenNotifications={() => navigation.navigate('NotificationLabs')}
-            onBookService={(service) => {
+            onOpenLocation={() => navigation.navigate('BusinessLocation', { companyId })}
+            activityFeed={activityFeed}
+            onBookService={(serviceOrServices) => {
               if (isGuest) {
                 setShowAuthPrompt(true);
                 return;
               }
+              const selectedServices = (Array.isArray(serviceOrServices) ? serviceOrServices : [serviceOrServices]).filter(Boolean);
+              const service = selectedServices[0];
               navigation.navigate('CreateAppointment', {
                 companyId,
                 service,
+                services: selectedServices,
+                paymentOptions: publicPaymentOptions,
+                vehicleRentalBooking: isVehicleRentalBusiness,
                 serviceId: service?._id,
                 selectedServiceImage: service?.selectedImage || service?.image || '',
                 companyName: company?.name,
-                beautyFashionBooking: true,
-                appointmentTitlePrefix: t('beautyBookingPrefix', 'Rendez-vous'),
+                beautyFashionBooking: isBeautyBusiness,
+                appointmentTitlePrefix: isVehicleRentalBusiness
+                  ? t('vehicleRentalBookingPrefix', 'Location')
+                  : isBeautyBusiness
+                  ? t('beautyBookingPrefix', 'Rendez-vous')
+                  : t('booking', 'Rendez-vous'),
                 defaultAppointmentType: 'in_person',
-                appointmentLocation: company?.location || company?.address || company?.city || '',
+                appointmentLocation: service?.rentalPickupLocation || company?.location || company?.address || company?.city || '',
               });
             }}
+            onViewServiceDetails={(service) => navigation.navigate('ServiceDetail', {
+              service,
+              companyId,
+              companyName: company?.name,
+              paymentOptions: publicPaymentOptions,
+              vehicleRentalBooking: isVehicleRentalBusiness,
+              designVisual: categoryVisual,
+              businessCategoryId: company?.businessTypeId || primaryCategoryId,
+              categoryLabel: service.category
+                || company?.serviceCategories?.find((category) => category.id === service.categoryId)?.[activeLanguage === 'fr' ? 'fr' : 'en']
+                || company?.beautyServiceCategories?.find((category) => category.id === service.categoryId)?.[activeLanguage === 'fr' ? 'fr' : 'en']
+                || service.categoryLabel
+                || '',
+              appointmentLocation: service.rentalPickupLocation || company?.location || company?.address || company?.city || '',
+            })}
           />
           <AuthPromptModal
             visible={showAuthPrompt}
@@ -1146,15 +1486,19 @@ export default function CompanyDetailScreen({ route, navigation }) {
 
   return (
     <>
-      <View style={[styles.root, isRestaurantBusiness && styles.restaurantRoot, isRestaurantBusiness && { backgroundColor: themeColors.background }]}>
-      <StatusBar barStyle="light-content" backgroundColor={isBeautyBusiness ? 'transparent' : PURPLE} />
+      <View style={[styles.root, isRestaurantBusiness && styles.restaurantRoot, (isRestaurantBusiness || isProductCatalogBusiness) && { backgroundColor: themeColors.background }, { backgroundColor: categoryVisual.accent }]}>
+      <StatusBar barStyle="light-content" backgroundColor={categoryVisual.accent} />
 
       {/* HEADER */}
-      <SafeAreaView style={[styles.header, isRestaurantBusiness && styles.restaurantHeader, isRestaurantBusiness && { backgroundColor: themeColors.pink }, isBeautyBusiness && styles.beautyHeaderOverlay]} edges={["top"]}>
+      <SafeAreaView style={[styles.header, isRestaurantBusiness && styles.restaurantHeader, isBeautyBusiness && styles.beautyHeaderOverlay, { backgroundColor: categoryVisual.accent }]} edges={["top"]}>
         <View style={styles.headerRow}>
           <TouchableOpacity
             style={[styles.iconBtn, isBeautyBusiness && styles.beautyHeaderIconBtn]}
             onPress={() => {
+              if (isHomeBusiness) {
+                navigation.navigate('UserHome', { openDrawer: true });
+                return;
+              }
               if (navigation?.canGoBack?.()) {
                 navigation.goBack();
                 return;
@@ -1163,14 +1507,18 @@ export default function CompanyDetailScreen({ route, navigation }) {
               navigation.navigate('UserHome');
             }}
           >
-            {isBeautyBusiness ? <ChevronLeft size={21} color="#FFFFFF" /> : <Text style={styles.iconText}>‹</Text>}
+            {isHomeBusiness ? <Menu size={20} color="#FFFFFF" /> : isBeautyBusiness ? <ChevronLeft size={21} color="#FFFFFF" /> : <Text style={styles.iconText}>‹</Text>}
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            {!isBeautyBusiness ? <Text style={styles.headerTitle} numberOfLines={1}>{company?.name}</Text> : null}
+            <Text style={styles.headerTitle} numberOfLines={1}>{company?.name}</Text>
           </View>
-          <TouchableOpacity style={[styles.iconBtn, isBeautyBusiness && styles.beautyHeaderIconBtn]} onPress={onShare}>
-            {isBeautyBusiness ? <MoreHorizontal size={19} color="#FFFFFF" /> : <Text style={styles.iconText}>⤴</Text>}
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            {followControl}
+            {!isGuest && isCompanyPubliclyVisible(company) ? <TouchableOpacity style={[styles.iconBtn, isBeautyBusiness && styles.beautyHeaderIconBtn]} onPress={handleSetHomeBusiness} disabled={homeBusinessSaving} accessibilityRole="button" accessibilityLabel={isHomeBusiness ? (activeLanguage === 'fr' ? 'Restaurer l’accueil GoOn' : 'Restore GoOn home') : (activeLanguage === 'fr' ? 'Définir comme page d’accueil' : 'Set as home page')} accessibilityState={{ selected: isHomeBusiness, disabled: homeBusinessSaving }}><Home size={18} color="#FFFFFF" fill={isHomeBusiness ? '#FFFFFF' : 'transparent'} /></TouchableOpacity> : null}
+            <TouchableOpacity style={[styles.iconBtn, isBeautyBusiness && styles.beautyHeaderIconBtn]} onPress={onShare} accessibilityRole="button" accessibilityLabel={t('share', 'Share')}>
+              {isBeautyBusiness ? <MoreHorizontal size={19} color="#FFFFFF" /> : <Text style={styles.iconText}>⤴</Text>}
+            </TouchableOpacity>
+          </View>
         </View>
       </SafeAreaView>
 
@@ -1183,12 +1531,13 @@ export default function CompanyDetailScreen({ route, navigation }) {
       )}
 
       <ScrollView
+        style={[styles.companyDetailScroll, { backgroundColor: (isRestaurantBusiness || isProductCatalogBusiness) ? themeColors.background : '#F6F6F9' }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scrollContent, isRestaurantBusiness && styles.restaurantScrollContent]}
       >
         {/* CAROUSEL */}
-        {!isRestaurantBusiness && !isBeautyBusiness && (
+        {!isBeautyBusiness && !isRestaurantBusiness && !isProductCatalogBusiness && (
         <View>
           <View style={styles.carouselLabel}>
             {/* <Text style={styles.carouselLabelText}>{t('photos', 'Photos')}</Text> */}
@@ -1284,6 +1633,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
                     style={[
                       styles.dot,
                       i === carouselIndex && styles.dotActive,
+                      i === carouselIndex && { backgroundColor: categoryVisual.accent },
                     ]}
                   />
                 ))}
@@ -1316,20 +1666,21 @@ export default function CompanyDetailScreen({ route, navigation }) {
         )}
 
         {/* TABS */}
-        {!isRestaurantBusiness && !isBeautyBusiness && (
-        <View style={[styles.tabRow, isRestaurantBusiness && styles.restaurantTabRow]}>
-          {(isRestaurantBusiness ? ['menu', 'gallery'] : ['services', 'gallery']).map((tab) => (
+        {!isBeautyBusiness && !isRestaurantBusiness && !isProductCatalogBusiness && !!publicTabs.length && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabRow} contentContainerStyle={styles.publicTabRow}>
+          {publicTabs.map((tab) => (
             <TouchableOpacity
               key={tab}
               style={[
                 styles.tab,
+                styles.publicTab,
                 isRestaurantBusiness && styles.restaurantTab,
                 activeTab === tab &&
                   (isRestaurantBusiness
                     ? styles.restaurantTabActive
                     : tab === "services"
-                      ? styles.tabActive
-                      : styles.tabActiveOutline),
+                      ? { ...styles.tabActive, backgroundColor: categoryVisual.accent }
+                      : { ...styles.tabActiveOutline, borderColor: categoryVisual.accent }),
               ]}
               onPress={() => setActiveTab(tab)}
             >
@@ -1342,52 +1693,162 @@ export default function CompanyDetailScreen({ route, navigation }) {
                       ? styles.restaurantTabTextActive
                       : tab === "services"
                         ? styles.tabTextActive
-                        : styles.tabTextOutline),
+                        : { ...styles.tabTextOutline, color: categoryVisual.accent }),
                 ]}
               >
                 {tab === 'menu'
-                  ? t('restaurantMenu', 'Menu')
+                  ? experienceSectionTitle('menu', t('restaurantMenu', 'Menu'))
                   : tab === 'services'
-                    ? t('services', 'Services')
-                    : `${t('tabGallery', t('gallery', t('Gallery', 'Gallery')))} 🖼`}
+                    ? experienceSectionTitle('services', t('services', 'Services'))
+                    : tab === 'gallery'
+                      ? experienceSectionTitle('gallery', `${t('tabGallery', t('gallery', t('Gallery', 'Gallery')))} 🖼`)
+                      : tab === 'products'
+                        ? experienceSectionTitle('products', t('productsTitle', 'Products'))
+                        : tab === 'booking'
+                          ? experienceSectionTitle('booking', t('bookings', 'Booking'))
+                          : tab === 'testimonials'
+                            ? experienceSectionTitle('testimonials', t('customerFeedback', 'Customer reviews'))
+                            : tab === 'location'
+                              ? experienceSectionTitle('location', t('location', 'Location'))
+                              : experienceSectionTitle('contact', t('contact', 'Contact'))}
               </Text>
             </TouchableOpacity>
           ))}
-        </View>
+        </ScrollView>
         )}
 
         {activeTab === 'menu' && isRestaurantBusiness && (
           <PublicRestaurantMenuExperience
             locationLabel={company?.location || company?.address || company?.city || ''}
+            onOpenLocation={() => navigation.navigate('BusinessLocation', { companyId })}
+            activityFeed={activityFeed}
             companyId={companyId}
             items={publicMenu}
+            featuredFallbackImage={carouselImages[0] || company?.backgroundImage || ''}
+            starterMenuSuggestions={getRestaurantMenuImageSuggestions(company?.starterMenuSuggestions, services)}
+            showStarterMenuSuggestions={isOwner}
             paymentOptions={publicPaymentOptions}
             isLoading={menuLoading}
             error={menuError}
           />
         )}
 
+
+        {activeTab === 'booking' && (
+          <View style={styles.experiencePanel}>
+            <Text style={styles.experiencePanelTitle}>{experienceSectionTitle('booking', t('bookings', 'Booking'))}</Text>
+            <Text style={styles.experiencePanelBody}>
+              {activeLanguage === 'fr'
+                ? 'Choisis un service et demande un rendez-vous directement à cette entreprise.'
+                : 'Choose a service and request an appointment with this business.'}
+            </Text>
+            <TouchableOpacity
+              style={[styles.experiencePanelAction, { backgroundColor: categoryVisual.accent }]}
+              onPress={() => {
+                if (isGuest) {
+                  setShowAuthPrompt(true);
+                  return;
+                }
+                navigation.navigate('CreateAppointment', {
+                  companyId,
+                  companyName: company?.name,
+                  appointmentLocation: company?.location || '',
+                });
+              }}
+              accessibilityRole="button"
+            >
+              <Text style={styles.experiencePanelActionText}>
+                {activeLanguage === 'fr' ? 'Prendre rendez-vous' : 'Request an appointment'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {activeTab === 'testimonials' && (
+          <View style={styles.experiencePanel}>
+            <Text style={styles.experiencePanelTitle}>{experienceSectionTitle('testimonials', t('customerFeedback', 'Customer reviews'))}</Text>
+            <Text style={styles.experiencePanelBody}>
+              {Number(company?.appreciationSummary?.total || 0) > 0
+                ? `${Number(company.appreciationSummary.averageRating || 0).toFixed(1)}/5 · ${company.appreciationSummary.total} ${activeLanguage === 'fr' ? 'avis' : 'reviews'}`
+                : activeLanguage === 'fr' ? 'Les avis clients apparaîtront ici.' : 'Customer reviews will appear here.'}
+            </Text>
+            {(Array.isArray(company?.appreciations) ? company.appreciations : []).slice(0, 6).map((review, index) => (
+              <View key={String(review?._id || index)} style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#E8E1D7' }}>
+                <Text style={{ color: C.textPrimary, fontSize: 13, fontWeight: '700' }}>
+                  {review?.reviewer?.name || (activeLanguage === 'fr' ? 'Client' : 'Customer')}
+                  {typeof review?.rating === 'number' ? ` · ${review.rating}/5` : ''}
+                </Text>
+                {!!review?.comment && <Text style={[styles.experiencePanelBody, { marginTop: 4 }]}>{review.comment}</Text>}
+                {!!review?.businessResponse && (
+                  <View style={{ marginTop: 8, padding: 10, borderRadius: 6, backgroundColor: '#F3F5F4' }}>
+                    <Text style={{ color: C.textPrimary, fontSize: 12, fontWeight: '700', marginBottom: 4 }}>
+                      {activeLanguage === 'fr' ? 'Réponse du commerce' : 'Business response'}
+                    </Text>
+                    <Text style={[styles.experiencePanelBody, { fontSize: 13 }]}>{review.businessResponse}</Text>
+                  </View>
+                )}
+              </View>
+            ))}
+          </View>
+        )}
+
+        {activeTab === 'location' && (
+          <View style={styles.experiencePanel}>
+            <Text style={styles.experiencePanelTitle}>{experienceSectionTitle('location', t('location', 'Location'))}</Text>
+            {!!company?.location && <TouchableOpacity onPress={() => navigation.navigate('BusinessLocation', { companyId })} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Voir l’adresse sur la carte' : 'View address on map'}><Text style={styles.experiencePanelBody}>{company.location}</Text></TouchableOpacity>}
+            {!!company?.openingHours && (
+              <View style={{ marginTop: 10 }}>
+                <Text style={[styles.experiencePanelBody, { fontWeight: '700' }]}>{activeLanguage === 'fr' ? 'Horaires' : 'Opening hours'}</Text>
+                <Text style={styles.experiencePanelBody}>{company.openingHours}</Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {activeTab === 'contact' && (
+          <View style={styles.experiencePanel}>
+            <Text style={styles.experiencePanelTitle}>{experienceSectionTitle('contact', t('contact', 'Contact'))}</Text>
+            {!!company?.phone && <Text style={styles.experiencePanelBody}>{company.phone}</Text>}
+            {!!company?.email && <Text style={styles.experiencePanelBody}>{company.email}</Text>}
+            {!!company?.website && <Text style={styles.experiencePanelBody}>{company.website}</Text>}
+          </View>
+        )}
         {/* SERVICES */}
-        {activeTab === 'services' && isProductCatalogBusiness ? (
-          <PublicRetailStorefront companyId={companyId} categoryVisual={serviceCategoryVisual} />
+        {activeTab === 'products' && isProductCatalogBusiness ? (
+          <PublicRetailStorefront
+            activityFeed={activityFeed}
+            companyId={companyId}
+            initialProductId={String(route?.params?.targetType || '').toUpperCase() === 'PRODUCT' ? route?.params?.targetId : ''}
+            initialProductRequestId={route?.params?.notificationId || ''}
+            initialCouponCode={route?.params?.promoCode || ''}
+            companyName={company?.name}
+            coverSubtitle={company?.description}
+            categoryVisual={serviceCategoryVisual}
+            coverImage={company?.carouselImages?.[0] || company?.backgroundImage || company?.galleryImages?.[0] || ''}
+          />
         ) : null}
 
-        {activeTab === "services" && !isProductCatalogBusiness && !isBeautyBusiness && (
+        {activeTab === "services" && publicTabs.includes('services') && !isBeautyBusiness && !isRestaurantBusiness && (
           <View>
             <View style={[styles.sectionHeader, isRestaurantBusiness && styles.restaurantSectionHeader]}>
               <Text style={[styles.sectionTitle, isRestaurantBusiness && styles.restaurantSectionTitle]}>
-                {isTechnologyBusiness
+                {experienceSectionTitle('services', isTechnologyBusiness
                   ? t('technologyServicesTitle', 'Technology & IT services')
                   : isBeautyBusiness
                     ? t('beautyServicesTitle', 'Beauty & Fashion services')
                     : isHealthBusiness
                       ? t('healthServicesTitle', 'Health & Medical services')
-                      : isServiceRequestBusiness ? serviceCategoryVisual.label : null}
+                      : isServiceRequestBusiness ? serviceCategoryVisual.label : null)}
               </Text>
             </View>
-            <View style={[styles.grid, isRestaurantBusiness && styles.restaurantGrid]}>
+            <View style={[styles.grid, isRestaurantBusiness && styles.restaurantGrid, (isPortfolioLayout || isConsultingLayout) && styles.experienceSingleColumnGrid]}>
               {services.map((s, i) => (
-                <View key={s._id || i} style={[styles.card, isRestaurantBusiness && styles.restaurantServiceCard]}>
+                <View key={s._id || i} style={[
+                  styles.card,
+                  isRestaurantBusiness && styles.restaurantServiceCard,
+                  isPortfolioLayout && styles.portfolioServiceCard,
+                  isConsultingLayout && styles.consultingServiceCard,
+                ]}>
                   {s.image ? (
                     <Image
                       source={{ uri: imgUrl(s.image) }}
@@ -1423,8 +1884,10 @@ export default function CompanyDetailScreen({ route, navigation }) {
                     <Text style={styles.serviceName} numberOfLines={1}>
                       {s.name}
                     </Text>
-                    <Text style={styles.servicePrice}>
-                      {(isTechnologyBusiness || isBeautyBusiness || isHealthBusiness || isServiceRequestBusiness) && Number(s.price || 0) <= 0
+                    <Text style={[styles.servicePrice, { color: categoryVisual.shape }]}>
+                      {s.price === null || s.price === undefined
+                        ? t('serviceRequestPriceLabel', 'On request')
+                        : (isTechnologyBusiness || isBeautyBusiness || isHealthBusiness || isServiceRequestBusiness) && Number(s.price || 0) <= 0
                         ? isTechnologyBusiness
                           ? t('technologyQuoteLabel', 'On request')
                           : isBeautyBusiness
@@ -1456,7 +1919,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
         )}
 
         {/* GALLERY */}
-        {activeTab === "gallery" && !isBeautyBusiness && (
+        {activeTab === "gallery" && publicTabs.includes('gallery') && !isBeautyBusiness && (
           <View>
             {!isRestaurantBusiness && (
             <View style={styles.sectionHeader}>
@@ -1570,8 +2033,135 @@ export default function CompanyDetailScreen({ route, navigation }) {
           </View>
         )}
 
+        {isCompanyPubliclyVisible(company) ? (
+          <PublicBusinessEvents
+            companyId={companyId}
+            isFrench={activeLanguage === 'fr'}
+            accentColor={categoryVisual.accent}
+            fallbackImage={company?.carouselImages?.[0] || company?.backgroundImage || company?.logo || ''}
+            initialEventId={route?.params?.targetType === 'BUSINESS_EVENT' ? route?.params?.initialEventId || route?.params?.targetId : ''}
+            initialEventRequestId={route?.params?.initialEventRequestId || ''}
+            navigation={navigation}
+          />
+        ) : null}
+        {!isBeautyBusiness && !isRestaurantBusiness && !isProductCatalogBusiness ? activityFeed : null}
         <View style={{ height: isRestaurantBusiness ? 185 : 40 }} />
       </ScrollView>
+
+      {isCompanyPubliclyVisible(company) && !isBeautyBusiness ? (
+        <View style={styles.customerAssistantDock}>
+          <TouchableOpacity
+            style={[styles.customerAssistantFab, { backgroundColor: categoryVisual.accent }]}
+            onPress={() => setCustomerAssistantVisible(true)}
+            accessibilityRole="button"
+            accessibilityLabel={activeLanguage === 'fr' ? 'Ouvrir l’assistant client' : 'Open customer assistant'}
+          >
+            <MessageCircle size={23} color="#FFFFFF" />
+            <View style={styles.customerAssistantFabSparkle}><Sparkles size={11} color={categoryVisual.accent} /></View>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      <Modal
+        visible={customerAssistantVisible && isCompanyPubliclyVisible(company) && !isBeautyBusiness}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCustomerAssistantVisible(false)}
+      >
+        <View style={styles.customerAssistantModalRoot}>
+          <TouchableOpacity
+            style={styles.customerAssistantScrim}
+            onPress={() => setCustomerAssistantVisible(false)}
+            activeOpacity={1}
+            accessibilityRole="button"
+            accessibilityLabel={activeLanguage === 'fr' ? 'Fermer l’assistant' : 'Close assistant'}
+          />
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={[styles.customerAssistantSheet, { backgroundColor: themeColors.surface, borderColor: themeColors.border }]}
+          >
+            <View style={styles.customerAssistantHandle} />
+            <View style={[styles.customerAssistantModalHeader, { borderColor: themeColors.border }]}>
+              <View style={[styles.customerAssistantIcon, { backgroundColor: categoryVisual.background }]}>
+                <Sparkles size={16} color={categoryVisual.accent} />
+              </View>
+              <View style={styles.customerAssistantHeaderCopy}>
+                <Text style={[styles.customerAssistantTitle, { color: themeColors.text }]}>
+                  {activeLanguage === 'fr' ? 'Assistant client' : 'Customer assistant'}
+                </Text>
+                <Text style={[styles.customerAssistantSubtitle, { color: themeColors.muted }]}>
+                  {isProductCatalogBusiness
+                    ? activeLanguage === 'fr' ? 'Questions sur les produits et commandes' : 'Questions about products and orders'
+                    : activeLanguage === 'fr' ? 'Questions sur les services et le menu' : 'Questions about services and menu'}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setCustomerAssistantVisible(false)} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Fermer' : 'Close'}>
+                <X size={20} color={themeColors.muted} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView
+              ref={customerAssistantScrollRef}
+              style={styles.customerAssistantMessagesArea}
+              contentContainerStyle={styles.customerAssistantMessagesContent}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={() => customerAssistantScrollRef.current?.scrollToEnd({ animated: true })}
+            >
+              {customerAssistantMessages.length === 0 ? (
+                <Text style={[styles.customerAssistantHint, { color: themeColors.muted }]}>
+                  {activeLanguage === 'fr'
+                    ? isProductCatalogBusiness
+                      ? 'Pose une question sur les produits ou les commandes de cette boutique.'
+                      : 'Pose une question sur les services, les plats ou les informations affichées ici.'
+                    : isProductCatalogBusiness
+                      ? 'Ask about products or orders from this shop.'
+                      : 'Ask about the services, menu, or information shown on this page.'}
+                </Text>
+              ) : (
+                <View style={styles.customerAssistantTranscript}>
+                  {customerAssistantMessages.map((message, index) => (
+                    <View
+                      key={`${message.role}-${index}`}
+                      style={[
+                        styles.customerAssistantBubble,
+                        message.role === 'user'
+                          ? [styles.customerAssistantUserBubble, { backgroundColor: themeColors.tint }]
+                          : [styles.customerAssistantReplyBubble, { backgroundColor: themeColors.surfaceRaised }],
+                      ]}
+                    >
+                      <Text style={[styles.customerAssistantMessage, { color: message.role === 'user' ? themeColors.tintText : themeColors.text }]}>{message.content}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </ScrollView>
+            {customerAssistantError ? <Text style={styles.customerAssistantError}>{customerAssistantError}</Text> : null}
+            <SafeAreaView edges={['bottom']} style={[styles.customerAssistantSafeArea, { backgroundColor: themeColors.surface }]}>
+              <View style={styles.customerAssistantComposer}>
+                <TextInput
+                  value={customerAssistantInput}
+                  onChangeText={setCustomerAssistantInput}
+                  onSubmitEditing={sendCustomerAssistantMessage}
+                  placeholder={activeLanguage === 'fr' ? 'Écris ta question' : 'Type your question'}
+                  placeholderTextColor={themeColors.muted}
+                  style={[styles.customerAssistantInput, { color: themeColors.text, borderColor: themeColors.border, backgroundColor: themeColors.background }]}
+                  accessibilityLabel={activeLanguage === 'fr' ? 'Question à l’assistant client' : 'Question for customer assistant'}
+                  returnKeyType="send"
+                  maxLength={1000}
+                />
+                <TouchableOpacity
+                  style={[styles.customerAssistantSend, { backgroundColor: categoryVisual.accent }, customerAssistantLoading && styles.customerAssistantSendDisabled]}
+                  onPress={sendCustomerAssistantMessage}
+                  disabled={customerAssistantLoading || !customerAssistantInput.trim()}
+                  accessibilityRole="button"
+                  accessibilityLabel={activeLanguage === 'fr' ? 'Envoyer la question' : 'Send question'}
+                >
+                  {customerAssistantLoading ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Send size={15} color="#FFFFFF" />}
+                </TouchableOpacity>
+              </View>
+            </SafeAreaView>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
 
       {/* EDIT INFO MODAL */}
       <Modal
@@ -1660,6 +2250,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
         transparent={false}
         onRequestClose={() => setGalleryViewerVisible(false)}
       >
+        <SafeAreaProvider>
         <View style={styles.galleryViewerRoot}>
           <SafeAreaView style={styles.galleryViewerHeader} edges={["top"]}>
             <TouchableOpacity
@@ -1704,6 +2295,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
             )}
           />
         </View>
+        </SafeAreaProvider>
       </Modal>
 
       <Modal
@@ -1811,7 +2403,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
         </KeyboardAvoidingView>
       </Modal>
 
-      
+
 
 
 
@@ -2016,10 +2608,11 @@ export default function CompanyDetailScreen({ route, navigation }) {
 // ─── styles ───────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#F6F6F9" },
-  scrollContent: { paddingBottom: 140 },
+  companyDetailScroll: { flex: 1 },
+  scrollContent: { paddingBottom: 184 },
   restaurantRoot: { backgroundColor: '#100D13' },
   restaurantHeader: { backgroundColor: '#7026B9', borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
-  beautyHeaderOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30, backgroundColor: 'transparent', paddingBottom: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, shadowOpacity: 0, elevation: 0 },
+  beautyHeaderOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30, paddingBottom: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, shadowOpacity: 0, elevation: 0 },
   beautyHeaderIconBtn: { backgroundColor: 'rgba(0,0,0,0.3)', borderRadius: 20 },
   restaurantScrollContent: { paddingBottom: 210 },
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
@@ -2060,6 +2653,9 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
   headerCenter: { flex: 1, alignItems: "center" },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  followButton: { width: 'auto', minWidth: 48, flexDirection: 'row', gap: 5, paddingHorizontal: 8 },
+  followCountText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
   headerTitle: {
     color: "#fff",
     fontSize: 18,
@@ -2274,6 +2870,8 @@ const styles = StyleSheet.create({
     // marginBottom: 4,
     gap: 10,
   },
+  publicTabRow: { gap: 8, paddingRight: 16 },
+  publicTab: { minWidth: 118, flex: 0, paddingHorizontal: 12 },
   restaurantTabRow: { marginTop: 4, marginBottom: 10 },
   tab: {
     flex: 1,
@@ -2293,6 +2891,38 @@ const styles = StyleSheet.create({
   tabText: { fontWeight: "700", fontSize: 14, color: "#888" },
   tabTextActive: { color: "#fff" },
   tabTextOutline: { color: PURPLE },
+  experiencePanel: { marginHorizontal: 16, marginTop: 12, marginBottom: 20, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#E3E0E7', backgroundColor: '#FFFFFF', gap: 8 },
+  experiencePanelTitle: { color: '#19171D', fontSize: 16, fontWeight: '800' },
+  experiencePanelBody: { color: '#55515D', fontSize: 13, lineHeight: 19 },
+  experiencePanelAction: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, marginTop: 4, borderRadius: 8 },
+  experiencePanelActionText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  customerAssistantDock: { minHeight: 72, alignItems: 'flex-end', justifyContent: 'center', paddingHorizontal: 18 },
+  customerAssistantFab: { elevation: 8, width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.24, shadowRadius: 8 },
+  customerAssistantFabSparkle: { position: 'absolute', top: 1, right: 1, width: 20, height: 20, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#FFFFFF' },
+  customerAssistantModalRoot: { flex: 1, justifyContent: 'flex-end' },
+  customerAssistantScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
+  customerAssistantSheet: { width: '100%', height: '78%', maxHeight: '78%', minHeight: 320, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 0, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: 1 },
+  customerAssistantHandle: { width: 38, height: 4, alignSelf: 'center', marginBottom: 12, borderRadius: 2, backgroundColor: '#8F8994' },
+  customerAssistantModalHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 10, borderBottomWidth: 1 },
+  customerAssistantMessagesArea: { flex: 1, minHeight: 0, marginTop: 4 },
+  customerAssistantMessagesContent: { flexGrow: 1, paddingTop: 12, paddingBottom: 16 },
+  customerAssistantSafeArea: { marginHorizontal: -16, paddingHorizontal: 16, paddingBottom: Platform.OS === 'ios' ? 18 : 14 },
+  customerAssistantHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  customerAssistantIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 9 },
+  customerAssistantHeaderCopy: { flex: 1 },
+  customerAssistantTitle: { fontSize: 14, fontWeight: '800' },
+  customerAssistantSubtitle: { fontSize: 10, marginTop: 2 },
+  customerAssistantHint: { fontSize: 11, lineHeight: 16, marginTop: 10, marginBottom: 10 },
+  customerAssistantTranscript: { gap: 7, marginTop: 12, marginBottom: 10 },
+  customerAssistantBubble: { maxWidth: '90%', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10 },
+  customerAssistantUserBubble: { alignSelf: 'flex-end' },
+  customerAssistantReplyBubble: { alignSelf: 'flex-start' },
+  customerAssistantMessage: { fontSize: 11, lineHeight: 16 },
+  customerAssistantError: { color: '#B42318', fontSize: 11, marginTop: 8 },
+  customerAssistantComposer: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
+  customerAssistantInput: { flex: 1, minHeight: 42, borderRadius: 9, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 8, fontSize: 12 },
+  customerAssistantSend: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 9 },
+  customerAssistantSendDisabled: { opacity: 0.55 },
 
   sectionHeader: {
     flexDirection: "row",
@@ -2353,6 +2983,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingBottom: 50,
   },
+  experienceSingleColumnGrid: { flexDirection: 'column', justifyContent: 'flex-start', gap: 2 },
+  portfolioServiceCard: { width: '100%', height: 300, borderRadius: 12 },
+  consultingServiceCard: { width: '100%', height: 176, borderRadius: 10 },
   card: {
     width: "48%",
     height: 250,

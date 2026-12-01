@@ -12,6 +12,37 @@ function normalizeChoiceList(value, allowed, label) {
   return list;
 }
 
+function normalizeProductOptions(value, label, maxLength, uppercase = false) {
+  if (!Array.isArray(value)) throw new Error(`${label} doit être une liste.`);
+  const options = value.map((entry) => {
+    const option = String(entry || '').trim();
+    return uppercase ? option.toUpperCase() : option;
+  }).filter(Boolean);
+  if (options.length > 20 || options.some((option) => option.length > maxLength)) {
+    throw new Error(`${label} est limité à 20 options de ${maxLength} caractères maximum.`);
+  }
+  const seen = new Set();
+  return options.filter((option) => {
+    const key = option.toLocaleLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function validateProductVariant(product, line) {
+  const selection = {};
+  for (const [field, label] of [['size', 'La taille'], ['color', 'La couleur']]) {
+    const optionField = field === 'size' ? 'sizes' : 'colors';
+    const available = Array.isArray(product?.[optionField]) ? product[optionField] : [];
+    const selected = String(line?.[field] || '').trim();
+    if (available.length && !selected) throw new Error(`${label} est obligatoire pour ${product.name}.`);
+    if (selected && !available.includes(selected)) throw new Error(`${label} sélectionnée n’est pas disponible pour ${product.name}.`);
+    selection[field] = selected;
+  }
+  return selection;
+}
+
 function lineUnitPriceMinor(product, quantity) {
   let unit = Math.round(((product.priceMinor || 0) * (100 - (product.discountPercent || 0))) / 100);
   if (product.bulkMinQuantity > 0 && quantity >= product.bulkMinQuantity) {
@@ -94,6 +125,9 @@ function normalizeProductInput(input = {}, { partial = false } = {}) {
     normalized.category = String(input.category || '').trim();
     if (normalized.category.length > 80) throw new Error('La catégorie dépasse 80 caractères.');
   }
+
+  if (has('sizes')) normalized.sizes = normalizeProductOptions(input.sizes, 'Les tailles', 32, true);
+  if (has('colors')) normalized.colors = normalizeProductOptions(input.colors, 'Les couleurs', 40);
 
   if (has('reorderPoint')) {
     const reorderPoint = Number(input.reorderPoint);
@@ -203,5 +237,6 @@ module.exports = {
   isProductCatalogCategory,
   lineUnitPriceMinor,
   normalizeProductInput,
+  validateProductVariant,
   normalizeStockMovement,
 };

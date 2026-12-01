@@ -1,5 +1,6 @@
 const BusinessModule = require('../models/BusinessModule');
 const { getBusinessTypeModuleKeys } = require('./businessTypeService');
+const { getCompanyEntitlements, isModuleAllowed, requiredPlanForModule } = require('./subscriptionEntitlementsService');
 const PRODUCT_CATALOG_CATEGORY_IDS = new Set(['12', '13', '15', '25', '36']);
 
 const BUSINESS_MODULES = [
@@ -13,6 +14,18 @@ const BUSINESS_MODULES = [
     mandatory: true,
     active: true,
     sortOrder: 10,
+  },
+  {
+    key: 'loyalty',
+    labels: { en: 'Loyalty program', fr: 'Programme fidélité', es: 'Programa de fidelidad', pt: 'Programa de fidelidade' },
+    icon: '🎁',
+    screen: 'Loyalty',
+    requiredPermission: 'loyalty:read',
+    categoryIds: ['2', '12', '13', '15', '25', '36'],
+    defaultEnabled: false,
+    mandatory: false,
+    active: true,
+    sortOrder: 140,
   },
   {
     key: 'appointments',
@@ -145,6 +158,66 @@ const BUSINESS_MODULES = [
     active: true,
     sortOrder: 120,
   },
+  {
+    key: 'promotions',
+    labels: { en: 'Promotions & coupons', fr: 'Promotions et coupons', es: 'Promociones y cupones', pt: 'Promoções e cupons' },
+    icon: '🏷️',
+    screen: 'Promotions',
+    requiredPermission: 'promotions:read',
+    categoryIds: ['2', '12', '13', '15', '25', '36'],
+    defaultEnabled: false,
+    mandatory: false,
+    active: true,
+    sortOrder: 130,
+  },
+  {
+    key: 'marketplace_listings',
+    labels: { en: 'Marketplace listings', fr: 'Annonces Marketplace', es: 'Anuncios Marketplace', pt: 'Anúncios Marketplace' },
+    icon: '📍',
+    screen: 'MarketplaceListings',
+    requiredPermission: 'marketplace:read',
+    categoryIds: ['7'],
+    defaultEnabled: false,
+    mandatory: false,
+    active: true,
+    sortOrder: 25,
+  },
+  {
+    key: 'tasks',
+    labels: { en: 'Tasks', fr: 'Tâches', es: 'Tareas', pt: 'Tarefas' },
+    icon: '✅',
+    screen: 'Tasks',
+    requiredPermission: 'tasks:read',
+    categoryIds: [],
+    defaultEnabled: false,
+    mandatory: false,
+    active: true,
+    sortOrder: 45,
+  },
+  {
+    key: 'workflows',
+    labels: { en: 'Workflows', fr: 'Workflows', es: 'Flujos de trabajo', pt: 'Fluxos de trabalho' },
+    icon: '🔁',
+    screen: 'Workflows',
+    requiredPermission: 'workflows:read',
+    categoryIds: [],
+    defaultEnabled: false,
+    mandatory: false,
+    active: true,
+    sortOrder: 45,
+  },
+  {
+    key: 'documents',
+    labels: { en: 'Documents', fr: 'Documents', es: 'Documentos', pt: 'Documentos' },
+    icon: '📄',
+    screen: 'Documents',
+    requiredPermission: 'documents:read',
+    categoryIds: [],
+    defaultEnabled: false,
+    mandatory: false,
+    active: true,
+    sortOrder: 46,
+  },
 ];
 
 function normalizeCategoryIds(categoryIds = []) {
@@ -181,11 +254,15 @@ function getCategoryRequiredModuleKeys(company) {
     company?.categoryId,
     company?.businessTypeId,
   ]);
-  if (categoryIds.includes('2')) return new Set(['inventory']);
+  if (categoryIds.includes('2')) return new Set(['inventory', 'marketplace_listings']);
   if (categoryIds.some((id) => PRODUCT_CATALOG_CATEGORY_IDS.has(id))) {
-    return new Set(['inventory', 'sales_orders']);
+    return new Set(['inventory', 'sales_orders', 'marketplace_listings']);
   }
-  return new Set();
+  if (company?.platformConfig?.family === 'marketplace' || categoryIds.includes('7')) {
+    return new Set(['marketplace_listings']);
+  }
+  if (company?.platformConfig?.family === 'back_office') return new Set(['tasks', 'workflows', 'documents', 'marketplace_listings']);
+  return new Set(['marketplace_listings']);
 }
 
 function getCompanyModuleKeys(company, catalog = BUSINESS_MODULES) {
@@ -274,32 +351,60 @@ async function buildDefaultModuleAssignmentsFromDatabase(categoryIds) {
   );
 }
 
+async function buildCompanyModuleAssignmentsFromDatabase(moduleKeys) {
+  const catalog = await BusinessModule.find({ active: true }).lean();
+  const requested = [...new Set((Array.isArray(moduleKeys) ? moduleKeys : [])
+    .map((key) => String(key || '').trim())
+    .filter(Boolean))]
+    .map((key) => ({ key, enabled: true }));
+  return buildCompanyModuleAssignments(requested, catalog.length ? catalog : BUSINESS_MODULES).assignments;
+}
+
 async function getCompanyModules(company, access = {}) {
   const catalog = await BusinessModule.find({ active: true }).sort({ sortOrder: 1 }).lean();
   const availableModules = catalog.length ? catalog : BUSINESS_MODULES;
   const enabledKeys = new Set(getCompanyModuleKeys(company, availableModules));
   const categoryRequiredKeys = getCategoryRequiredModuleKeys(company);
 
+  const navigationOrder = new Map(
+    (company?.platformConfig?.navigation || []).map((item, index) => [item.moduleKey, index])
+  );
+  const navigationLabels = new Map(
+    (company?.platformConfig?.navigation || []).map((item) => [item.moduleKey, item.label])
+  );
+  const entitlements = await getCompanyEntitlements(company._id);
   return availableModules
     .filter((module) => module.active !== false)
-    .sort((left, right) => (left.sortOrder || 0) - (right.sortOrder || 0))
-    .map(({ key, labels, icon, screen, mandatory, requiredPermission, requiredPermissions = [] }) => ({
-      key,
-      labels,
-      icon,
-      screen,
-      mandatory: Boolean(mandatory || categoryRequiredKeys.has(key)),
-      enabled: enabledKeys.has(key) && (
-        access.isOwner || [requiredPermission, ...requiredPermissions]
-          .filter(Boolean)
-          .every((permission) => hasPermission(access.role, permission))
-      ),
-    }));
+    .sort((left, right) => {
+      const leftNavigationIndex = navigationOrder.has(left.key) ? navigationOrder.get(left.key) : Number.MAX_SAFE_INTEGER;
+      const rightNavigationIndex = navigationOrder.has(right.key) ? navigationOrder.get(right.key) : Number.MAX_SAFE_INTEGER;
+      return leftNavigationIndex - rightNavigationIndex || (left.sortOrder || 0) - (right.sortOrder || 0);
+    })
+    .map(({ key, labels, icon, screen, mandatory, requiredPermission, requiredPermissions = [] }) => {
+      const subscriptionAllowed = isModuleAllowed(entitlements, key);
+      const requiredPlan = requiredPlanForModule(key);
+      const enabledByConfiguration = enabledKeys.has(key);
+      const permissionAllowed = access.isOwner || [requiredPermission, ...requiredPermissions]
+        .filter(Boolean)
+        .every((permission) => hasPermission(access.role, permission));
+      return {
+        key,
+        labels,
+        navigationLabel: navigationLabels.get(key) || '',
+        icon,
+        screen,
+        mandatory: Boolean(mandatory || categoryRequiredKeys.has(key)),
+        enabled: subscriptionAllowed && enabledByConfiguration && permissionAllowed,
+        subscriptionAllowed,
+        requiredPlan,
+      };
+    });
 }
 
 module.exports = {
   BUSINESS_MODULES,
   buildCompanyModuleAssignments,
+  buildCompanyModuleAssignmentsFromDatabase,
   buildDefaultModuleAssignments,
   buildDefaultModuleAssignmentsFromDatabase,
   getCompanyModuleKeys,

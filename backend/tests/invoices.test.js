@@ -21,10 +21,38 @@ test('sales orders map to zero-tax invoice drafts with customer and order refere
   assert.equal(invoice.customer.email, 'amina@example.com');
   assert.equal(invoice.subtotalMinor, 2500);
   assert.equal(invoice.taxMinor, 0);
+  assert.equal(invoice.discountMinor, 0);
   assert.equal(invoice.totalMinor, 2500);
   assert.match(invoice.notes, /SO-123/);
   assert.throws(() => buildInvoiceInputFromSalesOrder({ status: 'draft' }));
   assert.throws(() => buildInvoiceInputFromSalesOrder({ status: 'confirmed', customer: { name: '' } }));
+});
+
+test('coupon discounts carry through sales-order invoice drafts without negative lines', () => {
+  const invoice = buildInvoiceInputFromSalesOrder({
+    orderNumber: 'SO-COUPON-1',
+    status: 'confirmed',
+    currency: 'USD',
+    promotionCode: 'SAVE10',
+    discountMinor: 250,
+    loyaltyPointsRedeemed: 10000,
+    loyaltyDiscountMinor: 100,
+    customer: { name: 'Amina' },
+    lines: [{ productId: 'product-1', productName: 'Bag', quantity: 1, unitPriceMinor: 2500 }],
+  });
+  assert.equal(invoice.subtotalMinor, 2500);
+  assert.equal(invoice.discountMinor, 350);
+  assert.equal(invoice.totalMinor, 2150);
+  assert.match(invoice.notes, /Coupon SAVE10/);
+  assert.match(invoice.notes, /Loyalty points 10000/);
+  assert.equal(invoice.lines.some((line) => line.unitPriceMinor < 0), false);
+});
+
+test('invoice discounts cannot exceed the computed subtotal', () => {
+  assert.throws(() => normalizeInvoiceInput({
+    currency: 'USD', discountMinor: 101,
+    lines: [{ description: 'Item', quantity: 1, unitPriceMinor: 100 }],
+  }));
 });
 
 test('restaurant order tips and table numbers carry through to the invoice draft', () => {

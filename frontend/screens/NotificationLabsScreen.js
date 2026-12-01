@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -12,6 +13,8 @@ import {
   View,
 } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import * as Location from 'expo-location';
+import { syncNearbyBusinessGeofences, stopNearbyBusinessGeofences } from '../services/backgroundGeofencing';
 
 import { useLanguage } from '../context/LanguageContext';
 import { useUser } from '../context/UserContext';
@@ -69,13 +72,15 @@ function OptionRow({ label, hint, value, onChange, disabled = false }) {
 }
 
 export default function NotificationLabsScreen() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { user, isAuthenticated } = useUser();
 
   const [prefs, setPrefs] = useState(DEFAULT_NOTIFICATION_PREFERENCES);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [permissionStatus, setPermissionStatus] = useState('unknown');
+  const [backgroundLocationPermissionStatus, setBackgroundLocationPermissionStatus] = useState('unknown');
+  const [backgroundLocationCanAskAgain, setBackgroundLocationCanAskAgain] = useState(true);
   const [tokenInfo, setTokenInfo] = useState({ token: null, count: 0 });
 
   const tr = useCallback((key, fallback) => {
@@ -86,9 +91,12 @@ export default function NotificationLabsScreen() {
   const loadState = useCallback(async () => {
     setLoading(true);
     try {
-      const [storedPrefs, permissions, diagnostic] = await Promise.all([
+      const [storedPrefs, permissions, backgroundLocationPermission, diagnostic] = await Promise.all([
         getNotificationPreferences(),
         Notifications.getPermissionsAsync(),
+        Platform.OS === 'web'
+          ? Promise.resolve({ status: 'unavailable', canAskAgain: false })
+          : Location.getBackgroundPermissionsAsync().catch(() => ({ status: 'unknown', canAskAgain: false })),
         isAuthenticated ? getPushTokenDiagnostic().catch(() => null) : Promise.resolve(null),
       ]);
 
@@ -100,6 +108,8 @@ export default function NotificationLabsScreen() {
       setPrefs(effectivePrefs);
       setNotificationDisplayPreferences(effectivePrefs);
       setPermissionStatus(permissions?.status || 'unknown');
+      setBackgroundLocationPermissionStatus(backgroundLocationPermission?.status || 'unknown');
+      setBackgroundLocationCanAskAgain(backgroundLocationPermission?.canAskAgain !== false);
       setTokenInfo({
         token: diagnostic?.expoPushToken || null,
         count: Number(diagnostic?.totalTokens || 0),
@@ -129,6 +139,7 @@ export default function NotificationLabsScreen() {
   }, [isAuthenticated]);
 
   const handleMasterToggle = useCallback(async (enabled) => {
+    if (!enabled) await stopNearbyBusinessGeofences();
     const saved = await persist({ ...prefs, masterEnabled: enabled });
 
     if (!user?._id) return;
@@ -151,6 +162,89 @@ export default function NotificationLabsScreen() {
     setNotificationDisplayPreferences(saved);
     await loadState();
   }, [loadState, persist, prefs, tr, user]);
+
+  const handleNearbyBusinessToggle = useCallback(async (enabled) => {
+    if (enabled) {
+      if (!prefs.masterEnabled || !prefs.allowGeneral) {
+        Alert.alert(
+          language?.startsWith('fr') ? 'Notifications generales requises' : 'General notifications required',
+          language?.startsWith('fr')
+            ? 'Activez les notifications generales pour recevoir les alertes de proximite.'
+            : 'Enable general notifications to receive nearby business alerts.'
+        );
+        return;
+      }
+
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== 'granted') {
+        Alert.alert(
+          language?.startsWith('fr') ? 'Localisation requise' : 'Location permission required',
+          language?.startsWith('fr')
+            ? "Autorisez la localisation lorsque l'app est ouverte pour activer cette option."
+            : 'Allow location while the app is open to enable this option.'
+        );
+        return;
+      }
+    }
+
+    if (!enabled) {
+      await stopNearbyBusinessGeofences();
+      await persist({ ...prefs, nearbyBusinessNotifications: false, nearbyBackgroundNotifications: false });
+      return;
+    }
+    await persist({ ...prefs, nearbyBusinessNotifications: true });
+  }, [language, persist, prefs]);
+
+  const handleBackgroundGeofenceToggle = useCallback(async (enabled) => {
+    if (!enabled) {
+      await stopNearbyBusinessGeofences();
+      await persist({ ...prefs, nearbyBackgroundNotifications: false });
+      return;
+    }
+    if (Platform.OS === 'web') return;
+    if (!prefs.nearbyBusinessNotifications || !prefs.masterEnabled || !prefs.allowGeneral) {
+      Alert.alert(
+        language?.startsWith('fr') ? 'Alertes de proximite requises' : 'Nearby alerts required',
+        language?.startsWith('fr') ? 'Activez d’abord les alertes de proximite.' : 'Enable nearby alerts first.',
+      );
+      return;
+    }
+
+    try {
+      const foreground = await Location.getForegroundPermissionsAsync();
+      const foregroundPermission = foreground.status === 'granted'
+        ? foreground
+        : await Location.requestForegroundPermissionsAsync();
+      if (foregroundPermission.status !== 'granted') return;
+
+      const currentBackground = await Location.getBackgroundPermissionsAsync();
+      const backgroundPermission = currentBackground.status === 'granted'
+        ? currentBackground
+        : currentBackground.canAskAgain === false
+          ? currentBackground
+          : await Location.requestBackgroundPermissionsAsync();
+      setBackgroundLocationPermissionStatus(backgroundPermission.status || 'unknown');
+      setBackgroundLocationCanAskAgain(backgroundPermission.canAskAgain !== false);
+      if (backgroundPermission.status !== 'granted') {
+        if (backgroundPermission.canAskAgain === false) await Linking.openSettings();
+        else await persist({ ...prefs, nearbyBackgroundNotifications: false });
+        return;
+      }
+
+      await persist({ ...prefs, nearbyBackgroundNotifications: true });
+      await syncNearbyBusinessGeofences();
+    } catch (error) {
+      Alert.alert(
+        language?.startsWith('fr') ? 'Localisation indisponible' : 'Location unavailable',
+        error?.message || (language?.startsWith('fr') ? 'Impossible d’activer les alertes en arrière-plan.' : 'Unable to enable background alerts.'),
+      );
+    }
+  }, [language, persist, prefs]);
+
+  const handleGeneralUpdatesToggle = useCallback(async (enabled) => {
+    if (!enabled) await stopNearbyBusinessGeofences();
+    await persist({ ...prefs, allowGeneral: enabled });
+  }, [persist, prefs]);
 
   const handlePermissionRequest = useCallback(async () => {
     const req = await Notifications.requestPermissionsAsync({
@@ -184,6 +278,44 @@ export default function NotificationLabsScreen() {
       Alert.alert(tr('error', 'Erreur'), error?.response?.data?.error || error?.message || tr('pushTestFailed', 'Push test failed'));
     }
   }, [tr]);
+
+  const handleSendLocalNearbyPreview = useCallback(async () => {
+    try {
+      const permission = await Notifications.requestPermissionsAsync({
+        ios: { allowAlert: true, allowBadge: true, allowSound: true },
+      });
+      if (permission.status !== 'granted') {
+        Alert.alert(tr('error', 'Erreur'), tr('permissionDenied', 'Autorise les notifications pour afficher le test.'));
+        return;
+      }
+
+      const isFrench = String(language || '').toLowerCase().startsWith('fr');
+      const title = isFrench ? 'Un commerce près de vous' : 'A business near you';
+      const message = isFrench
+        ? 'Commerce de test est à proximité. Découvrez sa vitrine sur GoOn.'
+        : 'Test business is nearby. Explore its storefront on GoOn.';
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title,
+          body: message,
+          data: {
+            type: 'business_nearby',
+            reasonCode: 'nearby',
+            localPreview: true,
+            title,
+            message,
+            senderName: 'GoOn',
+            read: true,
+            createdAt: new Date().toISOString(),
+          },
+          ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
+        },
+        trigger: null,
+      });
+    } catch (error) {
+      Alert.alert(tr('error', 'Erreur'), error?.message || tr('pushTestFailed', 'Échec du test de notification'));
+    }
+  }, [language, tr]);
 
   const permissionLabel = useMemo(() => {
     if (permissionStatus === 'granted') return tr('permissionGranted', 'Granted');
@@ -248,9 +380,124 @@ export default function NotificationLabsScreen() {
             label={tr('generalUpdates', 'General updates')}
             hint={tr('generalUpdatesHint', 'Other app events and announcements')}
             value={prefs.allowGeneral}
-            onChange={(value) => persist({ ...prefs, allowGeneral: value })}
+            onChange={handleGeneralUpdatesToggle}
             disabled={!prefs.masterEnabled || saving}
           />
+          <OptionRow
+            label={language?.startsWith('fr') ? 'Nouveaux produits et menus' : 'New products and menu items'}
+            hint={language?.startsWith('fr') ? 'Plats et produits ajoutes par les commerces suivis.' : 'New dishes and products from businesses you follow.'}
+            value={prefs.allowNewProducts}
+            onChange={(value) => persist({ ...prefs, allowNewProducts: value })}
+            disabled={!prefs.masterEnabled || !prefs.allowGeneral || saving}
+          />
+          <OptionRow
+            label={language?.startsWith('fr') ? 'Promotions' : 'Promotions'}
+            hint={language?.startsWith('fr') ? 'Offres publiees par les commerces suivis.' : 'Offers published by businesses you follow.'}
+            value={prefs.allowPromotions}
+            onChange={(value) => persist({ ...prefs, allowPromotions: value })}
+            disabled={!prefs.masterEnabled || !prefs.allowGeneral || saving}
+          />
+          <OptionRow
+            label={language?.startsWith('fr') ? 'Nouveaux services' : 'New services'}
+            hint={language?.startsWith('fr') ? 'Services ajoutes par les commerces suivis.' : 'Services added by businesses you follow.'}
+            value={prefs.allowNewServices}
+            onChange={(value) => persist({ ...prefs, allowNewServices: value })}
+            disabled={!prefs.masterEnabled || !prefs.allowGeneral || saving}
+          />
+          <OptionRow
+            label={language?.startsWith('fr') ? "Changements d'adresse" : 'Address changes'}
+            hint={language?.startsWith('fr') ? "Quand un commerce suivi modifie son adresse." : 'When a followed business changes its address.'}
+            value={prefs.allowAddressChanges}
+            onChange={(value) => persist({ ...prefs, allowAddressChanges: value })}
+            disabled={!prefs.masterEnabled || !prefs.allowGeneral || saving}
+          />
+          <OptionRow
+            label={language?.startsWith('fr') ? 'Changements d horaires' : 'Hours changes'}
+            hint={language?.startsWith('fr') ? 'Quand un commerce suivi modifie ses horaires.' : 'When a followed business updates its hours.'}
+            value={prefs.allowBusinessHours}
+            onChange={(value) => persist({ ...prefs, allowBusinessHours: value })}
+            disabled={!prefs.masterEnabled || !prefs.allowGeneral || saving}
+          />
+          <OptionRow
+            label={language?.startsWith('fr') ? 'Réponses à mes avis' : 'Replies to my reviews'}
+            hint={language?.startsWith('fr') ? 'Quand un commerce répond à votre avis.' : 'When a business replies to your review.'}
+            value={prefs.allowReviewResponses}
+            onChange={(value) => persist({ ...prefs, allowReviewResponses: value })}
+            disabled={!prefs.masterEnabled || !prefs.allowGeneral || saving}
+          />
+          <OptionRow
+            label={language?.startsWith('fr') ? 'Evenements des commerces' : 'Business events'}
+            hint={language?.startsWith('fr') ? 'Evenements publies par les commerces suivis.' : 'Events published by businesses you follow.'}
+            value={prefs.allowBusinessEvents}
+            onChange={(value) => persist({ ...prefs, allowBusinessEvents: value })}
+            disabled={!prefs.masterEnabled || !prefs.allowGeneral || saving}
+          />
+          <OptionRow
+            label={language?.startsWith('fr') ? 'Nouvelles photos' : 'New photos'}
+            hint={language?.startsWith('fr') ? 'Photos ajoutees par les commerces suivis.' : 'Photos added by businesses you follow.'}
+            value={prefs.allowBusinessPhotos}
+            onChange={(value) => persist({ ...prefs, allowBusinessPhotos: value })}
+            disabled={!prefs.masterEnabled || !prefs.allowGeneral || saving}
+          />
+          <OptionRow
+            label={language?.startsWith('fr') ? 'Livraison disponible' : 'Delivery updates'}
+            hint={language?.startsWith('fr') ? 'Quand un commerce suivi active la livraison.' : 'When a followed business enables delivery.'}
+            value={prefs.allowDeliveryUpdates}
+            onChange={(value) => persist({ ...prefs, allowDeliveryUpdates: value })}
+            disabled={!prefs.masterEnabled || !prefs.allowGeneral || saving}
+          />
+          <OptionRow
+            label={language?.startsWith('fr') ? 'Commerces a proximite' : 'Nearby businesses'}
+            hint={language?.startsWith('fr')
+              ? "Alertes pres des commerces suivis ou visites; votre position n'est pas conservee."
+              : 'Alerts near businesses you follow or have visited; your location is not stored.'}
+            value={prefs.nearbyBusinessNotifications}
+            onChange={handleNearbyBusinessToggle}
+            disabled={saving || (!prefs.masterEnabled && !prefs.nearbyBusinessNotifications) || (!prefs.allowGeneral && !prefs.nearbyBusinessNotifications)}
+          />
+          {prefs.nearbyBusinessNotifications ? (
+            <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 8, marginLeft: 16, marginTop: -4, marginBottom: 12 }}>
+              {[0.5, 1].map((radius) => {
+                const selected = Number(prefs.nearbyRadiusKm) === radius;
+                return (
+                  <TouchableOpacity
+                    key={radius}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected, disabled: saving }}
+                    onPress={() => persist({ ...prefs, nearbyRadiusKm: radius })}
+                    disabled={saving}
+                    style={{ minWidth: 76, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 4, borderWidth: 1, borderColor: selected ? C.accent : C.border, backgroundColor: selected ? C.accent : C.card }}
+                  >
+                    <Text style={{ color: selected ? '#FFFFFF' : C.text, fontSize: 13, fontWeight: '700' }}>{radius === 0.5 ? '500 m' : '1 km'}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
+          {Platform.OS !== 'web' ? (
+            <>
+              <OptionRow
+                label={language?.startsWith('fr') ? 'Alertes quand l’app est fermee' : 'Alerts while the app is closed'}
+                hint={language?.startsWith('fr') ? 'Demande l’autorisation système « Toujours ». Désactivez pour limiter le suivi à l’app ouverte.' : 'Requires system “Always” permission. Turn off to limit checks to when the app is open.'}
+                value={prefs.nearbyBackgroundNotifications}
+                onChange={handleBackgroundGeofenceToggle}
+                disabled={saving || (!prefs.nearbyBusinessNotifications && !prefs.nearbyBackgroundNotifications)}
+              />
+              {prefs.nearbyBackgroundNotifications && backgroundLocationPermissionStatus !== 'granted' ? (
+                <TouchableOpacity
+                  style={styles.secondaryBtn}
+                  onPress={() => handleBackgroundGeofenceToggle(true)}
+                  disabled={saving}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {backgroundLocationCanAskAgain
+                      ? language?.startsWith('fr') ? 'Autoriser la localisation en arrière-plan' : 'Allow background location'
+                      : language?.startsWith('fr') ? 'Ouvrir les réglages de localisation' : 'Open location settings'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </>
+          ) : null}
         </View>
 
         <View style={styles.card}>
@@ -329,6 +576,11 @@ export default function NotificationLabsScreen() {
             </TouchableOpacity>
             <TouchableOpacity style={styles.primaryBtn} onPress={handleSendTest}>
               <Text style={styles.primaryBtnText}>{tr('sendTestPush', 'Send test push')}</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.inlineActions}>
+            <TouchableOpacity style={styles.primaryBtn} onPress={handleSendLocalNearbyPreview}>
+              <Text style={styles.primaryBtnText}>{tr('localNearbyPreview', 'Local nearby preview')}</Text>
             </TouchableOpacity>
           </View>
         </View>

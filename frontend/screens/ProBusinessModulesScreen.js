@@ -13,6 +13,7 @@ import { getCompanyModuleSettings, updateCompanyModules } from '../services/api'
 import { useLanguage } from '../context/LanguageContext';
 
 const MODULE_ROUTES = {
+  company: 'CompanyHome',
   appointments: 'Booking',
   messages: 'Messages',
   analytics: 'Analytics',
@@ -23,6 +24,12 @@ const MODULE_ROUTES = {
   procurement: 'Procurement',
   invoices: 'Invoices',
   sales_orders: 'SalesOrders',
+  promotions: 'Promotions',
+  loyalty: 'Loyalty',
+  marketplace_listings: 'MarketplaceListings',
+  tasks: 'Tasks',
+  workflows: 'Workflows',
+  documents: 'Documents',
   business_info: 'About',
 };
 
@@ -53,6 +60,8 @@ export default function ProBusinessModulesScreen({ route, navigation }) {
         save: 'Enregistrer les modules',
         saving: 'Enregistrement…',
         saved: 'Modules enregistrés.',
+        locked: 'Inclus avec',
+        upgrade: 'Voir l’abonnement',
         subtitle: 'Choisissez les outils à afficher et voyez où les retrouver.',
         locations: {
           company: 'Accueil de l’entreprise',
@@ -75,6 +84,8 @@ export default function ProBusinessModulesScreen({ route, navigation }) {
         save: 'Save modules',
         saving: 'Saving…',
         saved: 'Modules saved.',
+        locked: 'Included with',
+        upgrade: 'View subscription',
         subtitle: 'Choose which tools to show and see where to find them.',
         locations: {
           company: 'Company home',
@@ -168,10 +179,10 @@ export default function ProBusinessModulesScreen({ route, navigation }) {
     else navigation.navigate('MainTabs', { screen: 'CompanyHome', params: { companyId } });
   };
 
-  const openModule = (moduleKey) => {
-    const screen = MODULE_ROUTES[moduleKey];
+  const openModule = (module) => {
+    const screen = module.screen || MODULE_ROUTES[module.key];
     if (!screen || !companyId) return;
-    navigation.navigate('MainTabs', {
+    navigation.navigate('ProWorkspace', {
       screen,
       params: { companyId },
     });
@@ -207,19 +218,28 @@ export default function ProBusinessModulesScreen({ route, navigation }) {
                     {copy.locations[module.key] || (isFrench ? 'Onglet de l’espace Pro' : 'Pro workspace tab')}
                   </Text>
                 </View>
-                {module.enabled && MODULE_ROUTES[module.key] ? (
+                {module.enabled && (module.screen || MODULE_ROUTES[module.key]) ? (
                   <TouchableOpacity
                     accessibilityRole="button"
-                    onPress={() => openModule(module.key)}
+                    onPress={() => openModule(module)}
                     style={styles.manageModuleButton}
                   >
                     <Text style={styles.manageModuleText}>{isFrench ? 'Gérer' : 'Manage'} ↗</Text>
                   </TouchableOpacity>
                 ) : null}
+                {!module.subscriptionAllowed ? (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    onPress={() => navigation.navigate('SubscriptionPlan', { companyId })}
+                    style={styles.lockedButton}
+                  >
+                    <Text style={styles.lockedText}>{copy.locked} {String(module.requiredPlan || 'business')}</Text>
+                  </TouchableOpacity>
+                ) : null}
                 <Switch
                   value={module.enabled}
                   onValueChange={(enabled) => toggleModule(module.key, enabled)}
-                  disabled={!canManage || module.mandatory || isSaving}
+                  disabled={!canManage || module.mandatory || isSaving || module.subscriptionAllowed === false}
                   trackColor={{ false: '#D6D1CA', true: '#BFA0F3' }}
                   thumbColor={module.enabled ? COLORS.accent : '#FFFFFF'}
                   accessibilityLabel={module.labels?.[activeLanguage] || module.key}
@@ -302,4 +322,6 @@ const styles = StyleSheet.create({
   saveButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   manageModuleButton: { alignSelf: 'flex-start', marginTop: 7, paddingVertical: 3, paddingRight: 10 },
   manageModuleText: { color: COLORS.accent, fontSize: 12, fontWeight: '800' },
+  lockedButton: { marginRight: 8, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: '#F1E9FF', borderWidth: 1, borderColor: '#DFCFF7' },
+  lockedText: { color: COLORS.accent, fontSize: 10, fontWeight: '900', textTransform: 'uppercase' },
 });

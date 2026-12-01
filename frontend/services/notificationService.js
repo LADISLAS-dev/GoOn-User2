@@ -70,9 +70,7 @@ Notifications.setNotificationHandler({
     const shouldSuppress =
       !typeAllowed ||
       inQuietHours ||
-      typeof inAppNotificationFilter === 'function'
-        ? Boolean(inAppNotificationFilter(data))
-        : false;
+      (typeof inAppNotificationFilter === 'function' && Boolean(inAppNotificationFilter(data)));
 
     if (shouldSuppress) {
       return {

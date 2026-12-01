@@ -1,8 +1,8 @@
 const Appointment = require('../models/Appointment');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
-const { sendExpoPushNotificationToUser } = require('../utils/expoPush');
 const { extractPreferredPushTokens } = require('../utils/pushTokenSelection');
+const { notificationEngine } = require('./notificationEngine');
 const {
   buildAppointmentReminderCopy,
   getUserNotificationLanguage,
@@ -39,25 +39,6 @@ async function hasReminderAlreadyBeenSent(appointmentId, receiverId, reminderKey
   return Boolean(existing);
 }
 
-async function createAppointmentNotification({ appointment, receiverId, statusKey, title, message }) {
-  const alreadySent = await hasReminderAlreadyBeenSent(appointment._id, receiverId, statusKey);
-
-  if (alreadySent) return null;
-
-  return Notification.create({
-    companyId: appointment.companyId,
-    appointmentId: appointment._id,
-    senderId: appointment.senderId,
-    receiverId,
-    title,
-    message,
-    type: 'appointment',
-    status: statusKey,
-    date: appointment.date || null,
-    read: false,
-  });
-}
-
 async function notifyRecipients({ appointment, usersById, statusKey, buildCopy }) {
   const recipients = [String(appointment.senderId), String(appointment.receiverId)];
 
@@ -66,32 +47,31 @@ async function notifyRecipients({ appointment, usersById, statusKey, buildCopy }
     const language = getUserNotificationLanguage(receiver);
     const { title, message } = buildCopy({ language, receiver, receiverId });
 
-    const notification = await createAppointmentNotification({
-      appointment,
-      receiverId,
-      statusKey,
-      title,
-      message,
-    });
-
-    if (!notification) continue;
+    if (await hasReminderAlreadyBeenSent(appointment._id, receiverId, statusKey)) continue;
 
     const receiverTokens = extractPreferredPushTokens(receiver);
-    if (receiverTokens.length > 0) {
-      await sendExpoPushNotificationToUser(receiver, {
-        title: notification.title,
-        body: notification.message,
-        data: {
-          type: 'appointment',
-          appointmentId: String(appointment._id),
-          companyId: String(appointment.companyId),
-          notificationId: String(notification._id),
-          status: notification.status,
-        },
-      }, {
-        tokens: receiverTokens,
-      });
-    }
+    await notificationEngine.notify({
+      receiver: receiver || { _id: receiverId },
+      notification: {
+        companyId: appointment.companyId,
+        appointmentId: appointment._id,
+        senderId: appointment.senderId,
+        title,
+        message,
+        type: 'appointment',
+        status: statusKey,
+        date: appointment.date || null,
+        read: false,
+        idempotencyKey: `appointment:${appointment._id}:${statusKey}`,
+      },
+      data: {
+        appointmentId: String(appointment._id),
+        companyId: String(appointment.companyId),
+        status: statusKey,
+      },
+      pushOptions: { tokens: receiverTokens },
+      skipDelivery: receiverTokens.length === 0,
+    });
   }
 }
 
@@ -157,7 +137,7 @@ async function reminderTick() {
     });
 
     const users = await User.find({ _id: { $in: Array.from(userIds) } })
-      .select('_id language expoPushToken expoPushTokens')
+      .select('_id language notificationPreferences expoPushToken expoPushTokens expoPushRegistrations')
       .lean();
 
     const usersById = new Map(users.map((u) => [String(u._id), u]));
@@ -182,4 +162,5 @@ function startAppointmentReminderService() {
 
 module.exports = {
   startAppointmentReminderService,
+  processAppointmentReminder,
 };

@@ -113,7 +113,7 @@ export default function ProInvoicesScreen({ companyId }) {
         savePayment: 'Enregistrer règlement', cancel: 'Annuler', draft: 'Brouillon', issued: 'Émise',
         partially_paid: 'Partiellement payée', paid: 'Payée', void: 'Annulée', cash: 'Espèces',
         bank_transfer: 'Virement', card_manual: 'Carte (manuel)', mobile_money_manual: 'Mobile money (manuel)', other: 'Autre',
-        subtotal: 'Sous-total', taxTotal: 'Taxes', total: 'Total', paidTotal: 'Réglé', balance: 'Solde',
+        subtotal: 'Sous-total', discount: 'Remise', taxTotal: 'Taxes', total: 'Total', paidTotal: 'Réglé', balance: 'Solde',
         payments: 'Règlements', noPayments: 'Aucun règlement.', loadError: 'Impossible de charger les factures.',
         createError: 'Impossible de créer la facture.', paymentError: 'Impossible d’enregistrer le règlement.',
         created: 'Brouillon créé.', issuedNotice: 'Facture émise.', paymentSaved: 'Règlement enregistré.', retry: 'Réessayer',
@@ -133,7 +133,7 @@ export default function ProInvoicesScreen({ companyId }) {
         savePayment: 'Save payment', cancel: 'Cancel', draft: 'Draft', issued: 'Issued',
         partially_paid: 'Partially paid', paid: 'Paid', void: 'Void', cash: 'Cash',
         bank_transfer: 'Bank transfer', card_manual: 'Card (manual)', mobile_money_manual: 'Mobile money (manual)', other: 'Other',
-        subtotal: 'Subtotal', taxTotal: 'Tax', total: 'Total', paidTotal: 'Paid', balance: 'Balance',
+        subtotal: 'Subtotal', discount: 'Discount', taxTotal: 'Tax', total: 'Total', paidTotal: 'Paid', balance: 'Balance',
         payments: 'Payments', noPayments: 'No payments recorded.', loadError: 'Unable to load invoices.',
         createError: 'Unable to create invoice.', paymentError: 'Unable to record payment.',
         created: 'Draft created.', issuedNotice: 'Invoice issued.', paymentSaved: 'Payment recorded.', retry: 'Retry',
@@ -334,6 +334,7 @@ export default function ProInvoicesScreen({ companyId }) {
       ${invoice.customer?.address ? `<div class="contact">${escapeHtml(invoice.customer.address)}</div>` : ''}</div>
       <table><thead><tr><th>${escapeHtml(copy.description)}</th><th class="number">${escapeHtml(copy.quantity)}</th><th class="number">${escapeHtml(copy.price)}</th><th class="number">${escapeHtml(copy.total)}</th></tr></thead><tbody>${lineRows}</tbody></table>
       <div class="totals"><div class="total-row"><span>${escapeHtml(copy.subtotal)}</span><span>${escapeHtml(formatMoney(invoice.subtotalMinor, invoice.currency, locale))}</span></div>
+      ${invoice.discountMinor ? `<div class="total-row"><span>${escapeHtml(copy.discount)}</span><span>−${escapeHtml(formatMoney(invoice.discountMinor, invoice.currency, locale))}</span></div>` : ''}
       <div class="total-row"><span>${escapeHtml(copy.taxTotal)}</span><span>${escapeHtml(formatMoney(invoice.taxMinor, invoice.currency, locale))}</span></div>
       <div class="total-row grand"><span>${escapeHtml(copy.total)}</span><span>${escapeHtml(formatMoney(invoice.totalMinor, invoice.currency, locale))}</span></div>
       <div class="total-row"><span>${escapeHtml(copy.paidTotal)}</span><span>${escapeHtml(formatMoney(invoice.paidMinor, invoice.currency, locale))}</span></div>
@@ -474,6 +475,7 @@ export default function ProInvoicesScreen({ companyId }) {
             ))}
             <View style={styles.totalsBox}>
               <Text style={styles.rowMeta}>{copy.subtotal}: {formatMoney(selectedInvoice.subtotalMinor, selectedInvoice.currency, locale)}</Text>
+              {selectedInvoice.discountMinor ? <Text style={styles.rowMeta}>{copy.discount}: −{formatMoney(selectedInvoice.discountMinor, selectedInvoice.currency, locale)}</Text> : null}
               <Text style={styles.rowMeta}>{copy.taxTotal}: {formatMoney(selectedInvoice.taxMinor, selectedInvoice.currency, locale)}</Text>
               <Text style={styles.totalText}>{copy.total}: {formatMoney(selectedInvoice.totalMinor, selectedInvoice.currency, locale)}</Text>
               <Text style={styles.rowMeta}>{copy.paidTotal}: {formatMoney(selectedInvoice.paidMinor, selectedInvoice.currency, locale)}</Text>

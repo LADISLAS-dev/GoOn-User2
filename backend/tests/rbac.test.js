@@ -7,8 +7,12 @@ const {
   canAccessCompany,
   canAssignRole,
   hasPermission,
+  resolveCompanyAccess,
   validateRolePermissions,
 } = require('../services/rbacService');
+const User = require('../models/User');
+const Company = require('../models/company');
+const Employee = require('../models/Employee');
 
 const manager = DEFAULT_ROLES.find((role) => role.key === 'manager');
 const staff = DEFAULT_ROLES.find((role) => role.key === 'staff');
@@ -37,6 +41,28 @@ test('team manager cannot assign a role with permissions they do not have', () =
   assert.equal(canAssignRole({ actorRole: manager, targetRole: staff }), true);
   assert.equal(canAssignRole({ actorRole: staff, targetRole: manager }), false);
   assert.equal(canAssignRole({ isOwner: true, targetRole: manager }), true);
+});
+
+test('allowlisted super admin cannot bypass company membership through RBAC', async (context) => {
+  const previousUids = process.env.SUPER_ADMIN_UIDS;
+  process.env.SUPER_ADMIN_UIDS = 'admin-firebase-uid';
+  context.after(() => {
+    if (previousUids === undefined) delete process.env.SUPER_ADMIN_UIDS;
+    else process.env.SUPER_ADMIN_UIDS = previousUids;
+  });
+  context.mock.method(User, 'findOne', () => ({ select: async () => ({ _id: 'admin-user' }) }));
+  context.mock.method(Company, 'findById', () => ({ select: async () => ({ _id: 'business', ownerId: 'owner-user' }) }));
+  context.mock.method(Employee, 'findOne', () => ({ populate: async () => null }));
+
+  const access = await resolveCompanyAccess({ firebaseUid: 'admin-firebase-uid', companyId: 'business', permission: 'orders:manage' });
+  assert.equal(access.error?.status, 403);
+});
+
+test('archived business cannot be operated through company RBAC, including by its owner', async (context) => {
+  context.mock.method(User, 'findOne', () => ({ select: async () => ({ _id: 'owner-user' }) }));
+  context.mock.method(Company, 'findById', () => ({ select: async () => ({ _id: 'business', ownerId: 'owner-user', archive: { archivedAt: new Date() } }) }));
+  const access = await resolveCompanyAccess({ firebaseUid: 'owner-uid', companyId: 'business', permission: 'products:update' });
+  assert.equal(access.error?.status, 403);
 });
 
 test('role permission lists are normalized and limited to the catalog', () => {

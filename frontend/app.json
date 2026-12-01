@@ -2,6 +2,7 @@
   "expo": {
     "name": "GoOn",
     "slug": "booking-chat-mobile",
+    "scheme": "goon",
     "version": "1.0.0",
     "runtimeVersion": "1.0.0",
     "updates": {
@@ -17,6 +18,17 @@
         "projectId": "4f3a800d-9c2e-482a-a42c-dbdee1cec06e"
       }
     },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow GoOn to find businesses near you.",
+          "locationAlwaysAndWhenInUsePermission": "Allow GoOn to alert you near businesses you follow or have visited, even when the app is closed. Location is used for proximity checks and is not stored.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true
+        }
+      ]
+    ],
     "icon": "./assets/icon1.png",
     "assetBundlePatterns": [
       "**/*"

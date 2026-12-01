@@ -2,6 +2,8 @@ const express = require('express');
 const mongoose = require('mongoose');
 const Product = require('../models/Product');
 const Company = require('../models/company');
+const User = require('../models/User');
+const Employee = require('../models/Employee');
 const InventoryMovement = require('../models/InventoryMovement');
 const upload = require('../middleware/upload');
 const authMiddleware = require('../middleware/authMiddleware');
@@ -10,6 +12,8 @@ const { logAuditEvent } = require('../services/auditLogService');
 const { normalizePagination } = require('../services/customerService');
 const { storeUploadedFile } = require('../services/mediaStorage');
 const { getPublicPaymentOptions } = require('../services/onlinePaymentService');
+const { businessEventEngine } = require('../services/businessEventEngine');
+const { getUniqueBusinessContentViews } = require('../services/publicationViewCounts');
 const { toAbsoluteMediaUrl } = require('../utils/mediaUrl');
 const {
   buildProductFilter,
@@ -107,7 +111,7 @@ router.get('/public/retail/company/:companyId', async (req, res) => {
     const filter = { companyId: company._id, status: 'active', isAvailable: { $ne: false }, stockOnHand: { $gt: 0 } };
     const [products, total] = await Promise.all([
       Product.find(filter)
-        .select('name description imageUrl category priceMinor currency stockOnHand isAvailable badge discountPercent bulkMinQuantity bulkDiscountPercent')
+        .select('name description imageUrl category sizes colors priceMinor currency stockOnHand isAvailable isFeatured badge discountPercent bulkMinQuantity bulkDiscountPercent')
         .sort({ category: 1, name: 1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -166,9 +170,60 @@ router.post('/public/company/:companyId/:productId/like', authMiddleware, async 
       liked = false;
     }
     if (!product) return res.status(404).json({ error: 'Plat introuvable.' });
+    try {
+      const actor = await User.findOne({ firebaseUid: uid }).select('_id').lean();
+      if (actor) {
+        await businessEventEngine.publish({
+          eventType: liked ? 'PRODUCT_FAVORITED' : 'PRODUCT_UNFAVORITED',
+          businessId: companyId,
+          userId: actor._id,
+          source: 'products.public.like',
+          metadata: { productId, liked },
+        });
+      }
+    } catch (eventError) {
+      console.error('Product favorite event persistence failed:', eventError?.message || eventError);
+    }
     return res.json({ success: true, liked, likesCount: Math.max(0, product.likesCount || 0) });
   } catch (_) {
     return res.status(500).json({ error: 'Impossible de mettre à jour le j’aime.' });
+  }
+});
+
+router.post('/:productId/view', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.productId)) return res.status(400).json({ error: 'Identifiant produit invalide.' });
+    const [product, user] = await Promise.all([
+      Product.findOne({ _id: req.params.productId, status: 'active', isAvailable: { $ne: false } }).select('companyId category categoryId'),
+      User.findOne({ firebaseUid: req.user?.uid }).select('_id'),
+    ]);
+    if (!user) return res.status(401).json({ error: 'Utilisateur authentifié introuvable.' });
+    if (!product) return res.status(404).json({ error: 'Produit introuvable.' });
+    const company = await Company.findById(product.companyId)
+      .select('ownerId categoryId categoryIds businessTypeId setupStatus profileValidatedAt isVerified')
+      .lean();
+    const isPublicCatalog = canDisplayPublicRestaurantMenu(company) || canDisplayPublicRetailCatalog(company);
+    if (!isPublicCatalog) return res.status(404).json({ error: 'Produit introuvable.' });
+    if (String(company.ownerId) === String(user._id)) return res.json({ success: true, recorded: false });
+    if (await Employee.exists({ companyId: company._id, userId: user._id, status: 'active' })) return res.json({ success: true, recorded: false });
+
+    const dayKey = new Date().toISOString().slice(0, 10);
+    await businessEventEngine.publish({
+      eventId: `product-view:${product._id}:${user._id}:${dayKey}`,
+      eventType: 'PRODUCT_VIEWED',
+      businessId: company._id,
+      userId: user._id,
+      priority: 'low',
+      source: 'products.public.view',
+      metadata: {
+        productId: String(product._id),
+        categoryId: String(product.categoryId || ''),
+        category: String(product.category || '').slice(0, 80),
+      },
+    });
+    return res.status(202).json({ success: true, recorded: true });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible d’enregistrer cette consultation.' });
   }
 });
 
@@ -220,9 +275,12 @@ router.get('/company/:companyId', async (req, res) => {
       Product.countDocuments(filter),
     ]);
 
+    const productIds = products.map((product) => String(product._id));
+    const views = await getUniqueBusinessContentViews({ companyId: access.company._id, ownerId: access.company.ownerId, eventType: 'PRODUCT_VIEWED', entityIds: productIds });
+
     return res.json({
       success: true,
-      data: products,
+      data: products.map((product) => ({ ...product, viewCount: views.get(String(product._id)) || 0 })),
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
       capabilities: {
         canCreate: access.isOwner || hasPermission(access.role, 'products:create'),
@@ -266,6 +324,32 @@ router.post('/company/:companyId', async (req, res) => {
       entityId: product._id,
       changedFields: Object.keys(input),
     });
+
+    const isPublicCatalog = canDisplayPublicRestaurantMenu(access.company) || canDisplayPublicRetailCatalog(access.company);
+    const isPubliclyAvailable = product.status === 'active' && product.isAvailable !== false
+      && (canDisplayPublicRestaurantMenu(access.company) || Number(product.stockOnHand) > 0);
+    if (isPublicCatalog && isPubliclyAvailable) {
+      try {
+        await businessEventEngine.publish({
+          eventId: `product:${product._id}:created`,
+          eventType: 'PRODUCT_CREATED',
+          businessId: access.company._id,
+          userId: access.user._id,
+          priority: 'normal',
+          source: 'products.create',
+          metadata: {
+            productId: String(product._id),
+            name: String(product.name || '').slice(0, 120),
+            category: String(product.category || '').slice(0, 80),
+            priceMinor: product.priceMinor,
+            currency: String(product.currency || '').slice(0, 3),
+            channel: canDisplayPublicRestaurantMenu(access.company) ? 'restaurant' : 'retail',
+          },
+        });
+      } catch (eventError) {
+        console.error('PRODUCT_CREATED event persistence failed:', eventError?.message || eventError);
+      }
+    }
 
     return res.status(201).json({ success: true, data: product });
   } catch (error) {
@@ -421,6 +505,25 @@ router.post('/:productId/movements', async (req, res) => {
         { $inc: { stockOnHand: -movementInput.delta } }
       );
       throw error;
+    }
+
+    const isPublicCatalog = canDisplayPublicRestaurantMenu(access.company) || canDisplayPublicRetailCatalog(access.company);
+    if (movementInput.reason === 'restock' && Number(product.stockOnHand) <= 0
+      && Number(updatedProduct.stockOnHand) > 0 && updatedProduct.status === 'active'
+      && updatedProduct.isAvailable !== false && isPublicCatalog) {
+      try {
+        await businessEventEngine.publish({
+          eventId: `product:${updatedProduct._id}:restocked:${movement._id}`,
+          eventType: 'PRODUCT_RESTOCKED',
+          businessId: access.company._id,
+          userId: access.user._id,
+          priority: 'normal',
+          source: 'products.stock-movement',
+          metadata: { productId: String(updatedProduct._id), productName: String(updatedProduct.name || '').slice(0, 120) },
+        });
+      } catch (eventError) {
+        console.error('PRODUCT_RESTOCKED event persistence failed:', eventError?.message || eventError);
+      }
     }
 
     await logAuditEvent(req, {

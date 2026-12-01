@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { Pencil } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
 import {
   createPayPalConnectLink,
@@ -313,6 +314,11 @@ export default function ProRestaurantDashboardScreen({ companyId, onboardingFlow
 
         <View style={styles.sectionHeading}><Text style={styles.sectionTitle}>{copy.operations}</Text></View>
         <View style={styles.operationsGrid}>
+          <TouchableOpacity style={styles.operation} onPress={() => navigation.navigate('CompanyOverview', { companyId, editInfo: true })} accessibilityRole="button">
+            <View style={styles.operationIcon}><Pencil size={18} color={COLORS.violetLight} /></View>
+            <Text style={styles.operationLabel}>{isFrench ? 'Informations de l’entreprise' : 'Business information'}</Text>
+            <Text style={styles.operationArrow}>↗</Text>
+          </TouchableOpacity>
           {MODULES.filter((module) => enabledModules.has(module.key)).map((module) => (
             <TouchableOpacity
               key={module.key}

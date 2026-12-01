@@ -1,12 +1,12 @@
 // navigation/AppNavigator.js
-import React, { useCallback } from "react";
+import React, { useCallback, useRef } from "react";
 import { useEffect, useState } from "react";
 import { NavigationContainer, getFocusedRouteNameFromRoute, getStateFromPath, useFocusEffect } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { ActivityIndicator, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import api, { getCompanyById, getCompanyModules, getCompanySubscription } from '../services/api';
+import api, { getCompanyById, getCompanyModules, getMyProAccess } from '../services/api';
 
 import { useUser }       from "../context/UserContext";
 import { navigationRef, flushPendingNavigationActions } from "./navigationRef";
@@ -84,12 +84,30 @@ import ProAIContentDraftScreen from "../screens/ProAIContentDraftScreen";
 import VideoCallScreen from "../screens/VideoCallScreen";
 import ProVideoCallScreen from "../screens/ProVideoCallScreen";
 import ProSubscriptionPlanScreen from "../screens/ProSubscriptionPlanScreen";
+import SupportCenterScreen from "../screens/SupportCenterScreen";
+import SupportAdminScreen from "../screens/SupportAdminScreen";
 
 // ─── Navigators ───────────────────────────────────────────────────────────────
 const RootStack    = createNativeStackNavigator();
 const Tab          = createBottomTabNavigator();
 const CompanyStack = createNativeStackNavigator(); // Stack interne au Tab
 const APP_MODE_STORAGE_KEY = '@goon:app-mode';
+const PROTECTED_PRO_ROUTE_NAMES = new Set([
+  'ProHome',
+  'ProWorkspace',
+  'BusinessTimeline',
+  'BusinessModules',
+  'SuperAdminCatalog',
+  'JobApplications',
+]);
+
+function ProAccessPending() {
+  return (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F6F5F7' }}>
+      <ActivityIndicator color="#8B2FC9" />
+    </View>
+  );
+}
 
 const linking = {
   prefixes: ['goon://'],
@@ -110,6 +128,8 @@ const linking = {
       MyOrders: 'orders',
       Notifications: 'notifications',
       NotificationDetail: 'notification/:notificationId',
+      SupportCenter: 'support/:ticketId?',
+      SupportAdmin: 'support-admin',
       PromotionDetail: 'promotion/:promotionId',
       BusinessEventDetail: 'event/:eventId',
     },
@@ -664,8 +684,10 @@ export default function AppNavigator() {
   const [onboardingLoaded, setOnboardingLoaded] = useState(false);
   const [appMode, setAppMode] = useState('user');
   const [appModeLoaded, setAppModeLoaded] = useState(false);
-  const [proEntryRoute, setProEntryRoute] = useState('ProHome');
+  const [proEntryRoute, setProEntryRoute] = useState('UserHome');
   const [proCompanyId, setProCompanyId] = useState('');
+  const [proAccessValidated, setProAccessValidated] = useState(false);
+  const proAccessCheckInFlightRef = useRef(false);
 
   useEffect(() => {
     const loadOnboardingState = async () => {
@@ -685,43 +707,53 @@ export default function AppNavigator() {
     const loadAppMode = async () => {
       try {
         const storedMode = await AsyncStorage.getItem(APP_MODE_STORAGE_KEY);
-        if (storedMode !== 'pro') {
-          setAppMode('user');
-          setProEntryRoute('UserHome');
-          setProCompanyId('');
-          return;
-        }
-
         if (!isAuthenticated) {
           setAppMode('user');
+          setProAccessValidated(false);
           setProEntryRoute('UserHome');
           setProCompanyId('');
+          AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
           return;
         }
 
-        const companyResponse = await api.get('/companies/me');
-        const companyId = String(companyResponse?.data?._id || '').trim();
-        if (!companyId) {
-          setAppMode('pro');
-          setProEntryRoute('CreateCompany');
-          setProCompanyId('');
-          return;
-        }
-
-        const subscription = await getCompanySubscription(companyId);
-        if (subscription && ['trialing', 'active'].includes(subscription.status)) {
-          setAppMode('pro');
-          setProEntryRoute('ProHome');
-          setProCompanyId(companyId);
+        const proAccess = await getMyProAccess();
+        setProCompanyId(proAccess.companyId);
+        if (proAccess.hasActiveSubscription) {
+          const resumeProMode = storedMode === 'pro';
+          setAppMode(resumeProMode ? 'pro' : 'user');
+          setProAccessValidated(resumeProMode);
+          setProEntryRoute(resumeProMode ? 'ProHome' : 'UserHome');
+          if (resumeProMode) AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'pro').catch(() => {});
         } else {
-          setAppMode('pro');
+          setAppMode('user');
+          setProAccessValidated(false);
           setProEntryRoute('SubscriptionPlan');
-          setProCompanyId(companyId);
+          AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
+        }
+
+        const currentRouteName = navigationRef.isReady()
+          ? navigationRef.getCurrentRoute()?.name
+          : null;
+        if (['Login', 'Register', 'ProLogin', 'ProRegister'].includes(currentRouteName)) {
+          const destination = proAccess.hasActiveSubscription
+            ? (storedMode === 'pro' ? 'ProHome' : 'UserHome')
+            : 'SubscriptionPlan';
+          navigationRef.resetRoot({
+            index: 0,
+            routes: [{
+              name: destination,
+              ...(destination === 'SubscriptionPlan' && proAccess.companyId
+                ? { params: { companyId: proAccess.companyId } }
+                : {}),
+            }],
+          });
         }
       } catch (_) {
         setAppMode('user');
+        setProAccessValidated(false);
         setProEntryRoute('UserHome');
         setProCompanyId('');
+        AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
       } finally {
         setAppModeLoaded(true);
       }
@@ -749,13 +781,52 @@ export default function AppNavigator() {
 
   const handleNavigationStateChange = () => {
     const currentRouteName = navigationRef.getCurrentRoute()?.name;
-    if (currentRouteName !== 'ProHome' && currentRouteName !== 'UserHome') return;
+    if (currentRouteName === 'UserHome') {
+      if (appMode !== 'user' || proAccessValidated) {
+        setAppMode('user');
+        setProAccessValidated(false);
+        AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
+      }
+      return;
+    }
 
-    const nextMode = currentRouteName === 'ProHome' ? 'pro' : 'user';
-    if (nextMode === appMode) return;
+    if (!PROTECTED_PRO_ROUTE_NAMES.has(currentRouteName)) return;
+    if (appMode === 'pro' && proAccessValidated) return;
+    if (proAccessCheckInFlightRef.current) return;
 
-    setAppMode(nextMode);
-    AsyncStorage.setItem(APP_MODE_STORAGE_KEY, nextMode).catch(() => {});
+    proAccessCheckInFlightRef.current = true;
+    getMyProAccess()
+      .then(({ companyId, hasActiveSubscription }) => {
+        setProCompanyId(companyId);
+        if (hasActiveSubscription) {
+          setAppMode('pro');
+          setProAccessValidated(true);
+          AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'pro').catch(() => {});
+          return;
+        }
+
+        setAppMode('user');
+        setProAccessValidated(false);
+        AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
+        if (companyId) {
+          navigationRef.resetRoot({
+            index: 0,
+            routes: [{ name: 'SubscriptionPlan', params: { companyId } }],
+          });
+        } else {
+          navigationRef.resetRoot({ index: 0, routes: [{ name: 'UserHome' }] });
+        }
+      })
+      .catch(() => {
+        setAppMode('user');
+        setProAccessValidated(false);
+        setProCompanyId('');
+        AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
+        navigationRef.resetRoot({ index: 0, routes: [{ name: 'UserHome' }] });
+      })
+      .finally(() => {
+        proAccessCheckInFlightRef.current = false;
+      });
   };
 
   // Toujours montrer l'onboarding au premier lancement,
@@ -767,11 +838,14 @@ export default function AppNavigator() {
       ref={navigationRef}
       linking={linking}
       onStateChange={handleNavigationStateChange}
-      onReady={flushPendingNavigationActions}
+      onReady={() => {
+        flushPendingNavigationActions();
+        handleNavigationStateChange();
+      }}
     >
       <RootStack.Navigator
         screenOptions={{ headerShown: false }}
-        initialRouteName={showOnboardingFirst ? "Onboarding" : (isProMode ? proEntryRoute : "UserHome")}
+        initialRouteName={showOnboardingFirst ? "Onboarding" : proEntryRoute}
       >
         {/* Onboarding — premier lancement uniquement */}
         {showOnboardingFirst && (
@@ -786,9 +860,11 @@ export default function AppNavigator() {
         />
         <RootStack.Screen
           name="ProHome"
-          component={ProHomeScreen}
-          initialParams={{ appMode: 'pro' }}
-        />
+        >
+          {(props) => isProMode && proAccessValidated
+            ? <ProHomeScreen {...props} />
+            : <ProAccessPending />}
+        </RootStack.Screen>
         <RootStack.Screen
           name="Home"
           component={HomeScreenComponent}
@@ -804,26 +880,38 @@ export default function AppNavigator() {
         <RootStack.Screen name="MyOrders"           component={MyOrdersScreen}             />
         <RootStack.Screen name="MarketplaceBrowse" component={MarketplaceBrowseScreen} />
         <RootStack.Screen name="JobApplications">
-          {(props) => <ProMarketplaceListingsScreen {...props} companyId={props.route.params?.companyId} initialListingId={props.route.params?.listingId} />}
+          {(props) => isProMode && proAccessValidated
+            ? <ProMarketplaceListingsScreen {...props} companyId={props.route.params?.companyId} initialListingId={props.route.params?.listingId} />
+            : <ProAccessPending />}
         </RootStack.Screen>
         <RootStack.Screen name="Settings"           component={SettingsComponent}          />
         <RootStack.Screen name="Notifications"      component={NotificationsScreen}       />
         <RootStack.Screen name="NotificationDetail" component={NotificationDetailScreen} />
+        <RootStack.Screen name="SupportCenter" component={SupportCenterScreen} />
+        <RootStack.Screen name="SupportAdmin" component={SupportAdminScreen} />
         <RootStack.Screen name="PromotionDetail" component={PromotionDetailScreen} />
         <RootStack.Screen name="BusinessEventDetail" component={BusinessEventDetailScreen} />
         <RootStack.Screen name="BusinessLocation" component={BusinessLocationScreen} />
         <RootStack.Screen name="NotificationLabs"   component={NotificationLabsComponent}  />
         <RootStack.Screen name="AnalyticsDashboard" component={AnalyticsDashboardComponent} />
-        <RootStack.Screen name="BusinessTimeline" component={ProBusinessTimelineScreen} />
-        <RootStack.Screen name="BusinessModules" component={ProBusinessModulesScreen} />
-        <RootStack.Screen name="SuperAdminCatalog" component={ProAdminCatalogScreen} />
+        <RootStack.Screen name="BusinessTimeline">
+          {(props) => isProMode && proAccessValidated ? <ProBusinessTimelineScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="BusinessModules">
+          {(props) => isProMode && proAccessValidated ? <ProBusinessModulesScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="SuperAdminCatalog">
+          {(props) => isProMode && proAccessValidated ? <ProAdminCatalogScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
         <RootStack.Screen name="AcceptTeamInvitation" component={ProAcceptTeamInvitationScreen} />
         <RootStack.Screen name="VideoCall"          component={VideoCallComponent}         />
         <RootStack.Screen name="ProSubscriptionPlan" component={ProSubscriptionPlanScreen} />
 
         {/* Tab bar */}
         <RootStack.Screen name="MainTabs" component={MainTabsComponent} />
-        <RootStack.Screen name="ProWorkspace" component={ProMainTabs} />
+        <RootStack.Screen name="ProWorkspace">
+          {(props) => isProMode && proAccessValidated ? <ProMainTabs {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
 
         {/* Auth screens — accessibles depuis partout */}
         <RootStack.Screen name="Login"    component={LoginComponent}    />

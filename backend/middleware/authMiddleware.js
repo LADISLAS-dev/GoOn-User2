@@ -112,15 +112,16 @@ module.exports = async (req, res, next) => {
       });
     }
 
-    req.user = decodedToken; // uid ici
-
-    // Mise à jour silencieuse du statut en ligne (fire-and-forget)
-    User.findOneAndUpdate(
+    const userRecord = await User.findOneAndUpdate(
       { firebaseUid: decodedToken.uid },
       { lastActiveAt: new Date() },
       { new: false }
-    ).catch(() => {});
+    ).select('+adminAccessStatus').lean();
+    if (userRecord?.adminAccessStatus === 'suspended') {
+      return res.status(403).json({ error: 'Le compte est suspendu par le support GoOn.', code: 'ACCOUNT_SUSPENDED' });
+    }
 
+    req.user = decodedToken; // uid ici
     next();
   } catch (err) {
     if (AUTH_DEBUG) {

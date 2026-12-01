@@ -4,6 +4,7 @@ import { View, Text, TouchableOpacity, StyleSheet, Platform } from "react-native
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNotifications } from "../../context/NotificationContext";
 import { useLanguage } from "../../context/LanguageContext";
+import { useUser } from "../../context/UserContext";
 
 const PURPLE = "#7C3AED";
 
@@ -25,6 +26,8 @@ export default function CustomTabBar({
   const insets = useSafeAreaInsets();
   const { notifications = [] } = useNotifications();
   const { t } = useLanguage();
+  const { user } = useUser();
+  const preferredHomeBusinessId = String(user?.homeBusinessId?._id || user?.homeBusinessId || '').trim();
 
   const focusedRouteKey = state.routes[state.index]?.key;
   const focusedOptions = descriptors?.[focusedRouteKey]?.options || {};
@@ -47,7 +50,11 @@ export default function CustomTabBar({
   }).length;
 
   return (
-    <View style={[styles.wrapper, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+    <View style={[styles.wrapper, {
+      paddingBottom: Math.max(insets.bottom, 6),
+      paddingLeft: 16 + insets.left,
+      paddingRight: 16 + insets.right,
+    }]}>
       <View style={styles.bar}>
         {state.routes.map((route, index) => {
           const isFocused = state.index === index;
@@ -79,6 +86,8 @@ export default function CustomTabBar({
               const nestedParams = routeParams?.params || {};
 
               const companyId =
+                preferredHomeBusinessId ||
+                preferredHomeBusinessId ||
                 routeParams?.companyId ||
                 nestedParams?.companyId ||
                 defaultCompanyId;
@@ -114,6 +123,9 @@ export default function CustomTabBar({
               onPress={onPress}
               style={styles.activePill}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={cfg.label}
+              accessibilityState={{ selected: true }}
             >
               {route.name === "Messages" && messageUnreadCount > 0 ? (
                 <View style={styles.badge}>
@@ -134,6 +146,9 @@ export default function CustomTabBar({
               onPress={onPress}
               style={styles.iconBtn}
               activeOpacity={0.6}
+              accessibilityRole="button"
+              accessibilityLabel={cfg.label}
+              accessibilityState={{ selected: false }}
             >
               {route.name === "Messages" && messageUnreadCount > 0 ? (
                 <View style={styles.badge}>
@@ -156,27 +171,26 @@ export default function CustomTabBar({
 
 const styles = StyleSheet.create({
   wrapper: {
-    position: "absolute",
+    position: 'absolute',
+    right: 0,
     bottom: 0,
     left: 0,
-    right: 0,
-    paddingHorizontal: 16,
     paddingTop: 8,
-    backgroundColor: "transparent",
+    backgroundColor: 'transparent',
   },
   bar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "rgba(20, 18, 30, 0.92)",
+    backgroundColor: 'rgba(20, 18, 30, 0.92)',
     borderRadius: 60,
     paddingVertical: 10,
     paddingHorizontal: 20,
     borderWidth: 0.5,
-    borderColor: "rgba(255,255,255,0.1)",
+    borderColor: 'rgba(255,255,255,0.1)',
     ...Platform.select({
       ios: {
-        shadowColor: "#000",
+        shadowColor: '#000',
         shadowOpacity: 0.35,
         shadowOffset: { width: 0, height: 8 },
         shadowRadius: 20,
@@ -185,6 +199,7 @@ const styles = StyleSheet.create({
     }),
   },
   activePill: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: PURPLE,
@@ -195,7 +210,7 @@ const styles = StyleSheet.create({
   },
   activeIcon:  { fontSize: 16 },
   activeLabel: { color: "#fff", fontSize: 14, fontWeight: "600" },
-  iconBtn:     { padding: 6, alignItems: "center", justifyContent: "center" },
+  iconBtn:     { minWidth: 44, minHeight: 44, padding: 6, alignItems: "center", justifyContent: "center" },
   badge: {
     position: "absolute",
     top: -4,

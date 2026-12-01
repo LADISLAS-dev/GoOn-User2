@@ -1414,6 +1414,10 @@ export default function HomeScreen() {
   const bannerCtaLabel = tr('bannerCtaLabel', 'Decouvrir');
   const [bannerIndex, setBannerIndex] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeDrawer = useCallback(() => {
+    if (route?.params?.openDrawer) navigation.setParams({ openDrawer: false });
+    setDrawerOpen(false);
+  }, [navigation, route?.params?.openDrawer]);
   const [accountDeletionPending, setAccountDeletionPending] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState('all');
@@ -1499,6 +1503,21 @@ export default function HomeScreen() {
       refreshUserProfile?.();
     }, [refreshUserProfile])
   );
+  useFocusEffect(useCallback(() => {
+    if (route?.params?.openDrawer) {
+      setDrawerOpen(true);
+      return undefined;
+    }
+    if (drawerOpen) return undefined;
+
+    const savedHomeBusinessId = String(user?.homeBusinessId?._id || user?.homeBusinessId || '').trim();
+    if (isGuest || isProMode || !/^[a-f\d]{24}$/i.test(savedHomeBusinessId)) return undefined;
+    navigation.navigate('MainTabs', {
+      companyId: savedHomeBusinessId,
+      currentUserId: user?._id,
+    });
+    return undefined;
+  }, [navigation, route?.params?.openDrawer, drawerOpen, user?.homeBusinessId, user?._id, isGuest, isProMode]));
 
   useFocusEffect(useCallback(() => {
     if (isProMode) return undefined;
@@ -1763,7 +1782,7 @@ export default function HomeScreen() {
   };
 
   const openScreenFromDrawer = (name, params) => {
-    setDrawerOpen(false);
+    closeDrawer();
     navigation.navigate(name, params);
   };
 
@@ -2326,7 +2345,7 @@ export default function HomeScreen() {
 
   const handleSwitchToProSpace = useCallback(async () => {
     if (isGuest) {
-      setDrawerOpen(false);
+      closeDrawer();
       navigation.navigate('Login');
       return;
     }
@@ -2334,7 +2353,7 @@ export default function HomeScreen() {
     if (isSwitchingMode) return;
 
     if (isProMode) {
-      setDrawerOpen(false);
+      closeDrawer();
       setIsSwitchingMode(true);
       AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
       modeSwitchTimeoutRef.current = setTimeout(() => {
@@ -2344,7 +2363,7 @@ export default function HomeScreen() {
       return;
     }
 
-    setDrawerOpen(false);
+    closeDrawer();
     setIsSwitchingMode(true);
     try {
       const companyResponse = await api.get('/companies/me');
@@ -2378,7 +2397,7 @@ export default function HomeScreen() {
       setIsSwitchingMode(false);
       navigation.navigate('CreateCompany');
     }
-  }, [isGuest, navigation, isProMode, isSwitchingMode]);
+  }, [closeDrawer, isGuest, navigation, isProMode, isSwitchingMode]);
 
   const drawerMainItems = [
     { key: 'home', icon: '🏠', label: t('drawerHome'), active: true, onPress: () => openScreenFromDrawer(isProMode ? 'ProHome' : 'UserHome') },
@@ -2411,12 +2430,12 @@ export default function HomeScreen() {
         visible={drawerOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => setDrawerOpen(false)}
+        onRequestClose={closeDrawer}
       >
-        <Pressable style={styles.drawerBackdrop} onPress={() => setDrawerOpen(false)}>
+        <Pressable style={styles.drawerBackdrop} onPress={closeDrawer}>
           <Pressable style={styles.drawerPanel} onPress={() => {}}>
             <View style={styles.drawerHero}>
-              <TouchableOpacity onPress={() => setDrawerOpen(false)} style={styles.drawerCloseBtn}>
+              <TouchableOpacity onPress={closeDrawer} style={styles.drawerCloseBtn}>
                 <Text style={styles.drawerCloseText}>✕</Text>
               </TouchableOpacity>
 

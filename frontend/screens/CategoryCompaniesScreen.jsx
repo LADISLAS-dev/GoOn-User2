@@ -13,7 +13,6 @@ import {
   Dimensions,
   RefreshControl,
   Alert,
-  ImageBackground,
   Animated,
   Platform,
   Modal,
@@ -26,7 +25,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation, useRoute, useIsFocused } from '@react-navigation/native';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
-import api, { getCompaniesByCategory } from '../services/api';
+import api, { getCompaniesByCategory, recordCategorySearch } from '../services/api';
 import { getAllCompanies } from '../services/api';
 import { auth } from '../services/firebase';
 import { useUser } from '../context/UserContext';
@@ -34,6 +33,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useLazyImagePicker } from '../hooks/useLazyImagePicker';
 import { resolveAvatarUri } from '../utils/profileUtils';
 import { API_URL } from '../env';
+import BusinessAddressLink from '../components/BusinessAddressLink';
 
 // 🎯 Haptics helper (graceful fallback)
 const triggerHaptic = async (type = 'success') => {
@@ -254,6 +254,7 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
   company,
   distance,
   onPress,
+  onOpenLocation,
   onEdit,
   onDelete,
   index,
@@ -265,12 +266,16 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
   locationUnavailableLabel,
   companyFallbackLabel,
   viewMoreLabel,
+  distanceUnitLabel,
+  isFrench,
 }) {
   const scaleAnim = useRef(new Animated.Value(0.95)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
 
   // 🎯 État pour le menu long press
   const [showActionMenu, setShowActionMenu] = React.useState(false);
+  const [failedBackgroundUri, setFailedBackgroundUri] = React.useState('');
+  const [failedLogoUri, setFailedLogoUri] = React.useState('');
 
   const inputRange = [
     (index - 1) * CARD_STACK_STEP,
@@ -328,13 +333,21 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
   };
 
   const backgroundUri = getCompanyBackgroundUri(company);
+  const visibleBackgroundUri = backgroundUri && failedBackgroundUri !== backgroundUri ? backgroundUri : null;
+  const logoUri = company?.logo ? resolveAvatarUri(company.logo, API_URL) : null;
+  const visibleLogoUri = logoUri && failedLogoUri !== logoUri ? logoUri : null;
 
-  const initials = company.name
+  const initials = String(company?.name || '')
     .split(' ')
     .map((w) => w[0])
     .join('')
     .slice(0, 2)
     .toUpperCase();
+  const distanceInMiles = distance === null || distance === undefined || distance === '' ? null : Number(distance);
+  const distanceValue = Number.isFinite(distanceInMiles)
+    ? distanceUnitLabel === 'km' ? distanceInMiles * 1.60934 : distanceInMiles
+    : null;
+  const distanceText = distanceValue === null ? null : `${distanceValue.toFixed(1)} ${distanceUnitLabel || 'mi'}`;
 
   const ratingValue = company?.appreciationSummary?.averageRating;
   const ratingText =
@@ -342,7 +355,8 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
       ? ratingValue.toFixed(1)
       : '--';
   const reviewsCountText = formatCompactCount(company?.appreciationSummary?.total || 0);
-  const locationLabel = String(getCompanyAddress(company, () => locationUnavailableLabel) || locationUnavailableLabel);
+  const companyAddress = String(getCompanyAddress(company, () => '') || '');
+  const locationLabel = companyAddress || locationUnavailableLabel;
 
   // 🎯 Animation d'opacité pour les boutons
   // (Animations liées au swipe ont été supprimées - utilise maintenant le long press)
@@ -432,11 +446,15 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
           style={styles.cardContainer}
         >
         {/* 🖼️ Background Image avec Overlay */}
-        <ImageBackground
-          source={backgroundUri ? { uri: backgroundUri } : null}
-          style={styles.cardBackground}
-          imageStyle={styles.backgroundImage}
-        >
+        <View style={styles.cardBackground}>
+          {visibleBackgroundUri ? (
+            <Image
+              source={{ uri: visibleBackgroundUri }}
+              style={styles.backgroundImage}
+              resizeMode="cover"
+              onError={() => setFailedBackgroundUri(visibleBackgroundUri)}
+            />
+          ) : null}
           {/* Overlay gradient pour la lisibilité */}
           <View style={styles.overlay} />
 
@@ -445,10 +463,12 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
             {/* Logo et Infos Principales */}
             <View style={styles.headerRow}>
               <View style={styles.logoContainer}>
-                {company.logo ? (
+                {visibleLogoUri ? (
                   <Image
-                    source={{ uri: resolveAvatarUri(company.logo, API_URL) }}
+                    source={{ uri: visibleLogoUri }}
                     style={styles.logo}
+                    resizeMode="cover"
+                    onError={() => setFailedLogoUri(visibleLogoUri)}
                   />
                 ) : (
                   <View style={[styles.logoPlaceholder, { backgroundColor: colors.primary }]}>
@@ -499,21 +519,16 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
                   <Text style={styles.statText}>{reviewsCountText}</Text>
                 </View>
                 <View style={styles.statDivider} />
-                <View style={[styles.statItem, styles.locationBottomItem]}>
-                  <Text style={styles.statIcon}>📍</Text>
-                  <Text style={styles.statText} numberOfLines={1}>
-                    {locationLabel}
-                  </Text>
+                <BusinessAddressLink style={[styles.statItem, styles.locationBottomItem]} address={locationLabel} onPress={companyAddress ? onOpenLocation : undefined} isFrench={isFrench} textStyle={styles.statText} iconColor="#FFFFFF" iconSize={12} />
+              </View>
+              {distanceText ? (
+                <View style={styles.distanceBottomBadge}>
+                  <Text style={styles.distanceBottomText}>{distanceText}</Text>
                 </View>
-              </View>
-              <View style={styles.distanceBottomBadge}>
-                <Text style={styles.distanceBottomText}>
-                  {distance !== null ? `${distance} mi` : '--'}
-                </Text>
-              </View>
+              ) : null}
             </View>
           </View>
-        </ImageBackground>
+        </View>
         </TouchableOpacity>
       </Animated.View>
     </Animated.View>
@@ -524,7 +539,7 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
  * 📋 Écran Principal - Category Companies
  */
 export default function CategoryCompaniesScreen() {
-  const { t } = useLanguage();
+  const { t, activeLanguage } = useLanguage();
   const { user } = useUser();
   const isFocused = useIsFocused();
   const navigation = useNavigation();
@@ -980,6 +995,14 @@ export default function CategoryCompaniesScreen() {
   };
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
+  useEffect(() => {
+    if (!normalizedSearch || showAll || !user?._id) return undefined;
+    const timer = setTimeout(() => {
+      recordCategorySearch(categoryId).catch(() => null);
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [categoryId, normalizedSearch, showAll, user?._id]);
+
   const filteredCompanies = normalizedSearch
     ? companiesWithDistance.filter((company) => {
         const searchable = [
@@ -1058,6 +1081,7 @@ export default function CategoryCompaniesScreen() {
               company={item}
               distance={item.distance}
               onPress={() => handleCompanyPress(item)}
+              onOpenLocation={getCompanyPrimaryId(item) ? () => navigation.navigate('BusinessLocation', { companyId: getCompanyPrimaryId(item) }) : undefined}
               onEdit={openEditModal}
               onDelete={deleteCompany}
               index={index}
@@ -1069,6 +1093,8 @@ export default function CategoryCompaniesScreen() {
               locationUnavailableLabel={tr('locationUnavailable', 'Location unavailable')}
               companyFallbackLabel={tr('companyLabel', 'Company')}
               viewMoreLabel={tr('viewMore', 'View more ->')}
+              distanceUnitLabel={activeLanguage === 'fr' ? 'km' : 'mi'}
+              isFrench={activeLanguage === 'fr'}
             />
           )}
           keyExtractor={(item, index) => getCompanyPrimaryId(item) || `${item?.name || 'company'}-${index}`}
@@ -1684,14 +1710,16 @@ const styles = StyleSheet.create({
   },
 
   cardBackground: {
+    position: 'relative',
+    overflow: 'hidden',
     minHeight: 186,
     justifyContent: 'space-between',
     borderRadius: 18,
-    color: colors.white,
+    backgroundColor: colors.primaryDark,
   },
   backgroundImage: {
+    ...StyleSheet.absoluteFillObject,
     borderRadius: 18,
-    // opacity: 0.9,
   },
   overlay: {
     ...StyleSheet.absoluteFillObject,

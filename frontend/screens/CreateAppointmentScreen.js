@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Switch,
   Alert,
+  Linking,
   StatusBar,
   SafeAreaView,
 } from 'react-native';
@@ -768,7 +769,27 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     ensurePushReadyOrAlert: async () => true,
   };
   const companyId = route?.params?.companyId || route?.params?.service?.companyId;
-  const service = route?.params?.service;
+  const isPropertyViewing = Boolean(route?.params?.marketplaceListingId);
+  const viewingCopy = resolvedCopyLanguage === 'fr'
+    ? { title: 'Demande de visite', send: 'Envoyer la demande', success: 'Demande envoyée', pending: 'Votre demande de visite attend la confirmation de l’annonceur.', notice: 'La visite sera confirmée par l’annonceur. Cette demande ne réserve pas le bien.', done: 'Terminer', error: 'Impossible d’envoyer la demande.', future: 'Choisissez une date et une heure futures.' }
+    : { title: 'Viewing request', send: 'Send request', success: 'Request sent', pending: 'Your viewing request is awaiting confirmation from the advertiser.', notice: 'The advertiser must confirm the viewing. This request does not reserve the property.', done: 'Done', error: 'Unable to send the request.', future: 'Choose a future date and time.' };
+  const selectedServices = Array.isArray(route?.params?.services) && route.params.services.length
+    ? route.params.services
+    : route?.params?.service ? [route.params.service] : [];
+  const service = route?.params?.service || selectedServices[0];
+  const vehicleRentalBooking = route?.params?.vehicleRentalBooking === true;
+  const appointmentPaymentOptions = route?.params?.paymentOptions || {};
+  const appointmentPriceBase = selectedServices.length && selectedServices.every((item) => Number(item?.price) > 0)
+    ? selectedServices.reduce((total, item) => total + Number(item.price) * Math.max(1, Number(item.quantity) || 1), 0)
+    : null;
+  const availablePaymentMethods = [
+    ...(appointmentPaymentOptions.stripe ? [['stripe', 'Visa · Stripe']] : []),
+    ...(appointmentPaymentOptions.paypal ? [['paypal', 'PayPal']] : []),
+  ];
+  const [paymentMethod, setPaymentMethod] = useState(() => availablePaymentMethods[0]?.[0] || '');
+  const paymentCopy = resolvedCopyLanguage === 'fr'
+    ? { title: 'Réservation & paiement', hint: 'Le paiement est autorisé à la demande et prélevé seulement si l’entreprise confirme la location.', total: 'Total estimé', unavailable: 'Le paiement en ligne n’est pas activé. Tu peux envoyer une demande sans payer.', authorize: 'Autoriser le paiement', requestRental: 'Envoyer la demande de location', pickup: 'Prise en charge', return: 'Retour du véhicule', pickupLocation: 'Lieu de prise en charge', days: 'jour(s)', chooseReturn: 'Choisir la date de retour', perDay: 'par jour' }
+    : { title: 'Booking & payment', hint: 'Payment is authorized when requested and captured only if the company confirms the rental.', total: 'Estimated total', unavailable: 'Online payment is not enabled. You can send a request without paying.', authorize: 'Authorize payment', requestRental: 'Send rental request', pickup: 'Pick-up', return: 'Vehicle return', pickupLocation: 'Pick-up location', days: 'day(s)', chooseReturn: 'Choose return date', perDay: 'per day' };
   const isBeautyFashionBooking = route?.params?.beautyFashionBooking === true;
   const beautyCopy = resolvedCopyLanguage === 'fr'
     ? {
@@ -879,21 +900,33 @@ export default function CreateAppointmentScreen({ navigation, route }) {
   }, [users, user?.firebaseUid, user?._id, companyId, companyOwnerId, companyOwnerFallback, copy]);
 
   const titlePrefix = route?.params?.appointmentTitlePrefix || copy.reservationPrefix;
-  const prefTitle = service?.name ? `${titlePrefix} - ${service.name}` : '';
+  const serviceNames = useMemo(
+    () => selectedServices.map((item) => {
+      const name = String(item?.name || '').trim();
+      const quantity = Math.max(1, Number(item?.quantity) || 1);
+      return name ? `${name}${quantity > 1 ? ` ×${quantity}` : ''}` : '';
+    }).filter(Boolean),
+    [selectedServices],
+  );
+  const prefTitle = route?.params?.appointmentTitle || (serviceNames.length ? `${titlePrefix} - ${serviceNames.join(', ')}` : '');
   const prefLocation = route?.params?.appointmentLocation || service?.location || '';
-  const prefNote = [
-    service?.name ? `${copy.servicePrefix}: ${service.name}` : null,
-    service?.price ? `${copy.pricePrefix}: $${Number(service.price || 0).toFixed(2)}` : null,
-    service?.description || null,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  const prefNote = selectedServices.length
+    ? selectedServices.map((item) => [
+      item?.name ? `${copy.servicePrefix}: ${item.name}` : null,
+      item?.category ? item.category : null,
+      item?.price ? `${copy.pricePrefix}: $${Number(item.price || 0).toFixed(2)}` : null,
+      item?.description || null,
+    ].filter(Boolean).join('\n')).join('\n\n')
+    : '';
 
   const [appointmentType, setAppointmentType] = useState(route?.params?.defaultAppointmentType || 'video');
   const [title, setTitle] = useState(prefTitle);
   const [appointmentDateTime, setAppointmentDateTime] = useState(null);
+  const [rentalReturnDateTime, setRentalReturnDateTime] = useState(null);
   const [isDatePickerVisible, setDatePickerVisible] = useState(false);
   const [isTimePickerVisible, setTimePickerVisible] = useState(false);
+  const [isReturnDatePickerVisible, setReturnDatePickerVisible] = useState(false);
+  const [isReturnTimePickerVisible, setReturnTimePickerVisible] = useState(false);
   const [duration, setDuration] = useState('30 min');
   const [location, setLocation] = useState(prefLocation);
   const [note, setNote] = useState(prefNote);
@@ -902,27 +935,28 @@ export default function CreateAppointmentScreen({ navigation, route }) {
   const [repeat, setRepeat] = useState('never');
   const [privacy, setPrivacy] = useState('shared');
   const [loading, setLoading] = useState(false);
+  const [submissionError, setSubmissionError] = useState('');
+  const [viewingSubmitted, setViewingSubmitted] = useState(false);
   const [titleEdited, setTitleEdited] = useState(false);
   const [noteEdited, setNoteEdited] = useState(false);
 
   useEffect(() => {
-    if (!service?.name || titleEdited) return;
-    setTitle(`${titlePrefix} - ${service.name}`);
-  }, [service?.name, titlePrefix, titleEdited]);
+    if (!serviceNames.length || titleEdited) return;
+    setTitle(`${titlePrefix} - ${serviceNames.join(', ')}`);
+  }, [serviceNames, titlePrefix, titleEdited]);
 
   useEffect(() => {
-    if (!service || noteEdited) return;
+    if (!selectedServices.length || noteEdited) return;
 
-    const localizedNote = [
-      service?.name ? `${copy.servicePrefix}: ${service.name}` : null,
-      service?.price ? `${copy.pricePrefix}: $${Number(service.price || 0).toFixed(2)}` : null,
-      service?.description || null,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    const localizedNote = selectedServices.map((item) => [
+      item?.name ? `${copy.servicePrefix}: ${item.name}${Number(item?.quantity) > 1 ? ` ×${item.quantity}` : ''}` : null,
+      item?.category ? item.category : null,
+      item?.price ? `${copy.pricePrefix}: $${Number(item.price || 0).toFixed(2)}` : null,
+      item?.description || null,
+    ].filter(Boolean).join('\n')).join('\n\n');
 
     setNote(localizedNote);
-  }, [service, copy.servicePrefix, copy.pricePrefix, noteEdited]);
+  }, [selectedServices, copy.servicePrefix, copy.pricePrefix, noteEdited]);
 
   const selectedUser = useMemo(() => recipientUsers[0] || null, [recipientUsers]);
 
@@ -945,7 +979,17 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     return false;
   }, [selectedUser, user]);
 
-  const isReady = companyId && selectedUser && !isSelfAppointment && title.trim() && appointmentDateTime;
+  const rentalDurationDays = vehicleRentalBooking && appointmentDateTime && rentalReturnDateTime && rentalReturnDateTime > appointmentDateTime
+    ? Math.max(1, Math.ceil((rentalReturnDateTime.getTime() - appointmentDateTime.getTime()) / 86400000))
+    : null;
+  const appointmentPriceTotal = appointmentPriceBase === null || (vehicleRentalBooking && rentalDurationDays === null)
+    ? null
+    : appointmentPriceBase * (vehicleRentalBooking ? rentalDurationDays || 1 : 1);
+  const canPayAppointment = appointmentPriceTotal !== null
+    && (!vehicleRentalBooking || rentalDurationDays !== null)
+    && availablePaymentMethods.some(([method]) => method === paymentMethod);
+  const isReady = companyId && selectedUser && !isSelfAppointment && title.trim() && appointmentDateTime
+    && (!vehicleRentalBooking || (rentalDurationDays !== null && location.trim()));
 
   const repeatLabels = {
     never: copy.repeatNever,
@@ -1019,12 +1063,17 @@ export default function CreateAppointmentScreen({ navigation, route }) {
 
   const openDatePicker = () => setDatePickerVisible(true);
   const openTimePicker = () => setTimePickerVisible(true);
+  const openReturnDatePicker = () => setReturnDatePickerVisible(true);
+  const openReturnTimePicker = () => setReturnTimePickerVisible(true);
 
   const handleConfirmDate = (selectedDate) => {
     const base = appointmentDateTime ? new Date(appointmentDateTime) : new Date();
     const next = new Date(selectedDate);
     next.setHours(base.getHours(), base.getMinutes(), 0, 0);
     setAppointmentDateTime(next);
+    if (vehicleRentalBooking && (!rentalReturnDateTime || rentalReturnDateTime <= next)) {
+      setRentalReturnDateTime(new Date(next.getTime() + 86400000));
+    }
     setDatePickerVisible(false);
   };
 
@@ -1032,16 +1081,41 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     const base = appointmentDateTime ? new Date(appointmentDateTime) : new Date();
     base.setHours(selectedTime.getHours(), selectedTime.getMinutes(), 0, 0);
     setAppointmentDateTime(base);
+    if (vehicleRentalBooking && (!rentalReturnDateTime || rentalReturnDateTime <= base)) {
+      setRentalReturnDateTime(new Date(base.getTime() + 86400000));
+    }
     setTimePickerVisible(false);
+  };
+
+  const handleConfirmReturnDate = (selectedDate) => {
+    const base = rentalReturnDateTime || new Date((appointmentDateTime || new Date()).getTime() + 86400000);
+    const next = new Date(selectedDate);
+    next.setHours(base.getHours(), base.getMinutes(), 0, 0);
+    setRentalReturnDateTime(next);
+    setReturnDatePickerVisible(false);
+  };
+
+  const handleConfirmReturnTime = (selectedTime) => {
+    const base = rentalReturnDateTime || new Date((appointmentDateTime || new Date()).getTime() + 86400000);
+    base.setHours(selectedTime.getHours(), selectedTime.getMinutes(), 0, 0);
+    setRentalReturnDateTime(base);
+    setReturnTimePickerVisible(false);
   };
 
   const handleSend = async () => {
     if (!isReady || loading) return;
+    setSubmissionError('');
 
-    const canSend = await ensurePushReadyOrAlert({ source: 'create-appointment', language: activeLanguage });
-    if (!canSend) {
-      navigation.navigate('NotificationLabs');
+    if (isPropertyViewing && new Date(appointmentDateTime).getTime() <= Date.now()) {
+      setSubmissionError(viewingCopy.future);
       return;
+    }
+    if (!isPropertyViewing) {
+      const canSend = await ensurePushReadyOrAlert({ source: 'create-appointment', language: activeLanguage });
+      if (!canSend) {
+        navigation.navigate('NotificationLabs');
+        return;
+      }
     }
 
     if (isSelfAppointment) {
@@ -1070,14 +1144,43 @@ export default function CreateAppointmentScreen({ navigation, route }) {
       const finalLocation = shouldAttachVideoLink
         ? (location.trim() || generatedVideoLink)
         : location;
-      const finalNote = shouldAttachVideoLink
-        ? [note.trim(), `${copy.videoLinkPrefix}: ${generatedVideoLink}`].filter(Boolean).join('\n')
-        : note;
+      const rentalSummary = vehicleRentalBooking
+        ? [
+            `${paymentCopy.pickup}: ${formatDateLabel(dateTime, resolvedCopyLanguage)} ${formatTimeLabel(dateTime, resolvedCopyLanguage)}`,
+            `${paymentCopy.return}: ${formatDateLabel(rentalReturnDateTime, resolvedCopyLanguage)} ${formatTimeLabel(rentalReturnDateTime, resolvedCopyLanguage)}`,
+            `${paymentCopy.pickupLocation}: ${location.trim()}`,
+            `${rentalDurationDays} ${paymentCopy.days}`,
+          ].join('\n')
+        : '';
+      const finalNote = [
+        note.trim(),
+        shouldAttachVideoLink ? `${copy.videoLinkPrefix}: ${generatedVideoLink}` : '',
+        rentalSummary,
+      ].filter(Boolean).join('\n\n');
 
-      await createAppointment({
+      const appointmentResult = await createAppointment({
         companyId,
+        ...(route?.params?.marketplaceListingId ? { marketplaceListingId: route.params.marketplaceListingId } : {}),
         serviceId: route?.params?.serviceId || service?._id,
         selectedServiceImage: route?.params?.selectedServiceImage || service?.selectedImage || service?.image || '',
+        serviceSelection: service ? {
+          serviceId: String(service._id || service.serviceId || ''),
+          name: service.name || '',
+          quantity: Math.max(1, Number(service.quantity) || 1),
+          categoryId: service.categoryId || '',
+          category: service.category || service.categoryLabel || '',
+          price: service.price ?? null,
+          selectedImage: service.selectedImage || service.image || '',
+        } : undefined,
+        serviceSelections: selectedServices.map((item) => ({
+          serviceId: String(item?._id || item?.serviceId || ''),
+          name: item?.name || '',
+          quantity: Math.max(1, Number(item?.quantity) || 1),
+          categoryId: item?.categoryId || '',
+          category: item?.category || item?.categoryLabel || '',
+          price: item?.price ?? null,
+          selectedImage: item?.selectedImage || item?.image || '',
+        })),
         senderId: user._id,
         receiverId: selectedUser._id,
         title,
@@ -1091,11 +1194,25 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         reminder,
         repeat,
         privacy,
-        message: `${title} — ${dateLabel} ${copy.messageAt} ${timeLabel} (${duration})`,
+        ...(canPayAppointment ? { paymentMethod } : {}),
+        ...(vehicleRentalBooking ? { rentalDetails: {
+          pickupAt: dateTime.toISOString(),
+          returnAt: rentalReturnDateTime.toISOString(),
+          pickupLocation: location.trim(),
+        } } : {}),
+        message: vehicleRentalBooking
+          ? `${title} — ${paymentCopy.pickup}: ${dateLabel} ${timeLabel} · ${paymentCopy.return}: ${formatDateLabel(rentalReturnDateTime, resolvedCopyLanguage)} ${formatTimeLabel(rentalReturnDateTime, resolvedCopyLanguage)}`
+          : `${title} — ${dateLabel} ${copy.messageAt} ${timeLabel} (${duration})${isPropertyViewing && location.trim() ? ` · ${location.trim()}` : ''}${isPropertyViewing && privacy === 'shared' && note.trim() ? `\n${note.trim()}` : ''}`,
       });
-      navigation.goBack();
+      if (canPayAppointment) {
+        if (!appointmentResult?.checkoutUrl) throw new Error(copy.error || 'Unable to start secure checkout.');
+        await Linking.openURL(appointmentResult.checkoutUrl);
+      }
+      if (isPropertyViewing) setViewingSubmitted(true);
+      else navigation.goBack();
     } catch (e) {
       console.log('❌ CREATE APPOINTMENT ERROR:', e.response?.data || e.message);
+      setSubmissionError(e?.response?.data?.error || (isPropertyViewing ? viewingCopy.error : t('error', 'Unable to send the request.')));
     } finally {
       setLoading(false);
     }
@@ -1115,6 +1232,14 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     }
   };
 
+  if (viewingSubmitted) {
+    return <SafeAreaView style={styles.safe}><StatusBar barStyle="dark-content" /><View style={styles.viewingSuccess}><Text style={styles.viewingSuccessTitle}>{viewingCopy.success}</Text><Text style={styles.viewingSuccessText}>{viewingCopy.pending}</Text><TouchableOpacity style={styles.submitBtn} onPress={() => {
+      const root = navigation.getParent?.()?.getParent?.();
+      if (root) root.navigate('MarketplaceBrowse');
+      else navigation.goBack();
+    }} accessibilityRole="button"><Text style={styles.submitBtnText}>{viewingCopy.done}</Text></TouchableOpacity></View></SafeAreaView>;
+  }
+
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="dark-content" />
@@ -1124,10 +1249,10 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         <TouchableOpacity onPress={handleBackToBookings} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <Text style={styles.navCancel}>{copy.back}</Text>
         </TouchableOpacity>
-        <Text style={styles.navTitle}>{isBeautyFashionBooking ? beautyCopy.service : copy.navTitle}</Text>
+        <Text style={styles.navTitle}>{isPropertyViewing ? viewingCopy.title : vehicleRentalBooking ? paymentCopy.title : isBeautyFashionBooking ? beautyCopy.service : copy.navTitle}</Text>
         <TouchableOpacity onPress={handleSend} disabled={!isReady || loading} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <Text style={[styles.navSend, (!isReady || loading) && styles.navSendDisabled]}>
-            {loading ? copy.sending : isBeautyFashionBooking ? beautyCopy.confirm : copy.send}
+            {loading ? copy.sending : isPropertyViewing ? viewingCopy.send : vehicleRentalBooking ? (canPayAppointment ? paymentCopy.authorize : paymentCopy.requestRental) : isBeautyFashionBooking && canPayAppointment ? paymentCopy.authorize : isBeautyFashionBooking ? beautyCopy.confirm : copy.send}
           </Text>
         </TouchableOpacity>
       </View>
@@ -1138,7 +1263,21 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
-        {isBeautyFashionBooking ? (
+        {isPropertyViewing ? <View style={styles.viewingNotice}><Text style={styles.viewingNoticeText}>{viewingCopy.notice}</Text></View> : null}
+        {vehicleRentalBooking ? (
+          <View style={styles.rentalBookingHero}>
+            <Text style={styles.rentalBookingKicker}>{paymentCopy.title}</Text>
+            <Text style={styles.rentalBookingTitle}>{service?.name || title.trim()}</Text>
+            <Text style={styles.rentalBookingCompany}>{route?.params?.companyName || selectedUser?.name || ''}</Text>
+            <Text style={styles.rentalBookingRate}>{Number(service?.price) > 0 ? `$${Number(service.price).toFixed(2)} / ${paymentCopy.perDay}` : (resolvedCopyLanguage === 'fr' ? 'Tarif à confirmer' : 'Price on request')}</Text>
+            <View style={styles.rentalBookingSummary}>
+              <Text style={styles.rentalBookingSummaryText}>{appointmentDateTime ? formatDateLabel(appointmentDateTime, resolvedCopyLanguage) : paymentCopy.pickup}</Text>
+              <Text style={styles.rentalBookingSummaryArrow}>→</Text>
+              <Text style={styles.rentalBookingSummaryText}>{rentalReturnDateTime ? formatDateLabel(rentalReturnDateTime, resolvedCopyLanguage) : paymentCopy.return}</Text>
+            </View>
+            {rentalDurationDays ? <Text style={styles.rentalBookingDays}>{rentalDurationDays} {paymentCopy.days}</Text> : null}
+          </View>
+        ) : isBeautyFashionBooking ? (
           <>
             <View style={styles.beautyStepper}>
               {[
@@ -1201,7 +1340,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         )}
 
         {/* Type */}
-        {!isBeautyFashionBooking ? (
+        {!isBeautyFashionBooking && !vehicleRentalBooking ? (
           <>
             <SectionLabel text={copy.typeSection} />
             <View style={styles.typeGrid}>
@@ -1213,7 +1352,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         ) : null}
 
         {/* Date & heure */}
-        <SectionLabel text={isBeautyFashionBooking ? beautyCopy.dateTime : copy.dateTimeSection} />
+        <SectionLabel text={vehicleRentalBooking ? `${paymentCopy.pickup} & ${paymentCopy.return}` : isBeautyFashionBooking ? beautyCopy.dateTime : copy.dateTimeSection} />
         <Card>
           <View style={styles.pickerRow}>
             <FieldRow
@@ -1234,30 +1373,73 @@ export default function CreateAppointmentScreen({ navigation, route }) {
             />
             <TouchableOpacity style={styles.overlayTouch} onPress={openTimePicker} activeOpacity={0.8} />
           </View>
-          <RowSeparator />
-          <View style={styles.fieldRow}>
-            <Text style={styles.fieldIcon}>⏱</Text>
-            <Text style={[styles.rowLabel, { flex: 1 }]}>{copy.duration}</Text>
-          </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.chipScroll}
-            contentContainerStyle={styles.chipScrollContent}
-          >
-            {DURATIONS.map(d => (
-              <DurationChip
-                key={d}
-                label={d}
-                selected={duration === d}
-                onPress={() => setDuration(d)}
-              />
-            ))}
-          </ScrollView>
+          {vehicleRentalBooking ? (
+            <>
+              <RowSeparator />
+              <View style={styles.pickerRow}>
+                <FieldRow
+                  icon="↩"
+                  placeholder={paymentCopy.chooseReturn}
+                  value={rentalReturnDateTime ? formatDateLabel(rentalReturnDateTime, resolvedCopyLanguage) : ''}
+                  onChangeText={() => {}}
+                />
+                <TouchableOpacity style={styles.overlayTouch} onPress={openReturnDatePicker} activeOpacity={0.8} />
+              </View>
+              <RowSeparator />
+              <View style={styles.pickerRow}>
+                <FieldRow
+                  icon="🕐"
+                  placeholder={copy.timePlaceholder}
+                  value={rentalReturnDateTime ? formatTimeLabel(rentalReturnDateTime, resolvedCopyLanguage) : ''}
+                  onChangeText={() => {}}
+                />
+                <TouchableOpacity style={styles.overlayTouch} onPress={openReturnTimePicker} activeOpacity={0.8} />
+              </View>
+              {rentalDurationDays ? <Text style={styles.rentalDurationLabel}>{rentalDurationDays} {paymentCopy.days}</Text> : null}
+            </>
+          ) : (
+            <>
+              <RowSeparator />
+              <View style={styles.fieldRow}>
+                <Text style={styles.fieldIcon}>⏱</Text>
+                <Text style={[styles.rowLabel, { flex: 1 }]}>{copy.duration}</Text>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollContent}>
+                {DURATIONS.map(d => <DurationChip key={d} label={d} selected={duration === d} onPress={() => setDuration(d)} />)}
+              </ScrollView>
+            </>
+          )}
         </Card>
 
+        {appointmentPriceTotal !== null ? (
+          <>
+            <SectionLabel text={paymentCopy.title} />
+            <Card>
+              <Text style={styles.paymentHint}>{availablePaymentMethods.length ? paymentCopy.hint : paymentCopy.unavailable}</Text>
+              {vehicleRentalBooking && rentalDurationDays ? (
+                <Text style={styles.rentalPriceBreakdown}>
+                  ${appointmentPriceBase.toFixed(2)} / {paymentCopy.perDay} × {rentalDurationDays} {paymentCopy.days}
+                </Text>
+              ) : null}
+              {availablePaymentMethods.length ? (
+                <View style={styles.paymentMethodRow}>
+                  {availablePaymentMethods.map(([method, label]) => (
+                    <TouchableOpacity key={method} style={[styles.paymentMethodChip, paymentMethod === method && styles.paymentMethodChipActive]} onPress={() => setPaymentMethod(method)} accessibilityRole="button" accessibilityState={{ selected: paymentMethod === method }}>
+                      <Text style={[styles.paymentMethodText, paymentMethod === method && styles.paymentMethodTextActive]}>{label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : null}
+              <View style={styles.paymentTotalRow}>
+                <Text style={styles.paymentTotalLabel}>{paymentCopy.total}</Text>
+                <Text style={styles.paymentTotalValue}>${appointmentPriceTotal.toFixed(2)} USD</Text>
+              </View>
+            </Card>
+          </>
+        ) : null}
+
         {/* Détails */}
-        <SectionLabel text={isBeautyFashionBooking ? beautyCopy.requestDetails : copy.details} />
+        <SectionLabel text={vehicleRentalBooking ? paymentCopy.pickupLocation : isBeautyFashionBooking ? beautyCopy.requestDetails : copy.details} />
         <Card>
           <FieldRow
             icon="✏️"
@@ -1271,12 +1453,12 @@ export default function CreateAppointmentScreen({ navigation, route }) {
           <RowSeparator />
           <FieldRow
             icon="📍"
-            placeholder={isBeautyFashionBooking ? beautyCopy.location : copy.locationPlaceholder}
+            placeholder={vehicleRentalBooking ? paymentCopy.pickupLocation : isBeautyFashionBooking ? beautyCopy.location : copy.locationPlaceholder}
             value={location}
             onChangeText={setLocation}
           />
-          {!isBeautyFashionBooking ? <RowSeparator /> : null}
-          {!isBeautyFashionBooking ? (
+          {!isBeautyFashionBooking && !vehicleRentalBooking ? <RowSeparator /> : null}
+          {!isBeautyFashionBooking && !vehicleRentalBooking ? (
             <>
               <View style={styles.fieldRow}>
                 <Text style={styles.fieldIcon}>🚩</Text>
@@ -1312,7 +1494,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         </Card>
 
         {/* Options */}
-        {!isBeautyFashionBooking ? <>
+        {!isBeautyFashionBooking && !vehicleRentalBooking ? <>
         <SectionLabel text={copy.options} />
         <Card>
           <View style={styles.row}>
@@ -1358,6 +1540,8 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               !selectedUser && copy.missingRecipient,
               !title.trim() && copy.missingTitle,
               !appointmentDateTime && copy.missingDateTime,
+              vehicleRentalBooking && !rentalDurationDays && paymentCopy.chooseReturn,
+              vehicleRentalBooking && !location.trim() && paymentCopy.pickupLocation,
             ]
               .filter(Boolean)
               .map((f, i, a) => (i === a.length - 1 ? f : f + ', '))
@@ -1366,13 +1550,14 @@ export default function CreateAppointmentScreen({ navigation, route }) {
           </Text>
         )}
 
+        {submissionError ? <Text style={styles.submissionError} accessibilityRole="alert">{submissionError}</Text> : null}
         <TouchableOpacity
           style={[styles.submitBtn, (!isReady || loading) && styles.submitBtnDisabled]}
           onPress={handleSend}
           disabled={!isReady || loading}
           activeOpacity={0.85}
         >
-          <Text style={styles.submitBtnText}>{loading ? copy.creating : isBeautyFashionBooking ? beautyCopy.confirm : copy.confirm}</Text>
+          <Text style={styles.submitBtnText}>{loading ? copy.creating : isPropertyViewing ? viewingCopy.send : vehicleRentalBooking ? (canPayAppointment ? paymentCopy.authorize : paymentCopy.requestRental) : isBeautyFashionBooking && canPayAppointment ? paymentCopy.authorize : isBeautyFashionBooking ? beautyCopy.confirm : copy.confirm}</Text>
         </TouchableOpacity>
 
         <View style={{ height: 40 }} />
@@ -1401,6 +1586,32 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         onCancel={() => setTimePickerVisible(false)}
         is24Hour
       />
+      {vehicleRentalBooking ? (
+        <>
+          <DateTimePickerModal
+            isVisible={isReturnDatePickerVisible}
+            mode="date"
+            locale={LOCALE_BY_LANGUAGE[resolvedCopyLanguage] || 'en-US'}
+            confirmTextIOS={copy.datePickerConfirm}
+            cancelTextIOS={copy.datePickerCancel}
+            date={rentalReturnDateTime || new Date((appointmentDateTime || new Date()).getTime() + 86400000)}
+            minimumDate={appointmentDateTime || new Date()}
+            onConfirm={handleConfirmReturnDate}
+            onCancel={() => setReturnDatePickerVisible(false)}
+          />
+          <DateTimePickerModal
+            isVisible={isReturnTimePickerVisible}
+            mode="time"
+            locale={LOCALE_BY_LANGUAGE[resolvedCopyLanguage] || 'en-US'}
+            confirmTextIOS={copy.datePickerConfirm}
+            cancelTextIOS={copy.datePickerCancel}
+            date={rentalReturnDateTime || new Date((appointmentDateTime || new Date()).getTime() + 86400000)}
+            onConfirm={handleConfirmReturnTime}
+            onCancel={() => setReturnTimePickerVisible(false)}
+            is24Hour
+          />
+        </>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -1420,6 +1631,12 @@ const styles = StyleSheet.create({
   },
   scroll: { flex: 1 },
   scrollContent: { paddingBottom: 20 },
+  viewingSuccess: { flex: 1, justifyContent: 'center', paddingHorizontal: 24 },
+  viewingSuccessTitle: { color: C.textPrimary, fontSize: 22, fontWeight: '800', textAlign: 'center' },
+  viewingSuccessText: { color: C.textSecondary, fontSize: 15, lineHeight: 22, textAlign: 'center', marginTop: 10 },
+  viewingNotice: { marginHorizontal: 16, marginTop: 16, padding: 12, borderRadius: 8, backgroundColor: '#F1E8F7' },
+  viewingNoticeText: { color: '#50305F', fontSize: 13, lineHeight: 19 },
+  submissionError: { color: '#B42318', fontSize: 13, lineHeight: 18, textAlign: 'center', marginHorizontal: 20, marginTop: 14 },
 
   // Nav
   navBar: {
@@ -1451,6 +1668,26 @@ const styles = StyleSheet.create({
   beautyHeroSub: { color: '#857D78', fontSize: 12, marginTop: 3 },
   beautyHeroMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 10 },
   beautyHeroChip: { color: '#A64C25', backgroundColor: '#FCE8DC', borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5, fontSize: 10, fontWeight: '700' },
+  rentalBookingHero: { marginHorizontal: 16, marginTop: 14, padding: 16, borderRadius: 12, borderLeftWidth: 3, borderLeftColor: C.primary, backgroundColor: '#FFFFFF', gap: 5 },
+  rentalBookingKicker: { color: C.primary, fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
+  rentalBookingTitle: { color: C.textPrimary, fontSize: 19, lineHeight: 24, fontWeight: '800' },
+  rentalBookingCompany: { color: C.textSecondary, fontSize: 12 },
+  rentalBookingRate: { color: C.primary, fontSize: 13, fontWeight: '800', marginTop: 3 },
+  rentalBookingSummary: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
+  rentalBookingSummaryText: { flex: 1, color: C.textPrimary, fontSize: 11, fontWeight: '700' },
+  rentalBookingSummaryArrow: { color: C.primary, fontSize: 14, fontWeight: '800' },
+  rentalBookingDays: { color: C.textSecondary, fontSize: 10, fontWeight: '700' },
+  rentalDurationLabel: { color: C.primary, fontSize: 11, fontWeight: '800', paddingHorizontal: 12, paddingBottom: 8 },
+  paymentHint: { color: C.textSecondary, fontSize: 12, lineHeight: 18 },
+  rentalPriceBreakdown: { color: C.textSecondary, fontSize: 11, fontWeight: '700', marginTop: 8 },
+  paymentMethodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  paymentMethodChip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: C.separator, backgroundColor: '#FFFFFF' },
+  paymentMethodChipActive: { borderColor: C.primary, backgroundColor: C.primaryLight },
+  paymentMethodText: { color: C.textSecondary, fontSize: 13, fontWeight: '700' },
+  paymentMethodTextActive: { color: C.primaryDark },
+  paymentTotalRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
+  paymentTotalLabel: { color: C.textSecondary, fontSize: 13, fontWeight: '700' },
+  paymentTotalValue: { color: C.textPrimary, fontSize: 16, fontWeight: '800' },
 
   heroCard: {
     marginHorizontal: 16,

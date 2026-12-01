@@ -22,23 +22,32 @@ const auditLogSchema = new mongoose.Schema(
         'employee.add', 'employee.update', 'employee.invite', 'employee.accept_invite', 'employee.invite_revoke', 'role.create', 'role.update',
         'module.update', 'appointment.update', 'appointment.delete',
         'business_type.create', 'business_type.update', 'business_module.update',
-        'company.update', 'ai_action_proposal.reject',
+        'moderation.report.review', 'moderation.report.dismiss', 'moderation.report.review_attempt', 'moderation.report.dismiss_attempt',
+        'user.access.update',
+        'company.update', 'company.update_attempt', 'company.category_transfer_attempt', 'company.category_transfer', 'company.archive_attempt', 'company.archive', 'company.restore_attempt', 'company.restore', 'company.delete', 'ai_action_proposal.reject',
         'product.create', 'product.update', 'product.archive', 'inventory.movement',
         'promotion.create', 'promotion.update', 'promotion.archive',
         'supplier.create', 'supplier.update', 'purchase_order.create', 'purchase_order.receive',
         'invoice.create', 'invoice.update', 'invoice.issue', 'invoice.payment',
         'sales_order.create', 'sales_order.confirm', 'sales_order.fulfill', 'sales_order.cancel', 'sales_order.payment',
+        'sales_order.ready_attempt', 'sales_order.fulfill_attempt', 'sales_order.cancel_attempt', 'sales_order.confirm_attempt',
+        'subscription.cancel', 'subscription.resume', 'subscription.cancel_attempt', 'subscription.resume_attempt',
         'delegation.create', 'delegation.update', 'delegation.revoke',
+        'communication.send_attempt', 'communication.send',
       ],
       required: true,
       index: true,
     },
     entityType: {
       type: String,
-      enum: ['customer', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'appointment', 'product', 'promotion_coupon', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment', 'company', 'ai_action_proposal', 'platform_delegation'],
+      enum: ['customer', 'user', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'moderation_report', 'appointment', 'product', 'promotion_coupon', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment', 'company', 'ai_action_proposal', 'platform_delegation', 'communication_campaign'],
       required: true,
     },
     entityId: { type: String, required: true, maxlength: 80 },
+    reason: { type: String, default: '', trim: true, maxlength: 500 },
+    previousValue: { type: String, default: '', maxlength: 80 },
+    newValue: { type: String, default: '', maxlength: 80 },
+    assistanceSessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminAssistanceSession', default: null },
     actionProposalId: { type: mongoose.Schema.Types.ObjectId, ref: 'AIActionProposal', default: null },
     changedFields: { type: [{ type: String, maxlength: 40 }], default: [] },
     ipAddress: { type: String, default: '', maxlength: 64 },
@@ -49,6 +58,7 @@ const auditLogSchema = new mongoose.Schema(
 
 auditLogSchema.index({ companyId: 1, createdAt: -1 });
 auditLogSchema.index({ companyId: 1, entityType: 1, entityId: 1, createdAt: -1 });
+auditLogSchema.index({ createdAt: -1, _id: -1 });
 auditLogSchema.index({ actionProposalId: 1 }, { unique: true, partialFilterExpression: { actionProposalId: { $type: 'objectId' } } });
 
 module.exports = mongoose.model('AuditLog', auditLogSchema);

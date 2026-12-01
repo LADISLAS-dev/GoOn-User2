@@ -9,9 +9,11 @@ import {
   Image,
   ImageBackground,
   Linking,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, useFocusEffect } from '@react-navigation/native';
+import { ArrowUpRight, Globe, Mail, MapPin, Phone } from 'lucide-react-native';
 import { getCompanyById } from '../services/api';
 import { API_URL } from '../env';
 import { useLanguage } from '../context/LanguageContext';
@@ -56,28 +58,31 @@ const SectionTitle = ({ title, subtitle }) => (
   </View>
 );
 
-const ActionButton = ({ icon, label, onPress }) => {
+const ActionButton = ({ icon: Icon, label, onPress }) => {
   if (!onPress) return null;
   return (
-    <TouchableOpacity style={styles.actionButton} activeOpacity={0.8} onPress={onPress}>
-      <Text style={styles.actionIcon}>{icon}</Text>
+    <TouchableOpacity style={styles.actionButton} activeOpacity={0.8} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
+      <Icon size={18} color={COLORS.brandDark} />
       <Text style={styles.actionLabel}>{label}</Text>
     </TouchableOpacity>
   );
 };
 
-const InfoItem = ({ icon, title, value }) => {
+const InfoItem = ({ icon: Icon, title, value, onPress, accessibilityLabel, actionLabel }) => {
   if (!value) return null;
+  const Container = onPress ? TouchableOpacity : View;
   return (
-    <View style={styles.infoItem}>
+    <Container style={styles.infoItem} onPress={onPress} accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={accessibilityLabel}>
       <View style={styles.infoIconWrap}>
-        <Text style={styles.infoIcon}>{icon}</Text>
+        {typeof Icon === 'string' ? <Text style={styles.infoIcon}>{Icon}</Text> : <Icon size={18} color={COLORS.brandDark} />}
       </View>
       <View style={styles.infoContent}>
         <Text style={styles.infoTitle}>{title}</Text>
         <Text style={styles.infoValue}>{value}</Text>
+        {actionLabel ? <Text style={styles.infoAction}>{actionLabel}</Text> : null}
       </View>
-    </View>
+      {onPress ? <ArrowUpRight size={18} color={COLORS.brandDark} /> : null}
+    </Container>
   );
 };
 
@@ -168,6 +173,7 @@ export default function AboutScreen(props) {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
+      <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.heroCard}>
           <ImageBackground
@@ -176,7 +182,6 @@ export default function AboutScreen(props) {
             imageStyle={styles.heroBackgroundImage}
           >
             <View style={styles.heroOverlay} />
-            <View style={styles.heroTopDecor} />
             <View style={styles.logoFrame}>
               {company?.logo ? (
                 <Image source={{ uri: companyImage(company.logo) }} style={styles.logo} />
@@ -232,21 +237,21 @@ export default function AboutScreen(props) {
           </View>
         </View>
 
-        <View style={styles.sectionCard}>
-          <SectionTitle title={t('quickContact', 'Contact rapide')} subtitle={t('directActions', 'Actions directes')} />
+        {(company?.phone || company?.email || company?.website) ? <View style={styles.sectionCard}>
+          <SectionTitle title={t('quickContact', 'Contact rapide')} />
           <View style={styles.actionsRow}>
             <ActionButton
-              icon="📞"
+              icon={Phone}
               label={t('callLabel', 'Appeler')}
               onPress={company?.phone ? () => safeOpenURL(`tel:${company.phone}`) : null}
             />
             <ActionButton
-              icon="✉️"
+              icon={Mail}
               label={t('email', 'Email')}
               onPress={company?.email ? () => safeOpenURL(`mailto:${company.email}`) : null}
             />
             <ActionButton
-              icon="🌐"
+              icon={Globe}
               label={t('website', 'Site web')}
               onPress={company?.website
                 ? () => {
@@ -258,19 +263,19 @@ export default function AboutScreen(props) {
                 : null}
             />
           </View>
-        </View>
+        </View> : null}
 
-        <View style={styles.sectionCard}>
-          <SectionTitle title={t('contact')} subtitle={t('coordinatesLabel', 'Coordonnees')} />
-          <InfoItem icon="📍" title={t('location')} value={company?.location} />
-          <InfoItem icon="📞" title={t('phone')} value={company?.phone} />
-          <InfoItem icon="✉️" title={t('email')} value={company?.email} />
-          <InfoItem icon="🌐" title={t('website')} value={company?.website} />
-        </View>
+        {(company?.location || company?.phone || company?.email || company?.website) ? <View style={styles.sectionCard}>
+          <SectionTitle title={t('contact')} />
+          <InfoItem icon={MapPin} title={t('location')} value={company?.location} onPress={() => props.navigation.navigate('BusinessLocation', { companyId: String(companyId) })} accessibilityLabel={language?.startsWith('fr') ? 'Voir l’itinéraire' : 'View directions'} actionLabel={language?.startsWith('fr') ? 'Voir l’itinéraire' : 'View directions'} />
+          <InfoItem icon={Phone} title={t('phone')} value={company?.phone} onPress={company?.phone ? () => safeOpenURL(`tel:${company.phone}`) : undefined} />
+          <InfoItem icon={Mail} title={t('email')} value={company?.email} onPress={company?.email ? () => safeOpenURL(`mailto:${company.email}`) : undefined} />
+          <InfoItem icon={Globe} title={t('website')} value={company?.website} onPress={company?.website ? () => safeOpenURL(/^https?:\/\//i.test(company.website) ? company.website : `https://${company.website}`) : undefined} />
+        </View> : null}
 
         {company?.description ? (
           <View style={styles.sectionCard}>
-            <SectionTitle title={t('aboutSection')} subtitle={t('presentationSubtitle', 'Presentation')} />
+            <SectionTitle title={t('aboutSection')} />
             <Text style={styles.bodyText}>{company.description}</Text>
           </View>
         ) : null}
@@ -347,9 +352,9 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
   heroCard: {
-    marginHorizontal: 14,
-    marginTop: 8,
-    borderRadius: 24,
+    marginHorizontal: 0,
+    marginTop: 0,
+    borderRadius: 0,
     overflow: 'hidden',
     shadowColor: '#131A2A',
     shadowOffset: { width: 0, height: 10 },
@@ -359,7 +364,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.card,
   },
   heroBackground: {
-    minHeight: 300,
+    minHeight: 240,
     paddingHorizontal: 18,
     paddingVertical: 18,
     justifyContent: 'flex-end',
@@ -383,9 +388,9 @@ const styles = StyleSheet.create({
     opacity: 0.28,
   },
   logoFrame: {
-    width: 96,
-    height: 96,
-    borderRadius: 26,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     borderWidth: 2,
     borderColor: 'rgba(255,255,255,0.55)',
     overflow: 'hidden',
@@ -469,7 +474,7 @@ const styles = StyleSheet.create({
   kpiCard: {
     flex: 1,
     backgroundColor: COLORS.card,
-    borderRadius: 16,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 14,
@@ -486,6 +491,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.textSoft,
+    textAlign: 'center',
   },
   kpiMeta: {
     marginTop: 2,
@@ -493,14 +499,14 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   sectionCard: {
-    marginHorizontal: 14,
-    marginTop: 12,
-    borderRadius: 18,
+    marginHorizontal: 0,
+    marginTop: 8,
+    borderRadius: 0,
     backgroundColor: COLORS.card,
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: COLORS.line,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
   },
   sectionTitleWrap: {
     marginBottom: 10,
@@ -522,13 +528,15 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     flex: 1,
-    borderRadius: 14,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: '#FAFBFF',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
+    minHeight: 60,
+    gap: 5,
   },
   actionIcon: {
     fontSize: 17,
@@ -571,6 +579,7 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontWeight: '600',
   },
+  infoAction: { color: COLORS.brandDark, fontSize: 12, fontWeight: '700', marginTop: 5 },
   bodyText: {
     fontSize: 14,
     lineHeight: 22,

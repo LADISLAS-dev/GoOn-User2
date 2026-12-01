@@ -33,6 +33,7 @@ import { useNotifications } from "../context/NotificationContext";
 import { useLanguage } from "../context/LanguageContext";
 import { Image } from "react-native";
 import { API_URL } from "../env";
+import { findMarketplaceContactOwner } from "../utils/marketplaceContact";
 const PURPLE = "#7C3AED";
 const imgUrl = (src) => {
   if (!src) return null;
@@ -122,9 +123,10 @@ function Avatar({ src, name, style, textStyle }) {
 const fileUrl = (src) => imgUrl(src);
 export default function ChatScreen(props) {
   // companyId vient des props (passé depuis MainTabs) ou des route.params en fallback
-  const companyId = props?.route?.params?.companyId ?? props?.companyId ?? null;
+  const companyId = props?.companyId ?? props?.route?.params?.companyId ?? null;
   const selectedUserIdFromRoute = props?.route?.params?.selectedUserId;
   const selectedUserNameFromRoute = props?.route?.params?.selectedUserName;
+  const openOwnerConversation = Boolean(props?.route?.params?.openOwnerConversation);
   const { user, isGuest } = useUser();
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   useEffect(() => {
@@ -135,7 +137,7 @@ export default function ChatScreen(props) {
     markMessageNotificationsBySender,
     setActiveMessageConversation,
   } = useNotifications();
-  const { t } = useLanguage();
+  const { t, activeLanguage } = useLanguage();
   const [company, setCompany]   = useState(null);
   const [text, setText]         = useState("");
   const [messages, setMessages] = useState([]);
@@ -160,7 +162,7 @@ export default function ChatScreen(props) {
         getCompanyById(companyId).catch(() => null),
         getMessages(companyId).catch(() => []),
       ]);
-      setCompany(companyData);
+      if (companyData) setCompany(companyData);
       setMessages(msgData || []);
       hasLoadedMessagesRef.current = true;
     } catch (err) {
@@ -184,11 +186,17 @@ export default function ChatScreen(props) {
       // Dans le contexte d'une entreprise, n'afficher que le propriétaire
       // (sauf si l'utilisateur courant est lui-même le propriétaire)
       if (companyId) {
-        const companyData = await getCompanyById(companyId).catch(() => null);
+        const companyData = await getCompanyById(companyId).catch((error) => {
+          console.warn('Failed to load company for messages:', error?.message || error);
+          return null;
+        });
+        if (companyData) setCompany(companyData);
         const ownerId = String(companyData?.ownerId?._id || companyData?.ownerId || '');
         const isOwner = !!user?._id && ownerId === String(user._id);
         if (!isOwner && ownerId) {
-          list = list.filter((u) => String(u._id) === ownerId);
+          const owner = list.find((u) => String(u?._id) === ownerId)
+            || (companyData?.ownerId && typeof companyData.ownerId === 'object' ? companyData.ownerId : null);
+          list = owner ? [owner] : [];
         } else if (isOwner) {
           const [msgData, apptData] = await Promise.all([
             getMessages(companyId).catch(() => []),
@@ -220,6 +228,9 @@ export default function ChatScreen(props) {
       setLoadingUsers(false);
     }
   }, [user?._id, user?.firebaseUid, companyId, selectedUserIdFromRoute]);
+  useEffect(() => {
+    setCompany(null);
+  }, [companyId]);
   useEffect(() => {
     loadMessages();
   }, [loadMessages]);
@@ -269,6 +280,7 @@ export default function ChatScreen(props) {
     () => String(company?.ownerId?._id || company?.ownerId || ""),
     [company?.ownerId]
   );
+  const isCompanyOwner = Boolean(companyOwnerId && companyOwnerId === String(user?._id || ''));
   const companyScopedUsers = useMemo(() => {
     if (!companyId) return users;
     const ownerId = companyOwnerId;
@@ -292,6 +304,17 @@ export default function ChatScreen(props) {
     });
     return users.filter((u) => relatedUserIds.has(String(u?._id || "")));
   }, [companyId, companyOwnerId, messages, users, user?._id]);
+  useEffect(() => {
+    if (!openOwnerConversation || !companyOwnerId) return;
+    if (companyOwnerId === String(user?._id || '')) {
+      props?.navigation?.setParams?.({ openOwnerConversation: false });
+      return;
+    }
+    const owner = findMarketplaceContactOwner({ requested: openOwnerConversation, ownerId: companyOwnerId, currentUserId: user?._id, users: companyScopedUsers });
+    if (!owner) return;
+    setSelectedUser(owner);
+    props?.navigation?.setParams?.({ openOwnerConversation: false });
+  }, [openOwnerConversation, companyOwnerId, companyScopedUsers, user?._id, props?.navigation]);
   const unreadBySender = useMemo(() => {
     const map = {};
     notifications.forEach((n) => {
@@ -669,7 +692,14 @@ export default function ChatScreen(props) {
               ListEmptyComponent={
                 <View style={styles.empty}>
                   <Text style={styles.emptyIcon}>👥</Text>
-                  <Text style={styles.emptyText}>{t('noUser')}</Text>
+                  <Text style={styles.emptyText}>{!company
+                    ? (activeLanguage === 'fr' ? 'Entreprise indisponible' : 'Business unavailable')
+                    : !companyOwnerId
+                      ? (activeLanguage === 'fr' ? 'Propriétaire introuvable' : 'Business owner unavailable')
+                      : isCompanyOwner
+                        ? (activeLanguage === 'fr' ? 'Aucune conversation pour le moment' : 'No conversations yet')
+                        : t('noUser')}</Text>
+                  {company && isCompanyOwner ? <Text style={styles.emptySub}>{activeLanguage === 'fr' ? 'Les utilisateurs qui écriront à cette entreprise apparaîtront ici.' : 'People who message this business will appear here.'}</Text> : null}
                 </View>
               }
             />

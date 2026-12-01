@@ -3,7 +3,7 @@ import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 
-export default function ScreenModal({ visible, onClose, title, right = null, children, footer = null }) {
+export default function ScreenModal({ visible, onClose, title, right = null, children, footer = null, overlay = null }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   return (
@@ -19,6 +19,7 @@ export default function ScreenModal({ visible, onClose, title, right = null, chi
           </View>
           <View style={styles.body}>{children}</View>
           {footer ? <View style={styles.footer}>{footer}</View> : null}
+          {overlay}
         </SafeAreaView>
       </SafeAreaProvider>
     </Modal>

@@ -1,10 +1,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const User = require('../models/User');
 
 const {
   normalizeAvatarValue,
   buildBootstrapPatch,
 } = require('../utils/profilePersistence');
+
+test('user profile stores an optional home business preference', () => {
+  const homeBusinessPath = User.schema.path('homeBusinessId');
+  assert.ok(homeBusinessPath);
+  assert.equal(homeBusinessPath.options.ref, 'Company');
+  assert.equal(homeBusinessPath.defaultValue, null);
+});
 
 test('normalizeAvatarValue keeps relative uploads path from absolute url', () => {
   const value = 'https://api.example.com/uploads/avatar-1.png';

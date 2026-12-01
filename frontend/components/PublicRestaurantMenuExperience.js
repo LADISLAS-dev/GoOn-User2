@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { navigateToMyOrders } from '../navigation/navigationRef';
-import { createPublicRestaurantOrder, getMyDishLikes, getMyPaymentMethods, toggleDishLike } from '../services/api';
+import { createPublicRestaurantOrder, getMyDishLikes, getMyLoyaltyPoints, getMyPaymentMethods, recordProductView, toggleDishLike, validatePromotionCoupon } from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { useUser } from '../context/UserContext';
 
@@ -75,7 +75,7 @@ function MenuButton({ label, onPress, disabled = false, secondary = false, compa
   );
 }
 
-export default function PublicRestaurantMenuExperience({ companyId, items = [], paymentOptions = {}, isLoading = false, error = '', locationLabel = '' }) {
+export default function PublicRestaurantMenuExperience({ companyId, items = [], paymentOptions = {}, isLoading = false, error = '', locationLabel = '', onOpenLocation, featuredFallbackImage = '', starterMenuSuggestions = [], showStarterMenuSuggestions = false, initialCouponCode = '', activityFeed = null }) {
   const { colors: COLORS } = useTheme();
   const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   const { activeLanguage } = useLanguage();
@@ -108,10 +108,20 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
   const [calRange, setCalRange] = useState(null);
   const [categoriesVisible, setCategoriesVisible] = useState(false);
   const [tipRateBps, setTipRateBps] = useState(0);
+  const [couponCode, setCouponCode] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState(null);
+  useEffect(() => {
+    const code = String(initialCouponCode || '').trim().toUpperCase();
+    if (!code) return;
+    setCouponCode(code);
+    setAppliedCoupon(null);
+  }, [initialCouponCode]);
+  const [loyaltyPointsInput, setLoyaltyPointsInput] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('pay_at_venue');
   const [savedCards, setSavedCards] = useState([]);
   const [savedCardsLoading, setSavedCardsLoading] = useState(false);
   const [selectedSavedCardId, setSelectedSavedCardId] = useState('');
+    const [loyaltyAccounts, setLoyaltyAccounts] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -120,7 +130,7 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
     ? {
         title: 'À la carte', search: 'Rechercher un plat', all: 'Tout',
         eatIn: 'Sur place', takeAway: 'À emporter', specialOffer: 'Offre spéciale', badgeNew: 'Nouveau', badgeLimited: 'Offre limitée', minutes: 'min', kcal: 'kcal',
-        forYou: 'Pour toi', featured: 'Coup de cœur', badgeOffer: 'Offre', allergensLabel: 'Allergènes', prepLabel: 'Préparation',
+        forYou: 'Pour toi', featured: 'Coup de cœur', draftPreview: 'Suggestion · brouillon', menuExample: 'Suggestion · à confirmer', menuExamplesTitle: 'Quelques idées pour la carte', menuExamplesHint: 'Exemples indicatifs : les plats, disponibilités et prix sont à confirmer auprès du restaurant.', badgeOffer: 'Offre', allergensLabel: 'Allergènes', prepLabel: 'Préparation',
         currencyTitle: "Devise d'affichage", currencySearch: 'Rechercher une devise', originalCurrency: 'Originale', billedIn: 'Facturé en :',
         dishType: 'Type de plat', dishTypes: { popular: 'Populaire', new: 'Nouveau', discounted: 'En promo' }, price: 'Prix', calories: 'Calories', from: 'De', to: 'À',
         otherPreferences: 'Autres préférences', no: 'Sans', only: 'uniquement', categoriesTitle: 'Catégories', totalAmount: 'Montant total', ingredients: 'Ingrédients :',
@@ -142,14 +152,14 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         contactRequired: 'Indique ton nom, ton téléphone ou ton numéro de table.',
         orderSuccess: 'Commande envoyée au restaurant', orderNumber: 'Numéro', dismiss: 'Continuer',
         onlinePaymentStarted: 'Termine le paiement sécurisé. Le montant sera capturé après acceptation du restaurant.',
-        subtotal: 'Sous-total', total: 'Total estimé', noResults: 'Aucun plat dans cette section.',
+        subtotal: 'Sous-total', total: 'Total estimé', couponCode: 'Code promo', applyCoupon: 'Appliquer', couponApplied: 'Code appliqué', couponError: 'Code promotionnel invalide.', couponDiscount: 'Remise', loyaltyTitle: 'Points fidélité', loyaltyHint: '100 points = 1 unité · crédités après paiement complet.', usePoints: 'Points à utiliser', pointsAvailable: 'disponibles', pointsError: 'Solde de points insuffisant.', noResults: 'Aucun plat dans cette section.',
         emptyMenu: 'La carte sera bientôt disponible.', loadError: 'La carte est momentanément indisponible.',
         currencyMismatch: 'Conversion de devise indisponible pour le moment. Réessaie dans un instant.',
       }
     : {
         title: 'Menu', search: 'Search dishes', all: 'All',
         eatIn: 'Eat in', takeAway: 'Take away', specialOffer: 'Special offer', badgeNew: 'New', badgeLimited: 'Limited offer', minutes: 'min', kcal: 'kcal',
-        forYou: 'For you', featured: "Chef's pick", badgeOffer: 'Offer', allergensLabel: 'Allergens', prepLabel: 'Preparation',
+        forYou: 'For you', featured: "Chef's pick", draftPreview: 'Draft suggestion', menuExample: 'Suggestion · confirm details', menuExamplesTitle: 'Menu ideas', menuExamplesHint: 'Sample ideas only. Confirm dishes, availability, and prices with the restaurant.', badgeOffer: 'Offer', allergensLabel: 'Allergens', prepLabel: 'Preparation',
         currencyTitle: 'Display currency', currencySearch: 'Search currency', originalCurrency: 'Original', billedIn: 'Billed in:',
         dishType: 'Dish type', dishTypes: { popular: 'Popular', new: 'New', discounted: 'Discounted' }, price: 'Price', calories: 'Calories', from: 'From', to: 'To',
         otherPreferences: 'Other preferences', no: 'No', only: 'only', categoriesTitle: 'Categories', totalAmount: 'Total amount', ingredients: 'Ingredients:',
@@ -171,10 +181,22 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         contactRequired: 'Enter your name, phone number or table number.',
         orderSuccess: 'Order sent to the restaurant', orderNumber: 'Order', dismiss: 'Continue',
         onlinePaymentStarted: 'Complete secure checkout. Your payment will be captured after the restaurant accepts.',
-        subtotal: 'Subtotal', total: 'Estimated total', noResults: 'No dishes in this section.',
+        subtotal: 'Subtotal', total: 'Estimated total', couponCode: 'Promo code', applyCoupon: 'Apply', couponApplied: 'Code applied', couponError: 'Invalid promotion code.', couponDiscount: 'Discount', loyaltyTitle: 'Loyalty points', loyaltyHint: '100 points = 1 currency unit · credited after full payment.', usePoints: 'Points to use', pointsAvailable: 'available', pointsError: 'Not enough loyalty points.', noResults: 'No dishes in this section.',
         emptyMenu: 'The menu will be available soon.', loadError: 'The menu is temporarily unavailable.',
         currencyMismatch: 'Currency conversion is unavailable right now. Try again in a moment.',
       };
+
+  useEffect(() => {
+    let active = true;
+    if (isGuest || !companyId) {
+      setLoyaltyAccounts([]);
+      return () => { active = false; };
+    }
+    getMyLoyaltyPoints(companyId)
+      .then((result) => { if (active) setLoyaltyAccounts(result?.accounts || []); })
+      .catch(() => { if (active) setLoyaltyAccounts([]); });
+    return () => { active = false; };
+  }, [companyId, isGuest]);
 
   useEffect(() => {
     let active = true;
@@ -242,7 +264,8 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
 
   const openLocation = () => {
     if (!locationLabel) return;
-    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(locationLabel)}`).catch(() => {});
+    if (onOpenLocation) onOpenLocation();
+    else Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(locationLabel)}`).catch(() => {});
   };
 
   const categories = useMemo(() => [...new Set(items.map((item) => String(item.category || '').trim()).filter(Boolean))], [items]);
@@ -290,14 +313,24 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
   const toggleInList = (setter, value) => setter((current) => (current.includes(value) ? current.filter((entry) => entry !== value) : [...current, value]));
 
   const itemCount = cart.reduce((sum, line) => sum + line.quantity, 0);
+  useEffect(() => { setAppliedCoupon(null); setLoyaltyPointsInput(''); }, [cart]);
   const currency = cart[0]?.item.currency || 'XOF';
   const hasMixedCurrencies = cart.some((line) => line.item.currency !== currency);
   const subtotalMinor = cart.reduce((sum, line) => {
     const lineMinor = unitPrice(line.item, line.quantity) * line.quantity;
     return sum + (line.item.currency === currency ? lineMinor : (convertMinor(lineMinor, line.item.currency, currency, rates) ?? 0));
   }, 0);
-  const tipMinor = Math.round((subtotalMinor * tipRateBps) / 10000);
-  const totalMinor = subtotalMinor + tipMinor;
+  const couponDiscountMinor = appliedCoupon?.discountMinor || 0;
+  const loyaltyAccount = loyaltyAccounts.find((account) => account.currency === currency);
+  const loyaltyPointsAvailable = Number(loyaltyAccount?.pointsBalance || 0);
+  const loyaltyPointsRequested = Number(loyaltyPointsInput || 0);
+  const subtotalAfterCouponMinor = subtotalMinor - couponDiscountMinor;
+  const maxLoyaltyPoints = Math.max(0, Math.min(loyaltyPointsAvailable, Math.floor(Math.max(0, subtotalAfterCouponMinor - 1) * 100 / currencyScale(currency))));
+  const loyaltyPointsRedeemed = Math.min(loyaltyPointsRequested, maxLoyaltyPoints);
+  const loyaltyDiscountMinor = Math.floor((loyaltyPointsRedeemed * currencyScale(currency)) / 100);
+  const discountedSubtotalMinor = subtotalAfterCouponMinor - loyaltyDiscountMinor;
+  const tipMinor = Math.round((discountedSubtotalMinor * tipRateBps) / 10000);
+  const totalMinor = discountedSubtotalMinor + tipMinor;
 
   const addToCart = (item, note = '') => {
     if (item.isAvailable === false) return;
@@ -343,13 +376,38 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
     setCustomerName('');
     setCustomerPhone('');
     setTipRateBps(0);
+    setCouponCode('');
+    setAppliedCoupon(null);
+    setLoyaltyPointsInput('');
     setCheckoutError('');
+  };
+
+  const applyCoupon = async () => {
+    if (!couponCode.trim() || !Number.isSafeInteger(subtotalMinor) || subtotalMinor <= 0) {
+      setCheckoutError(copy.couponError);
+      return;
+    }
+    setCheckoutError('');
+    try {
+      setAppliedCoupon(await validatePromotionCoupon(companyId, {
+        code: couponCode.trim(),
+        subtotalMinor,
+        currency,
+      }));
+    } catch (couponError) {
+      setAppliedCoupon(null);
+      setCheckoutError(couponError?.response?.data?.error || copy.couponError);
+    }
   };
 
   const submitOrder = async () => {
     if (isSubmitting || !cart.length) return;
     if (!customerName.trim() && !customerPhone.trim() && (fulfillmentType === 'takeaway' || !tableNumber.trim())) {
       setCheckoutError(fulfillmentType === 'takeaway' ? copy.contactRequiredTakeaway : copy.contactRequired);
+      return;
+    }
+    if (loyaltyPointsRequested > loyaltyPointsAvailable || loyaltyPointsRequested > maxLoyaltyPoints || (loyaltyPointsRequested > 0 && !loyaltyDiscountMinor)) {
+      setCheckoutError(copy.pointsError);
       return;
     }
     setIsSubmitting(true);
@@ -361,9 +419,11 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         tableNumber: fulfillmentType === 'dine_in' ? tableNumber : '',
         fulfillmentType,
         tipRateBps,
+        couponCode: appliedCoupon?.code || '',
+        loyaltyPointsToRedeem: loyaltyPointsRedeemed,
         paymentMethod,
         ...(paymentMethod === 'stripe' && selectedSavedCardId ? { savedPaymentMethodId: selectedSavedCardId } : {}),
-        lines: cart.map(({ item, quantity, note }) => ({ productId: item._id, quantity, note: note || '' })),
+        lines: cart.map((line) => ({ productId: line.item._id, quantity: line.quantity })),
       });
       if (paymentMethod !== 'pay_at_venue') {
         if (order?.checkoutUrl) {
@@ -412,12 +472,19 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
   const promoItem = items.find((item) => item.isAvailable !== false && (item.badge === 'offer' || item.discountPercent > 0));
   const featuredItem = items.find((item) => item.isAvailable !== false && item.isFeatured);
   const offerItem = featuredItem || promoItem || [...items].filter((item) => item.isAvailable !== false).sort((a, b) => (b.likesCount || 0) - (a.likesCount || 0))[0];
+  const draftPreviewItem = !offerItem && starterMenuSuggestions.length ? starterMenuSuggestions[0] : null;
+  const offerPreview = offerItem || draftPreviewItem;
+  const offerImage = offerItem?.imageUrl || featuredFallbackImage || draftPreviewItem?.imageUrl;
 
   const renderItem = (item) => (
     <TouchableOpacity
       key={String(item._id)}
       style={[styles.dishCard, item.isAvailable === false && styles.dishUnavailable]}
-      onPress={() => item.isAvailable !== false && setSelectedItem(item)}
+      onPress={() => {
+        if (item.isAvailable === false) return;
+        if (!isGuest) recordProductView(item._id).catch(() => null);
+        setSelectedItem(item);
+      }}
       activeOpacity={item.isAvailable === false ? 1 : 0.88}
       accessibilityRole="button"
       accessibilityLabel={`${item.name}, ${money(unitPrice(item), item.currency)}`}
@@ -505,13 +572,23 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         ))}
       </View>
 
-      {offerItem ? (
-        <TouchableOpacity style={styles.offerBanner} activeOpacity={0.9} onPress={() => setSelectedItem(offerItem)}>
-          {offerItem.imageUrl ? <Image source={{ uri: offerItem.imageUrl }} style={styles.offerImage} /> : <Text style={styles.offerPlaceholder}>🍽️</Text>}
+      {offerPreview ? (
+        <TouchableOpacity
+          style={styles.offerBanner}
+          activeOpacity={0.9}
+          onPress={() => {
+            if (!offerItem) return;
+            if (!isGuest) recordProductView(offerItem._id).catch(() => null);
+            setSelectedItem(offerItem);
+          }}
+          disabled={!offerItem}
+          accessibilityRole={offerItem ? 'button' : undefined}
+        >
+          {offerImage ? <Image source={{ uri: offerImage }} style={styles.offerImage} /> : <Text style={styles.offerPlaceholder}>🍽️</Text>}
           <View style={styles.offerScrim} />
-          <View style={styles.offerBadge}><Text style={styles.dishBadgeText}>{offerItem === promoItem && !featuredItem ? copy.specialOffer : copy.featured}</Text></View>
-          <Text style={styles.offerTitle} numberOfLines={2}>{offerItem.name}</Text>
-          {offerItem.discountPercent > 0 ? <View style={styles.offerDiscount}><Text style={styles.dishBadgeText}>{offerItem.discountPercent}% off</Text></View> : null}
+          <View style={styles.offerBadge}><Text style={styles.dishBadgeText}>{draftPreviewItem ? (showStarterMenuSuggestions ? copy.draftPreview : copy.menuExample) : offerItem === promoItem && !featuredItem ? copy.specialOffer : copy.featured}</Text></View>
+          <Text style={styles.offerTitle} numberOfLines={2}>{offerPreview.name}</Text>
+          {offerItem?.discountPercent > 0 ? <View style={styles.offerDiscount}><Text style={styles.dishBadgeText}>{offerItem.discountPercent}% off</Text></View> : null}
         </TouchableOpacity>
       ) : null}
 
@@ -552,7 +629,46 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         </View>
       ) : null}
 
-      {error || !isLoading && !items.length ? <Text style={styles.stateText}>{error || copy.emptyMenu}</Text> : null}
+      {error ? <Text style={styles.stateText}>{error}</Text> : null}
+      {!error && !isLoading && !items.length ? (
+        <View style={styles.emptyMenuState}>
+          <Text style={styles.stateText}>{copy.emptyMenu}</Text>
+          {starterMenuSuggestions.length > 0 ? (
+            <View style={styles.starterMenuSection}>
+              <Text style={styles.starterMenuTitle}>{showStarterMenuSuggestions ? (isFrench ? 'Exemples à personnaliser' : 'Starter menu examples') : copy.menuExamplesTitle}</Text>
+              <Text style={styles.starterMenuHint}>
+                {showStarterMenuSuggestions
+                  ? (isFrench
+                    ? 'Ces idées sont privées et non publiées. Vérifie les recettes, allergènes et prix avant de les ajouter au menu.'
+                    : 'These ideas are private and unpublished. Review recipes, allergens, and prices before adding them to the menu.')
+                  : copy.menuExamplesHint}
+              </Text>
+              <View style={[styles.dishGrid, styles.starterMenuGrid]}>
+                {starterMenuSuggestions.map((item, index) => (
+                  <View key={`${item.name}-${index}`} style={styles.dishCard}>
+                    <View style={styles.dishImageWrap}>
+                      {item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.dishImage} /> : <Text style={styles.dishPlaceholder}>🍽️</Text>}
+                      <View style={[styles.dishBadge, styles.starterDraftBadge]}>
+                        <Text style={styles.dishBadgeText}>{showStarterMenuSuggestions ? copy.draftPreview : copy.menuExample}</Text>
+                      </View>
+                    </View>
+                    <View style={styles.dishCopy}>
+                      <Text style={styles.dishName} numberOfLines={2}>{item.name}</Text>
+                      <Text style={styles.starterMenuCategory} numberOfLines={1}>{item.category || (isFrench ? 'Suggestion' : 'Suggestion')}</Text>
+                      {item.description
+                        ? <Text style={styles.dishDescription} numberOfLines={2}>{item.description}</Text>
+                        : <View style={styles.dishDescription} />}
+                      <View style={styles.dishFooter}>
+                        <Text style={styles.starterMenuPrice}>{showStarterMenuSuggestions ? (isFrench ? 'Prix à configurer' : 'Price to set') : (isFrench ? 'Prix à confirmer' : 'Price to confirm')}</Text>
+                      </View>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       {isLoading ? <ActivityIndicator color={COLORS.pink} style={styles.loading} /> : null}
       {!isLoading && !error && items.length > 0 ? (
         <View style={styles.dishGrid}>
@@ -560,6 +676,8 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
           {!filteredItems.length ? <Text style={styles.stateText}>{copy.noResults}</Text> : null}
         </View>
       ) : null}
+
+      {activityFeed}
 
       {itemCount > 0 ? (
         <TouchableOpacity style={styles.cartBar} onPress={() => { setCartVisible(true); setCheckoutStep(false); }} accessibilityRole="button">
@@ -666,6 +784,20 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         selectedSavedCardId={selectedSavedCardId}
         setSelectedSavedCardId={setSelectedSavedCardId}
         itemCount={itemCount}
+        couponCode={couponCode}
+        setCouponCode={(value) => { setCouponCode(value.toUpperCase()); setAppliedCoupon(null); }}
+        applyCoupon={applyCoupon}
+        appliedCoupon={appliedCoupon}
+        couponDiscountLabel={money(couponDiscountMinor, currency)}
+          loyaltyAccounts={loyaltyAccount ? [loyaltyAccount] : []}
+          loyaltyTitle={copy.loyaltyTitle}
+          loyaltyHint={copy.loyaltyHint}
+          loyaltyPointsInput={loyaltyPointsInput}
+          setLoyaltyPointsInput={(value) => setLoyaltyPointsInput(value.replace(/[^0-9]/g, ''))}
+          loyaltyPointsAvailable={loyaltyPointsAvailable}
+          usePointsLabel={copy.usePoints}
+          pointsAvailableLabel={copy.pointsAvailable}
+          pointsDiscountLabel={money(loyaltyDiscountMinor, currency)}
         tipLabel={money(tipMinor, currency)}
         waitingLabel={waitingMinutes ? `${waitingMinutes} ${copy.minutes}` : ''}
         totalLabel={money(totalMinor, currency)}
@@ -779,6 +911,14 @@ const createStyles = (COLORS) => StyleSheet.create({
   addDishButton: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.pink },
   addDishText: { color: '#FFFFFF', fontSize: 18, lineHeight: 21, fontWeight: '700' },
   stateText: { color: COLORS.muted, textAlign: 'center', fontSize: 12, lineHeight: 18, paddingVertical: 17 },
+  emptyMenuState: { gap: 4, paddingBottom: 8 },
+  starterMenuSection: { marginTop: 10, gap: 8 },
+  starterMenuTitle: { color: COLORS.text, fontSize: 15, fontWeight: '800' },
+  starterMenuHint: { color: COLORS.muted, fontSize: 10, lineHeight: 15 },
+  starterMenuGrid: { marginTop: 3 },
+  starterDraftBadge: { left: 8, right: undefined, maxWidth: '90%' },
+  starterMenuCategory: { color: COLORS.pinkSoft, fontSize: 10, fontWeight: '700', marginTop: 3 },
+  starterMenuPrice: { color: COLORS.amber, fontSize: 11, fontWeight: '800' },
   emptyCartText: { color: COLORS.muted, textAlign: 'center', fontSize: 13, lineHeight: 19, paddingVertical: 8 },
   loading: { marginVertical: 24 },
   cartBar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 12, paddingHorizontal: 12, borderRadius: 9, backgroundColor: COLORS.pink },

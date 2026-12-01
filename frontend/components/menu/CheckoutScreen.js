@@ -10,6 +10,10 @@ export default function CheckoutScreen({
   fulfillmentType, tableNumber, setTableNumber,
   customerName, setCustomerName, customerPhone, setCustomerPhone,
   tipRateBps, setTipRateBps,
+  couponCode, setCouponCode, applyCoupon, appliedCoupon, couponDiscountLabel,
+  loyaltyAccounts = [], loyaltyTitle, loyaltyHint,
+  loyaltyPointsInput = '', setLoyaltyPointsInput, loyaltyPointsAvailable = 0,
+  usePointsLabel, pointsAvailableLabel, pointsDiscountLabel,
   paymentMethod, onPickMode, onlineAvailable, onlineMethods, onPickMethod, onlineNote,
   isGuest, savedCards, savedCardsLoading, selectedSavedCardId, setSelectedSavedCardId,
   itemCount, tipLabel, waitingLabel, totalLabel, billedNote, error, isSubmitting, onSubmit,
@@ -51,6 +55,13 @@ export default function CheckoutScreen({
         {missingContact ? <Text style={styles.inlineError}>{error}</Text> : null}
         <TextInput value={customerName} onChangeText={setCustomerName} placeholder={copy.name} placeholderTextColor={COLORS.muted} style={inputStyle} />
         <TextInput value={customerPhone} onChangeText={setCustomerPhone} placeholder={copy.phone} placeholderTextColor={COLORS.muted} keyboardType="phone-pad" style={inputStyle} />
+
+        <Text style={styles.title}>{copy.couponCode}</Text>
+        <View style={styles.couponRow}>
+          <TextInput value={couponCode} onChangeText={setCouponCode} placeholder={copy.couponCode} placeholderTextColor={COLORS.muted} autoCapitalize="characters" style={styles.couponInput} />
+          <TouchableOpacity style={styles.couponButton} onPress={applyCoupon} accessibilityRole="button"><Text style={styles.couponButtonText}>{copy.applyCoupon}</Text></TouchableOpacity>
+        </View>
+        {appliedCoupon ? <Text style={styles.couponApplied}>{copy.couponApplied} · −{couponDiscountLabel}</Text> : null}
 
         <Text style={styles.title}>{copy.tip}</Text>
         <View style={styles.tips}>
@@ -99,7 +110,20 @@ export default function CheckoutScreen({
 
         <Text style={styles.title}>{copy.details}</Text>
         <View style={styles.detailRow}><Text style={styles.detailLabel}>{copy.itemsCount(itemCount)}</Text></View>
+        {appliedCoupon ? <View style={styles.detailRow}><Text style={styles.discountLabel}>{copy.couponDiscount}</Text><Text style={styles.discountLabel}>−{couponDiscountLabel}</Text></View> : null}
+        {loyaltyPointsInput && Number(loyaltyPointsInput) > 0 ? <View style={styles.detailRow}><Text style={styles.discountLabel}>{usePointsLabel}</Text><Text style={styles.discountLabel}>−{pointsDiscountLabel}</Text></View> : null}
         <View style={styles.detailRow}><Text style={styles.detailLabel}>{copy.tipAmount}</Text><Text style={styles.detailValue}>{tipLabel}</Text></View>
+        {loyaltyAccounts.length ? (
+          <View style={styles.loyaltyBox}>
+            <Text style={styles.loyaltyTitle}>{loyaltyTitle}</Text>
+            <Text style={styles.loyaltyPoints}>{loyaltyPointsAvailable} pts {pointsAvailableLabel} · {loyaltyAccounts[0]?.currency}</Text>
+            <Text style={styles.loyaltyHint}>{loyaltyHint}</Text>
+            <View style={styles.pointsInputRow}>
+              <Text style={styles.detailLabel}>{usePointsLabel}</Text>
+              <TextInput value={loyaltyPointsInput} onChangeText={setLoyaltyPointsInput} placeholder="0" placeholderTextColor={COLORS.muted} keyboardType="number-pad" style={styles.pointsInput} />
+            </View>
+          </View>
+        ) : null}
         {waitingLabel ? <View style={styles.detailRow}><Text style={styles.detailLabel}>{copy.waitingTime}</Text><Text style={styles.detailValue}>{waitingLabel}</Text></View> : null}
       </ScrollView>
     </ScreenModal>
@@ -111,6 +135,11 @@ const createStyles = (COLORS) => StyleSheet.create({
   clear: { color: COLORS.pink, fontSize: 14, fontWeight: '700' },
   title: { color: COLORS.text, fontSize: 16, fontWeight: '800', marginTop: 18, marginBottom: 10 },
   input: { minHeight: 46, paddingHorizontal: 14, marginBottom: 8, borderRadius: 12, backgroundColor: COLORS.surfaceRaised, color: COLORS.text, fontSize: 14 },
+  couponRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  couponInput: { flex: 1, minHeight: 44, paddingHorizontal: 14, borderRadius: 12, backgroundColor: COLORS.surfaceRaised, color: COLORS.text, fontSize: 14 },
+  couponButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: COLORS.surfaceRaised, borderWidth: 1, borderColor: COLORS.border },
+  couponButtonText: { color: COLORS.pink, fontSize: 12, fontWeight: '800' },
+  couponApplied: { color: COLORS.green, fontSize: 12, fontWeight: '700', marginTop: 6 },
   inputInvalid: { borderWidth: 1, borderColor: '#EF476F' },
   inlineError: { color: '#FF9AAA', fontSize: 12, marginBottom: 8 },
   tips: { flexDirection: 'row', gap: 8 },
@@ -132,6 +161,13 @@ const createStyles = (COLORS) => StyleSheet.create({
   detailRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
   detailLabel: { color: COLORS.muted, fontSize: 13 },
   detailValue: { color: COLORS.text, fontSize: 13, fontWeight: '700' },
+  discountLabel: { color: COLORS.green, fontSize: 13, fontWeight: '700' },
+    loyaltyBox: { marginTop: 12, padding: 11, borderRadius: 9, backgroundColor: COLORS.surfaceRaised },
+    loyaltyTitle: { color: COLORS.text, fontSize: 12, fontWeight: '800' },
+    loyaltyPoints: { color: COLORS.green, fontSize: 13, fontWeight: '800', marginTop: 4 },
+    loyaltyHint: { color: COLORS.muted, fontSize: 10, marginTop: 3 },
+    pointsInputRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 7 },
+    pointsInput: { width: 82, minHeight: 38, paddingHorizontal: 10, borderRadius: 8, backgroundColor: COLORS.surface, color: COLORS.text, textAlign: 'center' },
   error: { color: '#FF9AAA', fontSize: 12, marginBottom: 8 },
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   totalLabel: { color: COLORS.text, fontSize: 16, fontWeight: '800' },

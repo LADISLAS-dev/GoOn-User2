@@ -1,13 +1,17 @@
 import { useEffect, useState, useRef } from 'react'
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth'
+import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import {
-  Activity, AlertTriangle, Bell, Building2, Check,
-  ChevronDown, CircleDashed, Clock3, CreditCard, FileText, Headset, LayoutDashboard,
-  LockKeyhole, LogOut, Package, RefreshCw, Search, Send, ShieldCheck, ShoppingBag,
-  SlidersHorizontal, UserCog, Users, X, ArrowUpRight,
+  Activity, AlertTriangle, BatteryFull, Bell, Building2, CalendarDays, Check,
+  ChevronDown, ChevronLeft, ChevronRight, CircleDashed, Clock3, CreditCard, FileText, Headset, Heart, Home, LayoutDashboard,
+  Eye, LockKeyhole, LogOut, MapPin, MessageCircle, Package, RefreshCw, Search, Send, ShieldCheck, ShoppingBag, SlidersHorizontal,
+  UserCog, UserRound, Users, Wifi, X, ArrowUpRight, Plus, Copy, KeyRound, Save, Paperclip, ShoppingCart,
 } from 'lucide-react'
-import { apiRequest, queryString } from './api'
+import { API_BASE, apiRequest, queryString, uploadAttachment } from './api'
 import { auth, firebaseConfigured } from './firebase'
+import { BUSINESS_EXPERIENCE_SECTION_LABELS } from '../../frontend/utils/businessExperienceLayouts.js'
+import { getCompanyCategoryVisual } from '../../frontend/utils/companyCategoryVisual.js'
+import { getProductCatalogCategoryId } from '../../frontend/utils/businessTypes.js'
+import { formatVehicleRentalPrice, getVehicleRentalCardImage, getVehicleRentalKind, getVehicleRentalVocabulary, isVehicleRentalCompany } from '../../frontend/utils/vehicleRentalPresentation.js'
 import './App.css'
 
 const previewMode = import.meta.env.VITE_PREVIEW_AUTH === 'true'
@@ -25,18 +29,24 @@ const navigation = [
   { id: 'catalog', label: 'Catalog', icon: Package, available: true },
   { id: 'support', label: 'Support', icon: Headset, available: true },
   { id: 'audit', label: 'Audit log', icon: FileText, available: true },
-  { id: 'users', label: 'User accounts', icon: Users, available: false },
-  { id: 'orders', label: 'Orders', icon: ShoppingBag, available: false },
-  { id: 'subscriptions', label: 'Subscriptions', icon: Activity, available: false },
-  { id: 'moderation', label: 'Moderation', icon: ShieldCheck, available: false },
+  { id: 'users', label: 'User accounts', icon: Users, available: true },
+  { id: 'orders', label: 'Orders', icon: ShoppingBag, available: true },
+  { id: 'subscriptions', label: 'Subscriptions', icon: Activity, available: true },
+  { id: 'moderation', label: 'Moderation', icon: ShieldCheck, available: true },
+  { id: 'communications', label: 'Email & Push', icon: Send, available: true },
   { id: 'admins', label: 'Admin team', icon: UserCog, available: true },
 ]
 
 const unavailableDetails = {
-  users: ['User accounts', 'The current API exposes only a total user count, not a user management list or suspension actions.'],
-  orders: ['Orders', 'No platform order management or refund API is available in the current backend.'],
-  subscriptions: ['Subscriptions', 'No admin API is available to view, change or cancel company subscriptions.'],
-  moderation: ['Moderation', 'Users can create reports, but no admin moderation queue is available yet.'],
+}
+
+function readStoredTimestamp(key) {
+  try { return Number(window.localStorage.getItem(key)) || 0 } catch { return 0 }
+}
+
+function writeStoredValue(key, value) {
+  try { window.localStorage.setItem(key, value) } catch { return false }
+  return true
 }
 
 function App() {
@@ -45,10 +55,21 @@ function App() {
   const [access, setAccess] = useState(previewMode ? 'allowed' : firebaseConfigured ? 'checking' : 'signed-out')
   const [accessError, setAccessError] = useState('')
   const [section, setSection] = useState('overview')
+  const [businessNavigationId, setBusinessNavigationId] = useState('')
+  const [businessVerificationNavigation, setBusinessVerificationNavigation] = useState('')
+  const [supportPriorityNavigation, setSupportPriorityNavigation] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loginError, setLoginError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
+  const [notifications, setNotifications] = useState([])
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [notificationReadAt, setNotificationReadAt] = useState(0)
+  const [notificationError, setNotificationError] = useState('')
+  const [supportTicketId, setSupportTicketId] = useState('')
+  const [supportTicketNavigation, setSupportTicketNavigation] = useState(0)
+  const pageContentRef = useRef(null)
 
   useEffect(() => {
     if (previewMode || !auth) return undefined
@@ -77,6 +98,39 @@ function App() {
     return () => { active = false }
   }, [user])
 
+  useEffect(() => {
+    if (!user || access !== 'allowed' || previewMode) return undefined
+
+    let active = true
+    const readKey = `goon-admin-notifications-read:${user.uid}`
+    async function loadNotifications() {
+      try {
+        const token = await tokenFor(user)
+        const result = await apiRequest('/admin/notifications', { token })
+        if (!active) return
+
+        const nextNotifications = Array.isArray(result.data) ? result.data : []
+        const latestAt = nextNotifications.reduce((latest, item) => Math.max(latest, Date.parse(item.createdAt) || 0), 0)
+        const storedReadAt = readStoredTimestamp(readKey)
+        const readAt = storedReadAt || latestAt || Date.now()
+
+        writeStoredValue(readKey, String(readAt))
+        setNotifications(nextNotifications)
+        setNotificationReadAt(readAt)
+        setNotificationError('')
+      } catch (error) {
+        if (active) setNotificationError(error.message)
+      }
+    }
+
+    loadNotifications()
+    const interval = window.setInterval(loadNotifications, 30000)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [user, access, notificationsOpen])
+
   async function handleLogin(event) {
     event.preventDefault()
     if (!auth) return
@@ -96,6 +150,8 @@ function App() {
     setSection('overview')
   }
 
+  const unreadNotificationCount = notifications.filter((item) => isNotificationUnread(item, notificationReadAt)).length
+
   if (!authReady || access === 'checking') return <Splash label="Verifying secure access" />
   if (!firebaseConfigured) return <LoginScreen email={email} setEmail={setEmail} password={password} setPassword={setPassword} onSubmit={handleLogin} error="Configure the Firebase variables in admin-web/.env.local to enable sign-in." busy={busy} />
   if (!user) return <LoginScreen email={email} setEmail={setEmail} password={password} setPassword={setPassword} onSubmit={handleLogin} error={loginError} busy={busy} />
@@ -109,7 +165,10 @@ function App() {
           <span className="brand-mark"><img src="/goon-logo.png" alt="GoOn" /></span>
           <span className="brand-copy"><strong>goon</strong><small>CONTROL ROOM</small></span>
         </a>
-        <div className="workspace-switch"><span className="workspace-dot" /><span><b>GoOn Platform</b><small>Production operations</small></span><ChevronDown size={15} /></div>
+        <div className="workspace-control" onKeyDown={(event) => { if (event.key === 'Escape') setWorkspaceMenuOpen(false) }}>
+          <button type="button" className="workspace-switch" aria-expanded={workspaceMenuOpen} aria-controls="workspace-menu" onClick={() => setWorkspaceMenuOpen((open) => !open)}><span className="workspace-dot" /><span><b>GoOn Platform</b><small>Production operations</small></span><ChevronDown size={15} /></button>
+          {workspaceMenuOpen && <div className="workspace-menu" id="workspace-menu" role="group" aria-label="Espace actif"><span className="workspace-menu-label">Espace actif</span><div className="workspace-menu-current"><span className="workspace-dot" /><span><b>GoOn Platform</b><small>Production operations</small></span><Check size={14} /></div><p>Aucun autre espace disponible</p></div>}
+        </div>
         <div className="nav-caption">PLATFORM</div>
         <nav className="main-nav" aria-label="Primary navigation">
           {navigation.map((item) => {
@@ -132,16 +191,52 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumbs"><span>GoOn</span><span className="crumb-slash">/</span><b>{navigation.find((item) => item.id === section)?.label}</b></div>
-          <div className="topbar-actions"><span className="live-indicator">{previewMode ? 'Preview mode' : <><i /> API connected</>}</span><button className="icon-button" title="Notifications" aria-label="Notifications"><Bell size={18} /><i className="notification-dot" /></button>
+          <div className="topbar-actions"><span className="live-indicator">{previewMode ? 'Preview mode' : <><i /> API connected</>}</span><div className="notification-control" onKeyDown={(event) => { if (event.key === 'Escape') setNotificationsOpen(false) }}>
+            <button type="button" className="icon-button" title="Notifications" aria-label={unreadNotificationCount ? `Notifications, ${unreadNotificationCount} non lues` : 'Notifications'} aria-expanded={notificationsOpen} aria-controls="notification-menu" onClick={() => {
+              const opening = !notificationsOpen
+              if (opening) {
+                const latestAt = notifications.reduce((latest, item) => Math.max(latest, Date.parse(item.createdAt) || 0), notificationReadAt)
+                setNotificationReadAt(latestAt)
+                writeStoredValue(`goon-admin-notifications-read:${user.uid}`, String(latestAt))
+              }
+              setNotificationsOpen(opening)
+            }}><Bell size={18} />{unreadNotificationCount > 0 && <span className="notification-badge">{unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}</span>}</button>
+            {notificationsOpen && <div className="notification-menu" id="notification-menu" role="dialog" aria-label="Notifications">
+              <div className="notification-menu-head"><b>Activité récente</b><span>{notifications.length} événements</span></div>
+              {notificationError && <p className="notification-error">Impossible de charger les notifications.</p>}
+              {notifications.length ? <div className="notification-list">{notifications.map((item) => {
+                const unread = isNotificationUnread(item, notificationReadAt)
+                return <button type="button" className={`notification-item ${unread ? 'unread' : ''}`} key={item._id} aria-label={item.ticketId ? `Ouvrir la demande ${item.subject}` : `Ouvrir l’activité ${describeActivity(item)}`} onClick={() => {
+                  setNotificationsOpen(false)
+                  if (item.ticketId) {
+                    setSupportTicketId(item.ticketId)
+                    setSupportTicketNavigation((value) => value + 1)
+                    setSection('support')
+                  } else {
+                    setSection('audit')
+                  }
+                }}>
+                  <span className="notification-item-mark" />
+                  <div><div className="notification-item-head"><b>{item.actorId?.name || item.actorId?.email || 'Utilisateur GoOn'}</b>{unread && <span className="notification-new">Nouveau</span>}</div><p>{describeActivity(item)}{item.subject ? ` : ${item.subject}` : ''}</p><time>{relativeTime(item.createdAt)}</time></div>
+                </button>
+              })}</div> : <div className="notification-empty">Aucune activité récente.</div>}
+              <button type="button" className="notification-view-all" onClick={() => { setNotificationsOpen(false); setSection('audit') }}>Voir le journal d’activité</button>
+            </div>}
+          </div>
           <div className="top-avatar">{(user.displayName || user.email || 'A').slice(0, 1).toUpperCase()}</div></div>
         </header>
-        <div className="page-content">
-          {section === 'overview' && <OverviewPage tokenUser={user} />}
-          {section === 'businesses' && <BusinessesPage tokenUser={user} />}
+        <div className="page-content" ref={pageContentRef}>
+          {section === 'overview' && <OverviewPage tokenUser={user} onReviewBusinesses={() => { setBusinessVerificationNavigation('unverified'); setSection('businesses') }} onReviewModeration={() => setSection('moderation')} onReviewSupport={() => { setSupportPriorityNavigation('urgent'); setSection('support') }} />}
+          {section === 'businesses' && <BusinessesPage tokenUser={user} initialCompanyId={businessNavigationId} initialVerificationFilter={businessVerificationNavigation} />}
+          {section === 'orders' && <OrdersPage tokenUser={user} />}
+          {section === 'subscriptions' && <SubscriptionsPage tokenUser={user} />}
           {section === 'payments' && <PaymentsPage tokenUser={user} />}
           {section === 'catalog' && <CatalogPage tokenUser={user} />}
-          {section === 'support' && <SupportPage tokenUser={user} />}
+          {section === 'support' && <SupportPage key={supportTicketNavigation} tokenUser={user} initialTicketId={supportTicketId} initialPriority={supportPriorityNavigation} />}
           {section === 'audit' && <AuditPage tokenUser={user} />}
+          {section === 'users' && <UsersPage tokenUser={user} onOpenBusiness={(companyId) => { setBusinessNavigationId(companyId); setSection('businesses') }} />}
+          {section === 'moderation' && <ModerationPage tokenUser={user} />}
+          {section === 'communications' && <CommunicationsPage tokenUser={user} />}
           {section === 'admins' && <AdminsPage tokenUser={user} />}
           {unavailableDetails[section] && <UnavailablePage title={unavailableDetails[section][0]} description={unavailableDetails[section][1]} />}
         </div>
@@ -156,13 +251,14 @@ function Splash({ label }) {
 }
 
 function LoginScreen({ email, setEmail, password, setPassword, onSubmit, error, busy }) {
-  return <main className="auth-screen"><div className="auth-orbit orbit-one" /><div className="auth-orbit orbit-two" />
+  return <main className="auth-screen">
     <div className="auth-brand"><span className="brand-mark"><img src="/goon-logo.png" alt="GoOn" /></span><span className="brand-copy"><strong>goon</strong><small>CONTROL ROOM</small></span></div>
-    <section className="login-panel"><div className="login-kicker"><LockKeyhole size={15} /> SECURE SPACE</div><h1>Operations<br /><em>console.</em></h1><p className="login-lede">Access restricted to the GoOn administration team.</p>
+    <section className="auth-intro"><div className="login-kicker"><LockKeyhole size={15} /> SECURE OPERATIONS</div><h1>Operations<br /><em>console.</em></h1><p className="login-lede">A clear view of GoOn, with the controls to keep the platform running.</p><div className="auth-intro-meta"><span>GOON PLATFORM</span><span>RESTRICTED ACCESS</span></div></section>
+    <section className="login-panel"><div className="login-panel-heading"><span>ADMINISTRATOR ACCESS</span><h2>Sign in</h2><p>Use your authorized GoOn administrator account.</p></div>
       <form onSubmit={onSubmit} className="login-form"><label>Email address<input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="admin@goon.app" required /></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="••••••••••••" required /></label>
-        {error && <div className="form-error"><AlertTriangle size={16} /><span>{error}</span></div>}
+        {error && <div className="form-error" role="alert"><AlertTriangle size={16} /><span>{error}</span></div>}
         <button className="primary-button login-submit" disabled={busy || !firebaseConfigured}>{busy ? 'Signing in…' : 'Sign in'}<ArrowUpRight size={17} /></button>
-      </form><div className="login-foot"><ShieldCheck size={15} /> Firebase authentication · Server-side authorization</div>
+      </form><div className="login-foot"><ShieldCheck size={15} /><span>Firebase authentication</span><i /><span>Server-side authorization</span></div>
     </section><div className="auth-bottom">GOON · OPERATIONS CONSOLE <span>v1.0</span></div>
   </main>
 }
@@ -186,14 +282,16 @@ function MetricCard({ label, value, note, icon: Icon, tone }) {
   return <article className="metric-card"><div className={`metric-icon ${tone}`}><Icon size={18} /></div><span className="metric-label">{label}</span><strong className="metric-value">{value ?? '—'}</strong><span className="metric-note">{note}</span></article>
 }
 
-function OverviewPage({ tokenUser }) {
+function OverviewPage({ tokenUser, onReviewBusinesses, onReviewModeration, onReviewSupport }) {
   const [data, setData] = useState(null)
   const [events, setEvents] = useState([])
   const [support, setSupport] = useState(null)
   const [error, setError] = useState('')
   const [revision, reload] = useReload()
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!previewMode)
+  const [attentionSelection, setAttentionSelection] = useState('businesses')
   useEffect(() => {
+    if (previewMode) return undefined
     let active = true
     tokenFor(tokenUser).then((token) => Promise.all([
       apiRequest('/admin/overview', { token }),
@@ -210,6 +308,13 @@ function OverviewPage({ tokenUser }) {
     return () => { active = false }
   }, [tokenUser, revision])
   const totals = data?.totals || {}
+  const attentionTotal = Number(totals.unverifiedCompanies || 0) + Number(totals.pendingReports || 0) + Number(support?.urgent || 0)
+  const attentionOptions = [
+    { id: 'businesses', label: 'Boutiques à vérifier', description: 'Revoir les dossiers non vérifiés.', count: totals.unverifiedCompanies || 0, icon: Building2, tone: 'amber', onOpen: onReviewBusinesses },
+    { id: 'moderation', label: 'Signalements en attente', description: 'Examiner les contenus signalés.', count: totals.pendingReports || 0, icon: ShieldCheck, tone: 'coral', onOpen: onReviewModeration },
+    { id: 'support', label: 'Demandes urgentes', description: 'Intervenir dans la file Support.', count: support?.urgent || 0, icon: Headset, tone: 'red', onOpen: onReviewSupport },
+  ]
+  const selectedAttention = attentionOptions.find((option) => option.id === attentionSelection) || attentionOptions[0]
   return <>
     <PageHeading eyebrow="PLATFORM MONITORING" title="Overview" description="GoOn operational indicators at a glance." action={<button className="secondary-button" onClick={reload}><RefreshCw size={15} /> Refresh</button>} />
     {error && !previewMode && <ErrorBanner message={error} onRetry={reload} />}
@@ -219,6 +324,14 @@ function OverviewPage({ tokenUser }) {
       <MetricCard label="Appointments" value={previewMode ? '—' : (loading ? '…' : number(totals.appointments))} note="Platform total" icon={Clock3} tone="coral" />
       <MetricCard label="Customers" value={previewMode ? '—' : (loading ? '…' : number(totals.customers))} note="Registered by businesses" icon={ShoppingBag} tone="yellow" />
     </div>
+    <section className="attention-panel" aria-labelledby="attention-heading">
+      <div className="attention-panel-heading"><div><span className="eyebrow">PRIORITÉS</span><h2 id="attention-heading">À traiter</h2></div><span>{previewMode || loading ? '—' : number(attentionTotal)} en attente</span></div>
+      <div className="attention-selection">
+        <label className="attention-select"><span>Choisir une file</span><select value={attentionSelection} onChange={(event) => setAttentionSelection(event.target.value)}>{attentionOptions.map((option) => <option key={option.id} value={option.id}>{option.label} · {previewMode ? '—' : loading ? '…' : number(option.count)}</option>)}</select></label>
+        <div className="attention-selected-row"><span className={`attention-icon ${selectedAttention.tone}`}><selectedAttention.icon size={16} /></span><span className="attention-copy"><b>{selectedAttention.label}</b><small>{selectedAttention.description}</small></span><strong>{previewMode ? '—' : loading ? '…' : number(selectedAttention.count)}</strong><button type="button" className="secondary-button" onClick={selectedAttention.onOpen} disabled={previewMode || loading || !selectedAttention.count}>Ouvrir la file <ArrowUpRight size={14} /></button></div>
+      </div>
+      {!previewMode && !loading && !attentionTotal && <p className="attention-clear"><Check size={14} /> Aucune action prioritaire en attente.</p>}
+    </section>
     <div className="overview-grid">
       <section className="panel distribution-panel"><div className="panel-heading"><div><span className="eyebrow">DISTRIBUTION</span><h2>Businesses by activity</h2></div><span className="panel-meta">{data?.companiesByType?.length || 0} categories</span></div>
         {loading ? <LoadingLine /> : data?.companiesByType?.length ? <div className="distribution-list">{data.companiesByType.map((item, index) => {
@@ -240,32 +353,1372 @@ function OverviewPage({ tokenUser }) {
   </>
 }
 
-function BusinessesPage({ tokenUser }) {
+function SubscriptionsPage({ tokenUser }) {
   const [items, setItems] = useState([])
+  const [status, setStatus] = useState('')
   const [search, setSearch] = useState('')
-  const [query, setQuery] = useState('')
-  const [pagination, setPagination] = useState(null)
+  const [actionReason, setActionReason] = useState('')
+  const [actionBusyId, setActionBusyId] = useState('')
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(!previewMode)
   const [revision, reload] = useReload()
+
   useEffect(() => {
+    if (previewMode) return undefined
     let active = true
-    tokenFor(tokenUser).then((token) => apiRequest(`/admin/businesses${queryString({ q: query, page: 1, limit: 25 })}`, { token }))
-      .then((result) => { if (active) { setItems(result.data || []); setPagination(result.pagination); setError('') } })
+    tokenUser.getIdToken().then((token) => apiRequest('/admin/subscriptions', { token }))
+      .then((result) => { if (active) { setItems(result.data || []); setError('') } })
       .catch((loadError) => { if (active) setError(loadError.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [tokenUser, query, revision])
-  function submitSearch(event) { event.preventDefault(); setQuery(search.trim()) }
+  }, [tokenUser, revision])
+
+  const query = search.trim().toLowerCase()
+  const visibleItems = items.filter((item) => (!status || item.status === status)
+    && (!query || [item.displayName, item.accountName, item.plan, item.targetType].some((value) => String(value || '').toLowerCase().includes(query))))
+  const activeCount = items.filter((item) => ['active', 'trialing'].includes(item.status)).length
+  const endingCount = items.filter((item) => item.cancelAtPeriodEnd).length
+  const stripeCount = items.filter((item) => item.stripeManaged).length
+
+  async function changeSubscription(item) {
+    const reason = actionReason.trim()
+    if (!item.stripeManaged || !['active', 'trialing'].includes(item.status) || reason.length < 8 || actionBusyId) return
+    const action = item.cancelAtPeriodEnd ? 'resume' : 'cancel'
+    const actionLabel = action === 'cancel' ? 'schedule cancellation at period end for' : 'resume billing for'
+    if (!window.confirm(`Confirm ${actionLabel} ${item.displayName}? This change will be logged.`)) return
+    setActionBusyId(item.targetId)
+    setError('')
+    setNotice('')
+    let sessionId = ''
+    try {
+      const token = await tokenUser.getIdToken()
+      const session = await apiRequest('/admin/assistance-sessions', {
+        token,
+        method: 'POST',
+        body: { targetType: item.targetType, targetId: item.targetId, reason },
+      })
+      sessionId = session.data?.id || ''
+      const result = await apiRequest(`/admin/subscriptions/${item.targetType}/${item.targetId}/${action}`, {
+        token,
+        method: 'PATCH',
+        assistanceSessionId: sessionId,
+      })
+      setItems((current) => current.map((entry) => entry.targetId === item.targetId && entry.targetType === item.targetType
+        ? { ...entry, ...result.data }
+        : entry))
+      setNotice(action === 'cancel' ? 'Cancellation scheduled at period end.' : 'Subscription billing resumed.')
+    } catch (actionError) {
+      setError(actionError.message)
+    } finally {
+      if (sessionId) {
+        try {
+          const token = await tokenUser.getIdToken()
+          await apiRequest(`/admin/assistance-sessions/${sessionId}`, { token, method: 'DELETE' })
+        } catch (cleanupError) {
+          setError((current) => current || cleanupError.message)
+        }
+      }
+      setActionBusyId('')
+    }
+  }
+
   return <>
-    <PageHeading eyebrow="PARTNER NETWORK" title="Businesses" description="Search and review businesses registered on the platform." action={<button className="secondary-button" onClick={reload}><RefreshCw size={15} /> Refresh</button>} />
-    <section className="panel table-panel"><div className="table-toolbar"><div className="table-count"><strong>{loading ? '—' : number(pagination?.total)}</strong> businesses</div><form className="search-form" onSubmit={submitSearch}><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search for a business" /><button aria-label="Search"><ArrowUpRight size={15} /></button></form></div>
+    <PageHeading eyebrow="REVENUE OPERATIONS" title="Subscriptions" description="Review account and business plans, billing state, and renewal dates." action={<button className="secondary-button" onClick={reload} disabled={loading}><RefreshCw size={15} /> Actualiser</button>} />
+    <div className="metrics-grid">
+      <MetricCard label="Total subscriptions" value={previewMode ? '—' : loading ? '…' : number(items.length)} note="Business and account plans" icon={Activity} tone="blue" />
+      <MetricCard label="Active or trialing" value={previewMode ? '—' : loading ? '…' : number(activeCount)} note="Currently in service" icon={Check} tone="mint" />
+      <MetricCard label="Ending at period end" value={previewMode ? '—' : loading ? '…' : number(endingCount)} note="Cancellation scheduled" icon={Clock3} tone="coral" />
+      <MetricCard label="Stripe managed" value={previewMode ? '—' : loading ? '…' : number(stripeCount)} note="Provider-managed plans" icon={CreditCard} tone="yellow" />
+    </div>
+    <section className="panel table-panel">
+      <div className="table-toolbar"><div className="table-count"><strong>{previewMode ? '—' : number(visibleItems.length)}</strong> subscriptions</div><div className="module-filters"><label className="module-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search account or plan" /></label><select aria-label="Filter by status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="trialing">Trialing</option><option value="past_due">Past due</option><option value="cancelled">Cancelled</option></select></div></div>
+      {error && !previewMode && <ErrorBanner message={error} onRetry={reload} />}
+      {notice && <div className="success-notice" role="status">{notice}</div>}
+      {previewMode ? <EmptyState title="Preview without data" text="Connect the admin API to review subscriptions." /> : <><label className="subscription-reason">Reason required for a subscription change<input value={actionReason} onChange={(event) => setActionReason(event.target.value)} minLength="8" maxLength="500" placeholder="Explain the requested change" /></label><div className="table-scroll"><table><thead><tr><th>ACCOUNT</th><th>PLAN</th><th>STATUS</th><th>BILLING</th><th>RENEWAL</th><th>PROVIDER</th><th>ACTION</th></tr></thead><tbody>
+        {visibleItems.map((item) => <tr key={`${item.targetType}-${item.targetId}`}><td><div className="module-primary-cell"><b>{item.displayName}</b><small>{item.targetType === 'company' ? 'Business' : 'Account'} · {item.accountName}</small></div></td><td><span className="type-label">{humanize(item.plan)}</span></td><td><StatusTag value={item.cancelAtPeriodEnd ? 'ending' : item.status} /></td><td>{humanize(item.billingCycle || '—')}</td><td>{shortDate(item.currentPeriodEnd || item.trialEndsAt)}</td><td>{item.stripeManaged ? <span className="status-tag good">Stripe</span> : <span className="status-tag">Manual</span>}</td><td>{item.stripeManaged && ['active', 'trialing'].includes(item.status) ? <button className="secondary-button" disabled={actionReason.trim().length < 8 || Boolean(actionBusyId)} onClick={() => changeSubscription(item)}>{actionBusyId === item.targetId ? 'Saving…' : item.cancelAtPeriodEnd ? 'Resume' : 'Cancel at period end'}</button> : <span className="table-subtle">No provider action</span>}</td></tr>)}
+        {loading && <tr><td colSpan="7"><LoadingLine /></td></tr>}
+        {!loading && !error && !visibleItems.length && <tr><td colSpan="7"><EmptyState title="No subscriptions found" text="Adjust the search or status filter." /></td></tr>}
+      </tbody></table></div></>}
+    </section>
+  </>
+}
+
+function CatalogPage({ tokenUser }) {
+  const [catalog, setCatalog] = useState({ businessTypes: [], businessModules: [] })
+  const [view, setView] = useState('businessTypes')
+  const [search, setSearch] = useState('')
+  const [typeDraft, setTypeDraft] = useState(null)
+  const [savingKey, setSavingKey] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(!previewMode)
+  const [revision, reload] = useReload()
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenUser.getIdToken().then((token) => apiRequest('/admin/catalog', { token }))
+      .then((result) => { if (active) { setCatalog(result.data || { businessTypes: [], businessModules: [] }); setError('') } })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, revision])
+
+  const list = catalog[view] || []
+  const query = search.trim().toLowerCase()
+  const visibleItems = list.filter((item) => [item.key, item.labels?.fr, item.labels?.en, item.screen].some((value) => String(value || '').toLowerCase().includes(query)))
+  const businessTypeView = view === 'businessTypes'
+
+  function startTypeEdit(item = null) {
+    setError('')
+    setNotice('')
+    setTypeDraft(item ? {
+      originalKey: item.key,
+      key: item.key,
+      labels: { fr: item.labels?.fr || '', en: item.labels?.en || '' },
+      icon: item.icon || '',
+      moduleKeys: item.moduleKeys || [],
+      sortOrder: item.sortOrder ?? 100,
+      active: item.active !== false,
+    } : { originalKey: '', key: '', labels: { fr: '', en: '' }, icon: '🏷️', moduleKeys: [], sortOrder: 100, active: true })
+  }
+
+  async function saveBusinessType(event) {
+    event.preventDefault()
+    if (!typeDraft || savingKey) return
+    setSavingKey(typeDraft.originalKey || 'new-type')
+    setError('')
+    setNotice('')
+    const body = {
+      key: typeDraft.key.trim(),
+      labels: { fr: typeDraft.labels.fr.trim(), en: typeDraft.labels.en.trim() },
+      icon: typeDraft.icon.trim(),
+      moduleKeys: typeDraft.moduleKeys,
+      sortOrder: Number(typeDraft.sortOrder),
+      active: typeDraft.active,
+    }
+    try {
+      const token = await tokenUser.getIdToken()
+      const path = typeDraft.originalKey ? `/admin/business-types/${encodeURIComponent(typeDraft.originalKey)}` : '/admin/business-types'
+      const result = await apiRequest(path, { token, method: typeDraft.originalKey ? 'PATCH' : 'POST', body })
+      setCatalog((current) => ({
+        ...current,
+        businessTypes: typeDraft.originalKey
+          ? current.businessTypes.map((item) => item.key === typeDraft.originalKey ? result.data : item)
+          : [...current.businessTypes, result.data].sort((a, b) => (a.sortOrder - b.sortOrder) || a.key.localeCompare(b.key)),
+      }))
+      setTypeDraft(null)
+      setNotice(typeDraft.originalKey ? 'Business type saved and audit logged.' : 'Business type created and audit logged.')
+    } catch (saveError) {
+      setError(saveError.message)
+    } finally {
+      setSavingKey('')
+    }
+  }
+
+  async function toggleCatalogEntry(item, isBusinessType) {
+    if (item.mandatory || savingKey) return
+    const nextActive = !item.active
+    setSavingKey(item.key)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenUser.getIdToken()
+      const path = isBusinessType ? `/admin/business-types/${encodeURIComponent(item.key)}` : `/admin/business-modules/${encodeURIComponent(item.key)}`
+      const body = isBusinessType
+        ? { labels: item.labels, icon: item.icon, moduleKeys: item.moduleKeys || [], active: nextActive, sortOrder: item.sortOrder ?? 100 }
+        : { active: nextActive }
+      const result = await apiRequest(path, { token, method: 'PATCH', body })
+      const collection = isBusinessType ? 'businessTypes' : 'businessModules'
+      setCatalog((current) => ({ ...current, [collection]: current[collection].map((entry) => entry.key === item.key ? result.data : entry) }))
+      setNotice(`${isBusinessType ? 'Business type' : 'Module'} ${nextActive ? 'enabled' : 'disabled'} and audit logged.`)
+    } catch (toggleError) {
+      setError(toggleError.message)
+    } finally {
+      setSavingKey('')
+    }
+  }
+
+  return <>
+    <PageHeading eyebrow="PLATFORM CONFIGURATION" title="Catalog" description="Manage business categories and the modules available across GoOn." action={<div className="page-heading-actions"><button className="primary-button" onClick={() => startTypeEdit()} disabled={previewMode}><Plus size={15} /> New business type</button><button className="secondary-button" onClick={reload} disabled={loading}><RefreshCw size={15} /> Actualiser</button></div>} />
+    <div className="metrics-grid">
+      <MetricCard label="Business types" value={previewMode ? '—' : loading ? '…' : number(catalog.businessTypes.length)} note="Configured categories" icon={Building2} tone="mint" />
+      <MetricCard label="Active types" value={previewMode ? '—' : loading ? '…' : number(catalog.businessTypes.filter((item) => item.active).length)} note="Available for onboarding" icon={Check} tone="blue" />
+      <MetricCard label="Modules" value={previewMode ? '—' : loading ? '…' : number(catalog.businessModules.length)} note="Platform capabilities" icon={Package} tone="coral" />
+      <MetricCard label="Required modules" value={previewMode ? '—' : loading ? '…' : number(catalog.businessModules.filter((item) => item.mandatory).length)} note="Always enabled" icon={LockKeyhole} tone="yellow" />
+    </div>
+    <section className="panel table-panel">
+      <div className="table-toolbar"><div className="module-tabs" role="tablist" aria-label="Catalog view"><button type="button" role="tab" aria-selected={businessTypeView} className={businessTypeView ? 'active' : ''} onClick={() => setView('businessTypes')}>Business types</button><button type="button" role="tab" aria-selected={!businessTypeView} className={!businessTypeView ? 'active' : ''} onClick={() => setView('businessModules')}>Modules</button></div><label className="module-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search catalog" /></label></div>
+      {error && !previewMode && <ErrorBanner message={error} onRetry={reload} />}
+      {notice && <div className="success-notice" role="status">{notice}</div>}
+      {typeDraft && businessTypeView && <form className="catalog-type-editor" onSubmit={saveBusinessType}>
+        <div className="catalog-editor-heading"><b>{typeDraft.originalKey ? 'Edit business type' : 'Create business type'}</b><button type="button" className="icon-button" aria-label="Close editor" onClick={() => setTypeDraft(null)}><X size={14} /></button></div>
+        <div className="catalog-type-fields"><label>Key<input value={typeDraft.key} disabled={Boolean(typeDraft.originalKey)} pattern="[a-z0-9][a-z0-9_-]{0,47}" maxLength="48" onChange={(event) => setTypeDraft((draft) => ({ ...draft, key: event.target.value }))} required /></label><label>French label<input value={typeDraft.labels.fr} maxLength="100" onChange={(event) => setTypeDraft((draft) => ({ ...draft, labels: { ...draft.labels, fr: event.target.value } }))} required /></label><label>English label<input value={typeDraft.labels.en} maxLength="100" onChange={(event) => setTypeDraft((draft) => ({ ...draft, labels: { ...draft.labels, en: event.target.value } }))} required /></label><label>Icon<input value={typeDraft.icon} maxLength="12" onChange={(event) => setTypeDraft((draft) => ({ ...draft, icon: event.target.value }))} required /></label><label>Sort order<input type="number" min="0" max="10000" step="1" value={typeDraft.sortOrder} onChange={(event) => setTypeDraft((draft) => ({ ...draft, sortOrder: event.target.value }))} required /></label></div>
+        <fieldset className="catalog-module-picker"><legend>Default modules</legend>{catalog.businessModules.map((module) => <label key={module.key}><input type="checkbox" checked={typeDraft.moduleKeys.includes(module.key)} onChange={(event) => setTypeDraft((draft) => ({ ...draft, moduleKeys: event.target.checked ? [...draft.moduleKeys, module.key] : draft.moduleKeys.filter((key) => key !== module.key) }))} /><span>{module.labels?.fr || module.labels?.en || module.key}</span></label>)}</fieldset>
+        <div className="catalog-editor-actions"><label className="catalog-active-toggle"><input type="checkbox" checked={typeDraft.active} onChange={(event) => setTypeDraft((draft) => ({ ...draft, active: event.target.checked }))} /> Available for onboarding</label><span /><button type="button" className="secondary-button" onClick={() => setTypeDraft(null)}>Cancel</button><button className="primary-button" disabled={Boolean(savingKey)}>{savingKey ? 'Saving…' : 'Save business type'}</button></div>
+      </form>}
+      {previewMode ? <EmptyState title="Preview without data" text="Connect the admin API to inspect catalog settings." /> : <div className="table-scroll"><table><thead>{businessTypeView ? <tr><th>BUSINESS TYPE</th><th>KEY</th><th>DEFAULT MODULES</th><th>STATUS</th><th>ORDER</th><th>MANAGE</th></tr> : <tr><th>MODULE</th><th>KEY</th><th>SCREEN</th><th>AVAILABILITY</th><th>REQUIRED</th><th>MANAGE</th></tr>}</thead><tbody>
+        {visibleItems.map((item) => businessTypeView
+          ? <tr key={item.key}><td><div className="module-entity"><span className="module-emoji">{item.icon}</span><div className="module-primary-cell"><b>{item.labels?.fr || item.labels?.en || item.key}</b><small>{item.labels?.en || item.labels?.fr}</small></div></div></td><td><code>{item.key}</code></td><td>{(item.moduleKeys || []).length ? item.moduleKeys.map(humanize).join(' · ') : '—'}</td><td><StatusTag value={item.active ? 'active' : 'inactive'} /></td><td>{number(item.sortOrder)}</td><td><div className="catalog-row-actions"><button type="button" className="secondary-button" onClick={() => startTypeEdit(item)}>Modifier</button><label className="catalog-active-toggle"><input type="checkbox" checked={item.active} disabled={Boolean(savingKey)} onChange={() => toggleCatalogEntry(item, true)} /><span>{item.active ? 'Active' : 'Inactive'}</span></label></div></td></tr>
+          : <tr key={item.key}><td><div className="module-entity"><span className="module-emoji">{item.icon}</span><div className="module-primary-cell"><b>{item.labels?.fr || item.labels?.en || item.key}</b><small>{item.labels?.en || item.labels?.fr}</small></div></div></td><td><code>{item.key}</code></td><td>{humanize(item.screen)}</td><td><StatusTag value={item.active ? 'active' : 'inactive'} /></td><td>{item.mandatory ? 'Required' : 'Optional'}</td><td><label className="catalog-active-toggle"><input type="checkbox" checked={item.active} disabled={item.mandatory || Boolean(savingKey)} onChange={() => toggleCatalogEntry(item, false)} /><span>{item.mandatory ? 'Required' : item.active ? 'Enabled' : 'Disabled'}</span></label></td></tr>)}
+        {loading && <tr><td colSpan="6"><LoadingLine /></td></tr>}
+        {!loading && !error && !visibleItems.length && <tr><td colSpan="6"><EmptyState title="No catalog entries found" text="Try another search." /></td></tr>}
+      </tbody></table></div>}
+    </section>
+  </>
+}
+
+function SupportPage({ tokenUser, initialTicketId = '' }) {
+  const [tickets, setTickets] = useState([])
+  const [selectedId, setSelectedId] = useState(initialTicketId)
+  const [status, setStatus] = useState('')
+  const [requesterType, setRequesterType] = useState('')
+  const [category, setCategory] = useState('')
+  const [priority, setPriority] = useState('')
+  const [assignedTo, setAssignedTo] = useState('')
+  const [agents, setAgents] = useState([])
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [pagination, setPagination] = useState({ page: 1, limit: 25, total: 0, pages: 1 })
+  const [replyDraft, setReplyDraft] = useState({ ticketId: '', body: '', files: [] })
+  const [pendingAttachmentUpload, setPendingAttachmentUpload] = useState(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(!previewMode)
+  const [revision, reload] = useReload()
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenUser.getIdToken().then((token) => apiRequest('/admin/support/filters', { token }))
+      .then((result) => { if (active) setAgents(result.data?.agents || []) })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+    return () => { active = false }
+  }, [tokenUser])
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenUser.getIdToken().then((token) => apiRequest(`/admin/support/tickets${queryString({ page: pagination.page, limit: pagination.limit, status, requesterType, category, priority, assignedTo, q: query })}`, { token }))
+      .then((result) => { if (active) { setTickets(result.data || []); setPagination(result.pagination || { page: 1, limit: 25, total: 0, pages: 1 }); setError('') } })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, status, requesterType, category, priority, assignedTo, query, pagination.page, pagination.limit, revision])
+
+  const selectedTicket = tickets.find((ticket) => String(ticket._id) === String(selectedId)) || tickets[0] || null
+  const reply = replyDraft.ticketId === selectedTicket?._id ? replyDraft.body : ''
+  const replyAttachments = replyDraft.ticketId === selectedTicket?._id ? replyDraft.files : []
+  const urgentCount = tickets.filter((ticket) => ticket.priority === 'urgent' && !['resolved', 'closed'].includes(ticket.status)).length
+
+  function setReply(body) {
+    setReplyDraft((current) => ({
+      ticketId: selectedTicket?._id || '',
+      body,
+      files: current.ticketId === selectedTicket?._id ? current.files : [],
+    }))
+  }
+
+  function setReplyAttachments(files) {
+    setReplyDraft((current) => {
+      const sameTicket = current.ticketId === selectedTicket?._id
+      return {
+        ticketId: selectedTicket?._id || '',
+        body: sameTicket ? current.body : '',
+        files: typeof files === 'function' ? files(sameTicket ? current.files : []) : files,
+      }
+    })
+  }
+
+  function submitTicketSearch(event) {
+    event.preventDefault()
+    setPagination((current) => ({ ...current, page: 1 }))
+    setQuery(search.trim())
+  }
+
+  function updateTicketFilter(setter, value) {
+    setter(value)
+    setPagination((current) => ({ ...current, page: 1 }))
+  }
+
+  function applyTicketUpdate(ticket) {
+    setTickets((current) => current.map((item) => item._id === ticket._id ? ticket : item))
+    setSelectedId(ticket._id)
+  }
+
+  function selectReplyAttachments(fileList) {
+    const files = Array.from(fileList || [])
+    const allowedTypes = new Set(['application/pdf', 'text/plain', 'image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp'])
+    if (files.length > 5) {
+      setError('Maximum cinq pièces jointes par réponse.')
+      return
+    }
+    const invalidFile = files.find((file) => !allowedTypes.has(file.type) || file.size > 10 * 1024 * 1024)
+    if (invalidFile) {
+      setError(`${invalidFile.name} : seuls les fichiers PDF, TXT et images de 10 Mo maximum sont acceptés.`)
+      return
+    }
+    setError('')
+    setReplyAttachments(files)
+  }
+
+  async function updateTicket(patch, successMessage) {
+    if (!selectedTicket || busy) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/admin/support/tickets/${selectedTicket._id}`, { token, method: 'PATCH', body: patch })
+      applyTicketUpdate(result.data)
+      setNotice(successMessage)
+    } catch (actionError) {
+      setError(actionError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function sendReply(event) {
+    event.preventDefault()
+    if (!selectedTicket || busy || pendingAttachmentUpload || !reply.trim() || selectedTicket.status === 'closed') return
+    const filesToUpload = replyAttachments
+    setBusy(true)
+    setError('')
+    setNotice('')
+    let replySent = false
+    let uploadedCount = 0
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/admin/support/tickets/${selectedTicket._id}/messages`, { token, method: 'POST', body: { body: reply.trim() } })
+      replySent = true
+      applyTicketUpdate(result.data)
+      setReply('')
+      setReplyAttachments([])
+      const messageId = result.data.messages?.at(-1)?._id
+      if (filesToUpload.length && !messageId) throw new Error('La réponse est envoyée, mais son identifiant est indisponible pour les pièces jointes.')
+      if (filesToUpload.length) {
+        const pending = { ticketId: selectedTicket._id, ticketSubject: selectedTicket.subject, messageId, files: filesToUpload }
+        setPendingAttachmentUpload(pending)
+        for (const file of filesToUpload) {
+          await uploadAttachment(`/admin/support/tickets/${pending.ticketId}/messages/${pending.messageId}/attachments`, { token, file })
+          uploadedCount += 1
+          setPendingAttachmentUpload({ ...pending, files: filesToUpload.slice(uploadedCount) })
+        }
+        setPendingAttachmentUpload(null)
+      }
+      if (filesToUpload.length) {
+        const refreshed = await apiRequest(`/admin/support/tickets/${selectedTicket._id}`, { token })
+        applyTicketUpdate(refreshed.data)
+      }
+      setNotice(filesToUpload.length ? 'Réponse et pièces jointes envoyées et journalisées.' : 'Réponse envoyée et journalisée.')
+    } catch (actionError) {
+      if (replySent) {
+        setNotice(uploadedCount < filesToUpload.length
+          ? `Réponse envoyée. ${filesToUpload.length - uploadedCount} pièce(s) jointe(s) n’ont pas été transférées.`
+          : 'Réponse et pièces jointes envoyées, mais le fil n’a pas pu être actualisé.')
+      }
+      setError(actionError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function retryPendingAttachments() {
+    if (!pendingAttachmentUpload || busy) return
+    const pending = pendingAttachmentUpload
+    setBusy(true)
+    setError('')
+    setNotice('')
+    let uploadedCount = 0
+    try {
+      const token = await tokenFor(tokenUser)
+      for (const file of pending.files) {
+        await uploadAttachment(`/admin/support/tickets/${pending.ticketId}/messages/${pending.messageId}/attachments`, { token, file })
+        uploadedCount += 1
+        setPendingAttachmentUpload({ ...pending, files: pending.files.slice(uploadedCount) })
+      }
+      setPendingAttachmentUpload(null)
+      const refreshed = await apiRequest(`/admin/support/tickets/${pending.ticketId}`, { token })
+      setTickets((current) => current.map((ticket) => ticket._id === pending.ticketId ? refreshed.data : ticket))
+      setNotice('Toutes les pièces jointes restantes ont été envoyées.')
+    } catch (actionError) {
+      if (uploadedCount === pending.files.length) setPendingAttachmentUpload(null)
+      setError(actionError.message)
+      if (uploadedCount === pending.files.length) setNotice('Pièces jointes envoyées, mais le fil n’a pas pu être actualisé.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function downloadAttachment(message, attachment) {
+    if (!selectedTicket || previewMode) return
+    const downloadWindow = window.open('', '_blank')
+    if (!downloadWindow) {
+      setError('Autorise les fenêtres contextuelles pour télécharger cette pièce jointe.')
+      return
+    }
+    downloadWindow.opener = null
+    setError('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/admin/support/tickets/${selectedTicket._id}/messages/${message._id}/attachments/${attachment._id}/download`, { token })
+      downloadWindow.location.replace(result.url)
+    } catch (downloadError) {
+      downloadWindow.close()
+      setError(downloadError.message)
+    }
+  }
+
+  const lastMessageFromSupport = selectedTicket?.messages?.at(-1)?.authorType === 'support'
+  function canTransitionTo(nextStatus) {
+    if (!selectedTicket) return false
+    if (selectedTicket.status === 'closed' && nextStatus !== 'open') return false
+    if (nextStatus === 'closed' && selectedTicket.status !== 'resolved') return false
+    if (nextStatus === 'awaiting_requester' && !lastMessageFromSupport) return false
+    return true
+  }
+
+  return <>
+    <PageHeading eyebrow="CUSTOMER CARE" title="Support" description="Review incoming requests and their conversation history." action={<button className="secondary-button" onClick={reload} disabled={loading}><RefreshCw size={15} /> Actualiser</button>} />
+    <div className="support-summary"><span>{loading ? '…' : number(pagination.total)} tickets</span><span>{number(tickets.filter((ticket) => ticket.status === 'new').length)} nouveaux sur cette page</span><span>{number(urgentCount)} urgents sur cette page</span></div>
+    {error && !previewMode && <ErrorBanner message={error} onRetry={reload} />}
+    {notice && <div className="success-notice" role="status">{notice}</div>}
+    {pendingAttachmentUpload && <div className="support-upload-retry" role="status"><span>{pendingAttachmentUpload.files.length} pièce(s) jointe(s) restent à envoyer pour « {pendingAttachmentUpload.ticketSubject} ».</span><button type="button" className="secondary-button" onClick={retryPendingAttachments} disabled={busy}><RefreshCw size={14} /> Réessayer l’envoi</button></div>}
+    <section className="panel support-workspace">
+      <aside className="support-list-panel">
+        <div className="support-toolbar"><select aria-label="Filter tickets by status" value={status} onChange={(event) => updateTicketFilter(setStatus, event.target.value)}><option value="">All statuses</option><option value="new">New</option><option value="open">Open</option><option value="awaiting_support">Awaiting support</option><option value="awaiting_requester">Awaiting requester</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select><select aria-label="Filter by category" value={category} onChange={(event) => updateTicketFilter(setCategory, event.target.value)}><option value="">All categories</option><option value="account">Account</option><option value="order">Order</option><option value="payment">Payment</option><option value="refund">Refund</option><option value="store">Store</option><option value="products">Products</option><option value="services">Services</option><option value="business_profile">Business profile</option><option value="technical">Technical</option><option value="general">General</option></select><select aria-label="Filter by priority" value={priority} onChange={(event) => updateTicketFilter(setPriority, event.target.value)}><option value="">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select><select aria-label="Filter by requester" value={requesterType} onChange={(event) => updateTicketFilter(setRequesterType, event.target.value)}><option value="">Everyone</option><option value="client">Customers</option><option value="professional">Businesses</option></select><select aria-label="Filter by assignment" value={assignedTo} onChange={(event) => updateTicketFilter(setAssignedTo, event.target.value)}><option value="">All assignees</option><option value="unassigned">Unassigned</option>{agents.map((agent) => <option key={agent._id} value={agent._id}>{agent.name || agent.email}</option>)}</select><form className="support-search" onSubmit={submitTicketSearch}><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search subject or reference" aria-label="Search support tickets" /><button type="submit" aria-label="Search tickets"><ArrowUpRight size={13} /></button></form></div>
+        <div className="support-ticket-list">
+          {tickets.map((ticket) => <button type="button" className={`support-ticket-item ${selectedTicket?._id === ticket._id ? 'selected' : ''}`} key={ticket._id} onClick={() => { setSelectedId(ticket._id); setNotice(''); setError(''); setReply('') }}><div className="support-ticket-top"><StatusTag value={ticket.status} /><span className={`support-priority ${ticket.priority}`}>{humanize(ticket.priority)}</span><time>{relativeTime(ticket.lastActivityAt || ticket.updatedAt)}</time></div><b>{ticket.subject}</b><small>{ticket.requesterId?.name || ticket.requesterId?.email || 'Utilisateur'} · {ticket.companyId?.name || humanize(ticket.requesterType)}</small></button>)}
+          {loading && <LoadingLine />}
+          {!loading && !error && !tickets.length && <EmptyState title={previewMode ? 'Preview without data' : 'No support tickets'} text={previewMode ? 'Connect the admin API to load the support queue.' : 'Tickets matching these filters will appear here.'} />}
+        </div>
+        <div className="support-ticket-pagination"><span>{pagination.total ? `${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} sur ${number(pagination.total)}` : '0 ticket'}</span><div><button type="button" className="secondary-button" aria-label="Tickets précédents" disabled={loading || pagination.page <= 1} onClick={() => setPagination((current) => ({ ...current, page: current.page - 1 }))}><ChevronDown size={13} /></button><small>Page {pagination.page} / {Math.max(1, pagination.pages)}</small><button type="button" className="secondary-button next-page-button" aria-label="Tickets suivants" disabled={loading || pagination.page >= pagination.pages} onClick={() => setPagination((current) => ({ ...current, page: current.page + 1 }))}><ChevronDown size={13} /></button></div></div>
+      </aside>
+      <div className="support-detail-panel">
+        {selectedTicket ? <>
+          <div className="support-detail-heading"><div><span className="eyebrow">{humanize(selectedTicket.category)} · {humanize(selectedTicket.requesterType)}</span><h2>{selectedTicket.subject}</h2><p>{selectedTicket.requesterId?.name || selectedTicket.requesterId?.email || 'Utilisateur'}{selectedTicket.companyId?.name ? ` · ${selectedTicket.companyId.name}` : ''}</p></div><StatusTag value={selectedTicket.status} /></div>
+          <div className="support-ticket-controls"><label>Statut<select value={selectedTicket.status} disabled={busy} onChange={(event) => { const nextStatus = event.target.value; if (nextStatus === 'closed' && !window.confirm('Clôturer cette demande résolue ?')) return; updateTicket({ status: nextStatus }, 'Statut mis à jour et journalisé.') }}>{[['new', 'Nouveau'], ['open', 'Ouvert'], ['awaiting_support', 'À traiter'], ['awaiting_requester', 'En attente utilisateur'], ['resolved', 'Résolu'], ['closed', 'Clôturé']].map(([value, label]) => <option key={value} value={value} disabled={!canTransitionTo(value)}>{label}</option>)}</select></label><label>Priorité<select value={selectedTicket.priority} disabled={busy} onChange={(event) => updateTicket({ priority: event.target.value }, 'Priorité mise à jour.')}>{[['low', 'Basse'], ['normal', 'Normale'], ['high', 'Haute'], ['urgent', 'Urgente']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button type="button" className="secondary-button" disabled={busy} onClick={() => updateTicket({ assignToMe: true }, 'Ticket assigné à votre compte.')}>Me l’assigner</button></div>
+          <div className="support-conversation">{(selectedTicket.messages || []).map((message) => <article className={`support-message ${message.authorType === 'support' ? 'from-support' : ''}`} key={message._id}><div><b>{message.authorType === 'support' ? 'GoOn Support' : message.authorType === 'professional' ? 'Business' : 'Customer'}</b><time>{shortDate(message.createdAt, true)}</time></div><p>{message.body}</p>{message.attachments?.length > 0 && <div className="support-attachments">{message.attachments.map((file) => <button type="button" className="support-attachment" key={file._id} onClick={() => downloadAttachment(message, file)}><FileText size={13} /><span>{file.name}</span><ArrowUpRight size={12} /></button>)}</div>}</article>)}{!selectedTicket.messages?.length && <EmptyState title="No messages yet" text="The conversation will appear here." />}</div>
+                  {selectedTicket.status === 'closed' ? <div className="support-readonly"><LockKeyhole size={14} /> Cette demande est clôturée. Rouvrez-la pour poursuivre l’échange.</div> : <form className="support-reply-form" onSubmit={sendReply}><label htmlFor="support-reply">Réponse au demandeur</label><textarea id="support-reply" value={reply} onChange={(event) => setReply(event.target.value)} minLength="1" maxLength="5000" rows="3" placeholder="Rédige une réponse claire et utile…" required /><div className="support-reply-attachments"><label className={`support-file-picker ${busy ? 'disabled' : ''}`} htmlFor="support-reply-files"><Paperclip size={14} /> Joindre des fichiers<input id="support-reply-files" type="file" accept=".pdf,.txt,image/avif,image/gif,image/jpeg,image/png,image/webp" multiple disabled={busy} onChange={(event) => { selectReplyAttachments(event.target.files); event.target.value = '' }} /></label><span>{replyAttachments.length}/5 fichiers · 10 Mo max chacun</span></div>{replyAttachments.length > 0 && <div className="support-selected-files">{replyAttachments.map((file, index) => <span className="support-selected-file" key={`${file.name}-${file.size}-${index}`}><FileText size={12} /><span className="support-selected-file-name">{file.name}</span><button type="button" aria-label={`Retirer ${file.name}`} onClick={() => setReplyAttachments((current) => current.filter((_, fileIndex) => fileIndex !== index))} disabled={busy}><X size={12} /></button></span>)}</div>}<div><span>{reply.length}/5000</span><button className="primary-button" disabled={busy || Boolean(pendingAttachmentUpload) || !reply.trim()}><Send size={14} />{busy ? 'Envoi…' : 'Envoyer la réponse'}</button></div></form>}
+        </> : <div className="ticket-empty"><Headset size={28} /><h2>{previewMode ? 'Support preview' : 'Select a ticket'}</h2><p>{previewMode ? 'Connect the admin API to view support requests.' : 'Ticket details and conversation history will appear here.'}</p></div>}
+      </div>
+    </section>
+  </>
+}
+
+const BUSINESS_WEEK_DAYS = [
+  { key: 'mon', label: 'Lun' },
+  { key: 'tue', label: 'Mar' },
+  { key: 'wed', label: 'Mer' },
+  { key: 'thu', label: 'Jeu' },
+  { key: 'fri', label: 'Ven' },
+  { key: 'sat', label: 'Sam' },
+  { key: 'sun', label: 'Dim' },
+]
+const BUSINESS_TIME_OPTIONS = Array.from({ length: 48 }, (_, index) => `${String(Math.floor(index / 2)).padStart(2, '0')}:${index % 2 ? '30' : '00'}`)
+
+function emptyBusinessHours() {
+  return Object.fromEntries(BUSINESS_WEEK_DAYS.map((day) => [day.key, { open: '', close: '' }]))
+}
+
+function parseBusinessOpeningHours(value) {
+  const text = String(value || '').trim()
+  if (!text) return emptyBusinessHours()
+  const grouped = text.match(/^(.+?) · (\d{2}:\d{2})-(\d{2}:\d{2})$/)
+  const schedule = emptyBusinessHours()
+  if (grouped) {
+    const labels = grouped[1].split(',').map((label) => label.trim())
+    const days = labels.map((label) => BUSINESS_WEEK_DAYS.find((day) => day.label === label)?.key)
+    if (days.some((day) => !day) || new Set(days).size !== days.length) return null
+    if (!BUSINESS_TIME_OPTIONS.includes(grouped[2]) || !BUSINESS_TIME_OPTIONS.includes(grouped[3])) return null
+    days.forEach((day) => { schedule[day] = { open: grouped[2], close: grouped[3] } })
+    return schedule
+  }
+
+  const seenDays = new Set()
+  const entries = text.split(';').map((entry) => entry.trim()).filter(Boolean)
+  if (!entries.length) return null
+  for (const entry of entries) {
+    const match = entry.match(/^(Lun|Mar|Mer|Jeu|Ven|Sam|Dim)\s+(Fermé|(\d{2}:\d{2})-(\d{2}:\d{2}))$/)
+    if (!match) return null
+    const day = BUSINESS_WEEK_DAYS.find((item) => item.label === match[1])
+    if (!day || seenDays.has(day.key)) return null
+    seenDays.add(day.key)
+    if (match[2] !== 'Fermé') {
+      if (!BUSINESS_TIME_OPTIONS.includes(match[3]) || !BUSINESS_TIME_OPTIONS.includes(match[4])) return null
+      schedule[day.key] = { open: match[3], close: match[4] }
+    }
+  }
+  return schedule
+}
+
+function formatBusinessOpeningHours(schedule) {
+  const openDays = BUSINESS_WEEK_DAYS.filter((day) => schedule[day.key]?.open && schedule[day.key]?.close)
+  if (!openDays.length) return ''
+  return BUSINESS_WEEK_DAYS.map((day) => {
+    const hours = schedule[day.key]
+    return `${day.label} ${hours?.open && hours?.close ? `${hours.open}-${hours.close}` : 'Fermé'}`
+  }).join('; ')
+}
+
+function BusinessesPage({ tokenUser, initialCompanyId = '' }) {
+  const [items, setItems] = useState([])
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [listBusinessTypeId, setListBusinessTypeId] = useState('')
+  const [setupFilter, setSetupFilter] = useState('')
+  const [verificationFilter, setVerificationFilter] = useState('')
+  const [pagination, setPagination] = useState({ page: 1, limit: 25, total: 0, pages: 1 })
+  const [selectedCompanyId, setSelectedCompanyId] = useState(initialCompanyId)
+  const [selectedCompany, setSelectedCompany] = useState(null)
+  const [savedCompany, setSavedCompany] = useState(null)
+  const selectedCompanyDirtyRef = useRef(false)
+  const [openingHoursMode, setOpeningHoursMode] = useState('schedule')
+  const [hoursDraft, setHoursDraft] = useState(emptyBusinessHours)
+  const [businessTypes, setBusinessTypes] = useState([])
+  const [categoryKey, setCategoryKey] = useState('')
+  const [archiveConfirmation, setArchiveConfirmation] = useState('')
+  const [businessReason, setBusinessReason] = useState('')
+  const [assistanceSession, setAssistanceSession] = useState(null)
+  const assistanceSessionRef = useRef(null)
+  const [sessionBusy, setSessionBusy] = useState(false)
+  const [sessionNow, setSessionNow] = useState(0)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(!previewMode)
+  const [detailLoading, setDetailLoading] = useState(!previewMode && Boolean(initialCompanyId))
+  const [saving, setSaving] = useState(false)
+  const [revision, reload] = useReload()
+  const reloadRef = useRef(reload)
+  function applyCompanySnapshot(company) {
+    const parsedHours = parseBusinessOpeningHours(company.openingHours)
+    setSelectedCompany(company)
+    setSavedCompany(company)
+    setOpeningHoursMode(company.openingHours && !parsedHours ? 'note' : 'schedule')
+    setHoursDraft(parsedHours || emptyBusinessHours())
+    setCategoryKey(company.businessTypeId || company.categoryId || '')
+  }
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/businesses${queryString({ q: query, page: pagination.page, limit: pagination.limit, businessTypeId: listBusinessTypeId, setupStatus: setupFilter, verification: verificationFilter })}`, { token }))
+      .then((result) => { if (active) { setItems(result.data || []); setPagination(result.pagination || { page: 1, limit: 25, total: 0, pages: 1 }); setError('') } })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, query, listBusinessTypeId, setupFilter, verificationFilter, pagination.page, pagination.limit, revision])
+  useEffect(() => { reloadRef.current = reload }, [reload])
+  useEffect(() => {
+    if (previewMode) return undefined
+    const interval = window.setInterval(() => reloadRef.current(), 30000)
+    return () => window.clearInterval(interval)
+  }, [])
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest('/admin/catalog', { token }))
+      .then((result) => { if (active) setBusinessTypes((result.data?.businessTypes || []).filter((item) => item.active !== false)) })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+    return () => { active = false }
+  }, [tokenUser])
+  useEffect(() => {
+    if (previewMode) return undefined
+    if (!selectedCompanyId) {
+      return undefined
+    }
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest(`/companies/${selectedCompanyId}`, { token }))
+      .then((result) => { if (active) { applyCompanySnapshot(result); setError('') } })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setDetailLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, selectedCompanyId])
+  useEffect(() => {
+    if (previewMode || !selectedCompanyId) return undefined
+    let active = true
+    let requestPending = false
+    const refreshSelectedCompany = async () => {
+      if (requestPending || selectedCompanyDirtyRef.current) return
+      requestPending = true
+      try {
+        const token = await tokenFor(tokenUser)
+        const company = await apiRequest(`/companies/${selectedCompanyId}`, { token })
+        if (active && !selectedCompanyDirtyRef.current) applyCompanySnapshot(company)
+      } catch {
+        // Keep the last successfully loaded snapshot during a transient refresh failure.
+      } finally {
+        requestPending = false
+      }
+    }
+    const interval = window.setInterval(refreshSelectedCompany, 15000)
+    return () => { active = false; window.clearInterval(interval) }
+  }, [tokenUser, selectedCompanyId])
+  useEffect(() => {
+    if (!assistanceSession) return undefined
+    const interval = window.setInterval(() => setSessionNow(Date.now()), 1000)
+    return () => window.clearInterval(interval)
+  }, [assistanceSession])
+  useEffect(() => () => {
+    const activeSession = assistanceSessionRef.current
+    if (!activeSession) return
+    tokenFor(tokenUser)
+      .then((token) => apiRequest(`/admin/assistance-sessions/${activeSession.id}`, { token, method: 'DELETE' }))
+      .catch(() => {})
+  }, [tokenUser])
+  function submitSearch(event) { event.preventDefault(); setPagination((current) => ({ ...current, page: 1 })); setQuery(search.trim()) }
+  function updateField(field, value) {
+    setSelectedCompany((current) => current ? { ...current, [field]: value } : current)
+  }
+  function updateHoursDraft(nextDraft) {
+    setHoursDraft(nextDraft)
+    updateField('openingHours', formatBusinessOpeningHours(nextDraft))
+  }
+  function changeOpeningHoursMode(nextMode) {
+    if (nextMode === openingHoursMode) return
+    if (nextMode === 'schedule') {
+      const parsed = parseBusinessOpeningHours(selectedCompany?.openingHours)
+      if (selectedCompany?.openingHours && !parsed && !window.confirm('Remplacer la note actuelle par des créneaux horaires ?')) return
+      const nextDraft = parsed || emptyBusinessHours()
+      setHoursDraft(nextDraft)
+      updateField('openingHours', formatBusinessOpeningHours(nextDraft))
+    }
+    setOpeningHoursMode(nextMode)
+  }
+  function discardBusinessChanges() {
+    if (!savedCompany) return
+    setSelectedCompany(savedCompany)
+    const parsedHours = parseBusinessOpeningHours(savedCompany.openingHours)
+    setOpeningHoursMode(savedCompany.openingHours && !parsedHours ? 'note' : 'schedule')
+    setHoursDraft(parsedHours || emptyBusinessHours())
+  }
+  const sessionActive = Boolean(assistanceSession && assistanceSession.companyId === selectedCompanyId && Date.parse(assistanceSession.expiresAt) > sessionNow)
+  const editableFields = ['name', 'description', 'email', 'phone', 'website', 'location', 'openingHours']
+  const hasUnsavedChanges = Boolean(selectedCompany && savedCompany && editableFields.some((field) => String(selectedCompany[field] || '') !== String(savedCompany[field] || '')))
+  useEffect(() => { selectedCompanyDirtyRef.current = hasUnsavedChanges }, [hasUnsavedChanges])
+  const remainingSessionSeconds = assistanceSession ? Math.max(0, Math.ceil((Date.parse(assistanceSession.expiresAt) - sessionNow) / 1000)) : 0
+  const remainingSessionLabel = `${Math.floor(remainingSessionSeconds / 60)}:${String(remainingSessionSeconds % 60).padStart(2, '0')}`
+  async function startAssistance(event) {
+    event.preventDefault()
+    if (!selectedCompanyId || sessionBusy || businessReason.trim().length < 8) return
+    setSessionBusy(true)
+    setError('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest('/admin/assistance-sessions', {
+        token,
+        method: 'POST',
+        body: { companyId: selectedCompanyId, reason: businessReason.trim() },
+      })
+      assistanceSessionRef.current = result.data
+      setAssistanceSession(result.data)
+      setSessionNow(Date.now())
+    } catch (sessionError) { setError(sessionError.message) } finally { setSessionBusy(false) }
+  }
+  async function endAssistance() {
+    if (!assistanceSession || sessionBusy) return true
+    setSessionBusy(true)
+    setError('')
+    try {
+      const token = await tokenFor(tokenUser)
+      await apiRequest(`/admin/assistance-sessions/${assistanceSession.id}`, { token, method: 'DELETE' })
+      assistanceSessionRef.current = null
+      setAssistanceSession(null)
+      setBusinessReason('')
+      return true
+    } catch (sessionError) {
+      setError(sessionError.message)
+      return false
+    } finally { setSessionBusy(false) }
+  }
+  async function selectBusiness(companyId) {
+    if (companyId === selectedCompanyId || sessionBusy || saving) return
+    if (hasUnsavedChanges && !window.confirm('Abandonner les modifications non enregistrées ?')) return
+    if (assistanceSession && !await endAssistance()) return
+    setDetailLoading(!previewMode)
+    setSelectedCompanyId(companyId)
+    setSelectedCompany(null)
+    setError('')
+    setBusinessReason('')
+    setArchiveConfirmation('')
+    setNotice('')
+  }
+  async function saveBusiness(event) {
+    event.preventDefault()
+    if (!selectedCompany || saving || !sessionActive || !hasUnsavedChanges) return
+    if (!window.confirm(`Enregistrer les modifications de ${selectedCompany.name} ?`)) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/companies/${selectedCompany._id}`, {
+        token,
+        method: 'PATCH',
+        assistanceSessionId: assistanceSession.id,
+        body: {
+          name: selectedCompany.name,
+          description: selectedCompany.description || '',
+          phone: selectedCompany.phone || '',
+          email: selectedCompany.email || '',
+          website: selectedCompany.website || '',
+          location: selectedCompany.location || '',
+          openingHours: selectedCompany.openingHours || '',
+        },
+      })
+      setSelectedCompany((current) => ({ ...current, ...result }))
+      setSavedCompany((current) => ({ ...current, ...result }))
+      setNotice('Modifications enregistrées et journalisées.')
+      reload()
+    } catch (saveError) {
+      setError(saveError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  async function transferCategory(event) {
+    event.preventDefault()
+    if (!selectedCompany || !sessionActive || saving || hasUnsavedChanges || !categoryKey) return
+    const target = businessTypes.find((item) => item.key === categoryKey)
+    const label = target?.labels?.fr || target?.labels?.en || categoryKey
+    if (!window.confirm(`Transférer « ${selectedCompany.name} » vers « ${label} » ?`)) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/admin/businesses/${selectedCompany._id}/category`, {
+        token,
+        method: 'PATCH',
+        assistanceSessionId: assistanceSession.id,
+        body: { categoryKey },
+      })
+      setSelectedCompany((current) => ({ ...current, ...result.data }))
+      setNotice(result.unchanged ? 'La boutique est déjà dans cette catégorie.' : 'Catégorie modifiée et intervention journalisée.')
+      reload()
+    } catch (saveError) { setError(saveError.message) } finally { setSaving(false) }
+  }
+  async function changeArchiveState() {
+    if (!selectedCompany || !sessionActive || saving || hasUnsavedChanges || archiveConfirmation !== selectedCompany.name) return
+    const archive = !selectedCompany.archive?.archivedAt
+    const action = archive ? 'Archiver' : 'Restaurer'
+    if (!window.confirm(`${action} « ${selectedCompany.name} » ?`)) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/admin/businesses/${selectedCompany._id}/archive`, {
+        token,
+        method: 'PATCH',
+        assistanceSessionId: assistanceSession.id,
+        body: { archive, confirmationName: archiveConfirmation },
+      })
+      setSelectedCompany((current) => ({ ...current, ...result.data }))
+      setArchiveConfirmation('')
+      setNotice(archive ? 'Boutique archivée et intervention journalisée.' : 'Boutique restaurée et intervention journalisée.')
+      reload()
+    } catch (saveError) { setError(saveError.message) } finally { setSaving(false) }
+  }
+  const isArchived = Boolean(selectedCompany?.archive?.archivedAt)
+  const isVerified = Boolean(selectedCompany?.isVerified)
+  const invalidHoursDays = BUSINESS_WEEK_DAYS.filter((day) => {
+    const hours = hoursDraft[day.key] || {}
+    return Boolean(hours.open || hours.close) && (!hours.open || !hours.close || hours.open >= hours.close)
+  })
+  const invalidHoursRange = invalidHoursDays.length > 0
+  const openDayCount = BUSINESS_WEEK_DAYS.filter((day) => hoursDraft[day.key]?.open && hoursDraft[day.key]?.close).length
+  return <>
+    <PageHeading eyebrow="PARTNER NETWORK" title="Businesses" description="Search and manage businesses registered on the platform." action={<button className="secondary-button" onClick={() => { if (!hasUnsavedChanges || window.confirm('Abandonner les modifications non enregistrées ?')) reload() }} disabled={loading}><RefreshCw className={loading ? 'refresh-icon is-refreshing' : 'refresh-icon'} size={15} /> Actualiser</button>} />
+    <section className="panel table-panel"><div className="table-toolbar business-table-toolbar"><div className="table-count"><strong>{loading ? '—' : number(pagination.total)}</strong> businesses</div><div className="business-list-filters"><select value={listBusinessTypeId} onChange={(event) => { setListBusinessTypeId(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} aria-label="Filter by business type"><option value="">All business types</option>{businessTypes.map((type) => <option key={type.key} value={type.key}>{type.labels?.fr || type.labels?.en || type.key}</option>)}</select><select value={setupFilter} onChange={(event) => { setSetupFilter(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} aria-label="Filter by setup status"><option value="">All setup statuses</option><option value="draft">Draft</option><option value="ready">Ready</option><option value="archived">Archived</option></select><select value={verificationFilter} onChange={(event) => { setVerificationFilter(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} aria-label="Filter by verification"><option value="">All verification</option><option value="verified">Verified</option><option value="unverified">Needs review</option></select><form className="search-form" onSubmit={submitSearch}><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search businesses" /><button aria-label="Search"><ArrowUpRight size={15} /></button></form></div></div>
       {error && <ErrorBanner message={error} onRetry={reload} />}
+      {notice && <div className="success-notice business-notice" role="status">{notice}</div>}
       <div className="table-scroll"><table><thead><tr><th>BUSINESS</th><th>ACTIVITY</th><th>SETUP</th><th>VERIFICATION</th><th>CREATED</th></tr></thead><tbody>
-        {items.map((company) => <tr key={company._id}><td><div className="entity-cell"><span className="entity-avatar">{(company.name || 'E').slice(0, 1).toUpperCase()}</span><span><b>{company.name || 'Sans nom'}</b><small>{company.ownerId?.name || 'Propriétaire non renseigné'}</small></span></div></td><td><span className="type-label">{company.businessTypeId || company.categoryId || 'Non définie'}</span></td><td><StatusTag value={company.setupStatus || 'incomplete'} /></td><td><span className={`verify-state ${company.isVerified ? 'verified' : ''}`}><i />{company.isVerified ? 'Vérifiée' : 'À vérifier'}</span></td><td className="date-cell">{shortDate(company.createdAt)}</td></tr>)}
-        {!loading && !items.length && <tr><td colSpan="5"><EmptyState title="Aucune entreprise trouvée" text={query ? 'Modifie ta recherche et réessaie.' : 'Les inscriptions apparaîtront ici.'} /></td></tr>}
+        {items.map((company) => <tr key={company._id} className={selectedCompanyId === company._id ? 'selected-business-row' : ''}><td><button type="button" className="business-open-button" onClick={() => selectBusiness(company._id)} disabled={sessionBusy || saving} aria-label={`Ouvrir ${company.name || 'la boutique'}`}><span className="entity-cell"><span className="entity-avatar">{(company.name || 'E').slice(0, 1).toUpperCase()}</span><span><b>{company.name || 'Sans nom'}</b><small>{company.ownerId?.name || 'Propriétaire non renseigné'}</small></span></span></button></td><td><span className="type-label">{businessTypes.find((type) => type.key === (company.businessTypeId || company.categoryId))?.labels?.fr || company.businessTypeId || company.categoryId || 'Non définie'}</span></td><td><StatusTag value={company.setupStatus || 'incomplete'} /></td><td><span className={`verify-state ${company.isVerified ? 'verified' : ''}`}><i />{company.isVerified ? 'Vérifiée' : 'À vérifier'}</span></td><td className="date-cell">{shortDate(company.createdAt)}</td></tr>)}
+        {!loading && !items.length && <tr><td colSpan="5"><EmptyState title="Aucune entreprise trouvée" text={query || listBusinessTypeId || setupFilter || verificationFilter ? 'Modifie ou efface les filtres pour élargir les résultats.' : 'Les inscriptions apparaîtront ici.'} /></td></tr>}
         {loading && <tr><td colSpan="5"><LoadingLine /></td></tr>}
-      </tbody></table></div><div className="table-foot">Affichage de {items.length} sur {number(pagination?.total)} entreprises · Consultation seule</div>
+      </tbody></table></div><div className="table-pagination business-pagination"><div><b>{pagination.total ? (pagination.page - 1) * pagination.limit + 1 : 0}–{Math.min(pagination.page * pagination.limit, pagination.total)}</b> sur {number(pagination.total)} boutiques</div><div className="pagination-controls"><button className="secondary-button" disabled={pagination.page <= 1 || loading} onClick={() => setPagination((current) => ({ ...current, page: current.page - 1 }))}>Précédent</button><span>Page {pagination.page} / {Math.max(1, pagination.pages)}</span><button className="secondary-button" disabled={pagination.page >= pagination.pages || loading} onClick={() => setPagination((current) => ({ ...current, page: current.page + 1 }))}>Suivant</button></div><small>Sélectionne une boutique pour la gérer</small></div>
+      {selectedCompanyId && <div className="business-admin-detail">
+        {detailLoading ? <LoadingLine /> : selectedCompany ? <>
+          <div className="business-workbench">
+          <div className="business-admin-main">
+          <div className="business-admin-heading"><div><span className="eyebrow">GESTION DE BOUTIQUE</span><h2>{selectedCompany.name}</h2><p>{selectedCompany.ownerId?.name || 'Propriétaire non renseigné'} · {selectedCompany.isSuperAdmin ? 'Accès Super Admin' : 'Accès propriétaire'}</p></div><button type="button" className="icon-button" disabled={sessionBusy || saving} onClick={async () => { if (hasUnsavedChanges && !window.confirm('Abandonner les modifications non enregistrées ?')) return; if (!assistanceSession || await endAssistance()) { setSelectedCompanyId(''); setSelectedCompany(null); setSavedCompany(null) } }} aria-label="Fermer la fiche"><X size={16} /></button></div>
+          {assistanceSession ? <div className={`assistance-banner ${sessionActive ? 'active' : 'expired'}`} role="status"><div><b>{sessionActive ? `Assistance active · ${remainingSessionLabel} restantes` : 'Assistance expirée'}</b><span>{sessionActive ? `Expiration ${shortDate(assistanceSession.expiresAt, true)}` : 'Terminez cette session avant d’en démarrer une autre.'}</span></div><button type="button" className="secondary-button" disabled={sessionBusy || saving} onClick={endAssistance}>Terminer</button></div> : <><div className="business-readonly-note"><LockKeyhole size={14} /><span>Lecture seule. Démarrez une session d’assistance pour modifier cette boutique.</span></div><form className="assistance-start" onSubmit={startAssistance}><label>Motif d’intervention<input value={businessReason} onChange={(event) => setBusinessReason(event.target.value)} minLength="8" maxLength="500" required placeholder="Décris la demande ou le problème traité" /></label><button className="secondary-button" disabled={sessionBusy || businessReason.trim().length < 8}>{sessionBusy ? 'Démarrage…' : 'Démarrer l’assistance'}</button></form></>}
+          <div className="business-verification-control"><div><StatusTag value={isVerified ? 'verified' : 'pending'} /><span>{isVerified ? 'Boutique vérifiée par GoOn.' : 'Vérifie la boutique avant de lui attribuer le statut vérifié. Cette action ne la publie pas.'}</span></div><button type="button" className={isVerified ? 'danger-button' : 'secondary-button'} disabled={!sessionActive || saving || isArchived} onClick={async () => { const next = !isVerified; if (!window.confirm(`${next ? 'Marquer' : 'Retirer la vérification de'} « ${selectedCompany.name} » ${next ? 'comme vérifiée' : ''} ?`)) return; setSaving(true); setError(''); setNotice(''); try { const token = await tokenFor(tokenUser); const result = await apiRequest(`/admin/businesses/${selectedCompany._id}/verification`, { token, method: 'PATCH', assistanceSessionId: assistanceSession.id, body: { isVerified: next } }); setSelectedCompany((current) => ({ ...current, ...result.data })); setNotice(result.unchanged ? 'La boutique possède déjà ce statut.' : next ? 'Boutique vérifiée et action journalisée.' : 'Vérification retirée et action journalisée.'); reload() } catch (verificationError) { setError(verificationError.message) } finally { setSaving(false) } }}>{saving ? 'Enregistrement…' : isVerified ? 'Retirer la vérification' : 'Marquer comme vérifiée'}</button></div>
+          <form className="business-category-transfer" onSubmit={transferCategory}>
+            <label>Catégorie d’activité<select value={categoryKey} onChange={(event) => setCategoryKey(event.target.value)} disabled={!sessionActive || saving || isArchived || !businessTypes.length} aria-label="Catégorie d’activité">
+              {!businessTypes.some((item) => item.key === categoryKey) && <option value={categoryKey}>{categoryKey || 'Choisir une catégorie'}</option>}
+              {businessTypes.map((item) => <option key={item.key} value={item.key}>{item.labels?.fr || item.labels?.en || item.key}</option>)}
+            </select></label>
+            <button type="submit" className="secondary-button" disabled={!sessionActive || saving || hasUnsavedChanges || isArchived || !categoryKey || categoryKey === (selectedCompany.businessTypeId || selectedCompany.categoryId)}>{saving ? 'Enregistrement…' : 'Transférer la catégorie'}</button>
+          </form>
+          <form className="business-admin-form" onSubmit={saveBusiness}>
+            <fieldset disabled={!sessionActive || saving || isArchived}>
+            <label>Nom<input value={selectedCompany.name || ''} onChange={(event) => updateField('name', event.target.value)} required maxLength="120" /></label>
+            <label>Description<textarea value={selectedCompany.description || ''} onChange={(event) => updateField('description', event.target.value)} rows="2" maxLength="2000" placeholder="Présente l’activité et les services de la boutique." /><span className="business-field-count">{(selectedCompany.description || '').length}/2000 caractères</span></label>
+            <div className="business-admin-fields"><label>E-mail<input type="email" value={selectedCompany.email || ''} onChange={(event) => updateField('email', event.target.value)} maxLength="160" /></label><label>Téléphone<input value={selectedCompany.phone || ''} onChange={(event) => updateField('phone', event.target.value)} maxLength="40" /></label></div>
+            <div className="business-admin-fields"><label>Site web<input value={selectedCompany.website || ''} onChange={(event) => updateField('website', event.target.value)} maxLength="200" /></label><label>Adresse<input value={selectedCompany.location || ''} onChange={(event) => updateField('location', event.target.value)} maxLength="300" /></label></div>
+            <section className="business-hours-editor" aria-label="Horaires d’ouverture">
+              <div className="business-hours-heading"><b>Horaires d’ouverture</b><div className="business-hours-modes" role="group" aria-label="Mode de saisie des horaires"><button type="button" className={openingHoursMode === 'schedule' ? 'active' : ''} aria-pressed={openingHoursMode === 'schedule'} onClick={() => changeOpeningHoursMode('schedule')}>Créneaux</button><button type="button" className={openingHoursMode === 'note' ? 'active' : ''} aria-pressed={openingHoursMode === 'note'} onClick={() => changeOpeningHoursMode('note')}>Note libre</button></div></div>
+              {openingHoursMode === 'schedule' ? <>
+                <div className="business-weekly-schedule" role="group" aria-label="Horaires par jour">{BUSINESS_WEEK_DAYS.map((day) => {
+                  const hours = hoursDraft[day.key] || { open: '', close: '' }
+                  const dayOpen = Boolean(hours.open && hours.close)
+                  return <div className={`business-hours-day ${dayOpen ? 'open' : ''}`} key={day.key}>
+                    <label className="business-hours-day-toggle"><input type="checkbox" checked={dayOpen} onChange={(event) => updateHoursDraft({ ...hoursDraft, [day.key]: event.target.checked ? { open: '09:00', close: '17:00' } : { open: '', close: '' } })} /><b>{day.label}</b></label>
+                    {dayOpen ? <div className="business-day-times"><select aria-label={`Ouverture ${day.label}`} value={hours.open} onChange={(event) => updateHoursDraft({ ...hoursDraft, [day.key]: { ...hours, open: event.target.value } })}>{BUSINESS_TIME_OPTIONS.map((time) => <option key={time} value={time}>{time}</option>)}</select><span>à</span><select aria-label={`Fermeture ${day.label}`} value={hours.close} onChange={(event) => updateHoursDraft({ ...hoursDraft, [day.key]: { ...hours, close: event.target.value } })}>{BUSINESS_TIME_OPTIONS.map((time) => <option key={time} value={time}>{time}</option>)}</select></div> : <span className="business-hours-closed">Fermé</span>}
+                  </div>
+                })}</div>
+                <div className={`business-hours-help ${invalidHoursRange ? 'invalid' : ''}`}>{invalidHoursRange ? `Corrige les horaires de ${invalidHoursDays.map((day) => day.label).join(', ')}.` : openDayCount ? `${openDayCount} jour${openDayCount > 1 ? 's' : ''} ouvert${openDayCount > 1 ? 's' : ''} · fermé par défaut les autres jours.` : 'Sélectionne les jours d’ouverture.'}</div>
+              </> : <label className="business-hours-note"><span>Note sur les horaires</span><textarea value={selectedCompany.openingHours || ''} onChange={(event) => updateField('openingHours', event.target.value)} rows="2" maxLength="180" placeholder="Ajoute une précision non représentée par les créneaux." /><small>{(selectedCompany.openingHours || '').length}/180 caractères</small></label>}
+            </section>
+            <div className="business-admin-actions"><span>{hasUnsavedChanges ? 'Modifications en attente · journalisées à l’enregistrement.' : sessionActive ? 'Aucune modification en attente.' : 'Session d’assistance requise pour modifier le profil.'}</span><button className="primary-button" disabled={saving || !sessionActive || !hasUnsavedChanges || invalidHoursRange}><Save size={14} />{saving ? 'Enregistrement…' : hasUnsavedChanges ? 'Enregistrer les modifications' : 'Aucune modification'}</button></div>
+            </fieldset>
+          </form>
+          {hasUnsavedChanges && <div className="business-unsaved-notice" role="status"><span>Modifications non enregistrées</span><button type="button" className="secondary-button" onClick={discardBusinessChanges} disabled={saving}>Annuler</button></div>}
+          <div className="business-danger-zone">
+            <div><b>{isArchived ? 'Boutique archivée' : 'Archiver la boutique'}</b><p>{isArchived ? 'Restaure la boutique pour la modifier.' : 'Retire la boutique de la publication sans effacer son historique.'}</p></div>
+            <div className="business-delete-controls"><input value={archiveConfirmation} onChange={(event) => setArchiveConfirmation(event.target.value)} disabled={!sessionActive || saving || hasUnsavedChanges} aria-label="Nom exact de la boutique pour confirmation" placeholder="Nom exact de la boutique" /><button type="button" className="danger-button" disabled={!sessionActive || saving || hasUnsavedChanges || archiveConfirmation !== selectedCompany.name} onClick={changeArchiveState}>{saving ? 'Enregistrement…' : isArchived ? 'Restaurer' : 'Archiver'}</button></div>
+          </div>
+          </div>
+          <BusinessPhonePreview key={`${selectedCompany._id}:${selectedCompany.businessTypeId || ''}`} company={selectedCompany} businessTypes={businessTypes} />
+          </div>
+        </> : null}
+      </div>}
+    </section>
+  </>
+}
+
+function resolvePreviewImage(value) {
+  const image = String(value || '').trim()
+  if (!image) return ''
+  if (/^https?:\/\//i.test(image)) {
+    if (!image.includes('/uploads/')) return image
+    try { return `${API_BASE}${new URL(image).pathname}${new URL(image).search}` } catch { return image }
+  }
+  return `${API_BASE}${image.startsWith('/') ? image : `/${image}`}`
+}
+
+function BusinessPhonePreview({ company, businessTypes }) {
+  const [selectedSection, setSelectedSection] = useState('')
+  const [catalogResult, setCatalogResult] = useState({ key: '', items: [], error: '' })
+  const [catalogSearch, setCatalogSearch] = useState('')
+  const [catalogCategory, setCatalogCategory] = useState('')
+  const [catalogSort, setCatalogSort] = useState('popular')
+  const [catalogFiltersOpen, setCatalogFiltersOpen] = useState(false)
+  const [retailView, setRetailView] = useState('home')
+  const [selectedCatalogItemId, setSelectedCatalogItemId] = useState('')
+  const [previewCartCount, setPreviewCartCount] = useState(0)
+  const [previewCartOpen, setPreviewCartOpen] = useState(false)
+  const [fulfillmentType, setFulfillmentType] = useState('dine_in')
+  const [rentalSearch, setRentalSearch] = useState('')
+  const [rentalShowAll, setRentalShowAll] = useState(false)
+  const [rentalFiltersOpen, setRentalFiltersOpen] = useState(false)
+  const [rentalPriceFilter, setRentalPriceFilter] = useState('all')
+  const [savedRentalIds, setSavedRentalIds] = useState([])
+  const [selectedRentalServiceId, setSelectedRentalServiceId] = useState('')
+  const [activeBottomTab, setActiveBottomTab] = useState('home')
+  const categoryIds = [company.categoryId, ...(Array.isArray(company.categoryIds) ? company.categoryIds : []), company.businessTypeId]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+  const allServices = Array.isArray(company.services) ? company.services : []
+  const services = allServices.slice(0, 6)
+  const primaryCategoryId = categoryIds[0] || ''
+  const isRestaurant = categoryIds.includes('2')
+  const isRetail = Boolean(getProductCatalogCategoryId(categoryIds))
+  const experienceLayout = company.businessExperience?.layoutId || 'professional'
+  const publicSections = Array.isArray(company.businessExperience?.sections) ? company.businessExperience.sections : []
+  const canBook = Array.isArray(company.enabledModules)
+    ? company.enabledModules.some((module) => module.key === 'appointments' && module.enabled !== false)
+    : !isRetail
+  const supported = new Set([
+    ...(!isRetail ? ['services'] : []),
+    'gallery',
+    ...(isRestaurant ? ['menu'] : []),
+    ...(isRetail ? ['products'] : []),
+    ...(canBook ? ['booking'] : []),
+    ...(Number(company.appreciationSummary?.total || 0) > 0 ? ['testimonials'] : []),
+    ...(company.location || company.openingHours ? ['location'] : []),
+    ...(company.phone || company.email || company.website ? ['contact'] : []),
+  ])
+  const defaultSections = isRestaurant ? ['menu', 'booking', 'gallery'] : isRetail ? ['products', 'gallery'] : ['services', 'booking', 'gallery']
+  const configuredSections = publicSections.length ? publicSections.map((section) => section.key) : defaultSections
+  const sections = [...new Set(configuredSections)].filter((section) => supported.has(section))
+  const labels = Object.fromEntries(publicSections.map((section) => [section.key, section.title]))
+  const sectionLabels = Object.fromEntries(Object.entries(BUSINESS_EXPERIENCE_SECTION_LABELS).map(([key, label]) => [key, label.fr]))
+  const navItems = sections.map((key) => ({ key, title: labels[key] || sectionLabels[key] || key }))
+  const defaultSection = isRestaurant ? 'menu' : isRetail ? 'products' : sections.includes('services') ? 'services' : sections[0] || 'services'
+  const activeSection = sections.includes(selectedSection) ? selectedSection : defaultSection
+  const isPublished = company.setupStatus === 'ready' || Boolean(company.profileValidatedAt)
+  const isArchived = Boolean(company.archive?.archivedAt)
+  const coverImage = company.carouselImages?.[0] || (isRestaurant || isRetail ? company.backgroundImage || company.galleryImages?.[0] : '') || ''
+  const categoryOptions = businessTypes.map((item) => ({
+    id: String(item.key || item.id || ''),
+    label: item.labels?.fr || item.labels?.en || item.label || '',
+    icon: item.icon || '🏢',
+  }))
+  const businessTypeLabel = categoryOptions.find((item) => item.id === primaryCategoryId)?.label || ''
+  const isVehicleRental = isVehicleRentalCompany(company, allServices, businessTypeLabel)
+  const rentalKind = getVehicleRentalKind(company, allServices)
+  const rentalVocabulary = getVehicleRentalVocabulary(rentalKind)
+  const visual = getCompanyCategoryVisual(
+    primaryCategoryId,
+    categoryOptions,
+    'GoOn',
+    company.designPresetId,
+    experienceLayout,
+  )
+  const businessLabel = visual.label
+  const previewStyle = {
+    '--phone-accent': visual.accent,
+    '--phone-background': visual.background,
+    '--phone-shape': visual.shape,
+    '--phone-text': visual.text,
+    '--phone-muted': visual.muted,
+    '--phone-layout': visual.layout,
+  }
+
+  useEffect(() => {
+    if (!['menu', 'products'].includes(activeSection) || !isPublished || isArchived || (!isRestaurant && !isRetail)) return undefined
+    let active = true
+    let requestPending = false
+    const loadCatalog = async () => {
+      if (requestPending) return
+      requestPending = true
+      const path = isRestaurant
+        ? `/products/public/company/${company._id}`
+        : `/products/public/retail/company/${company._id}`
+      try {
+        const result = await apiRequest(`${path}?page=1&limit=100`)
+        if (active) setCatalogResult({ key: activeSection, items: result.data || [], error: '' })
+      } catch (error) {
+        if (active) setCatalogResult({ key: activeSection, items: [], error: error.message })
+      } finally {
+        requestPending = false
+      }
+    }
+    loadCatalog()
+    const interval = window.setInterval(loadCatalog, 15000)
+    return () => { active = false; window.clearInterval(interval) }
+  }, [company._id, activeSection, isPublished, isArchived, isRestaurant, isRetail])
+
+  const showCatalog = ['menu', 'products'].includes(activeSection)
+  const catalogLoading = showCatalog && isPublished && !isArchived && (isRestaurant || isRetail) && catalogResult.key !== activeSection
+  const catalogItems = catalogResult.key === activeSection ? catalogResult.items : []
+  const catalogCategories = [...new Set(catalogItems.map((item) => String(item.category || '').trim()).filter(Boolean))]
+  const catalogNeedle = catalogSearch.trim().toLocaleLowerCase()
+  const matchingCatalogItems = catalogItems.filter((item) => (
+    (!catalogCategory || String(item.category || '').trim() === catalogCategory)
+    && (!catalogNeedle || `${item.name || ''} ${item.description || ''} ${item.category || ''}`.toLocaleLowerCase().includes(catalogNeedle))
+  ))
+  const filteredCatalogItems = [...matchingCatalogItems].sort((left, right) => catalogSort === 'price'
+    ? Number(left.priceMinor || 0) - Number(right.priceMinor || 0)
+    : Number(right.likesCount || 0) - Number(left.likesCount || 0))
+  const featuredCatalogItem = catalogItems.find((item) => item.isFeatured && item.isAvailable !== false)
+    || catalogItems.find((item) => item.isAvailable !== false)
+    || catalogItems[0]
+  const selectedCatalogItem = catalogItems.find((item) => String(item._id) === selectedCatalogItemId)
+  const gallery = [...new Set([...(company.carouselImages || []), ...(company.galleryImages || [])].filter(Boolean))].slice(0, 6)
+  const previewTitle = labels[activeSection] || sectionLabels[activeSection] || activeSection
+  const rentalServices = allServices.filter((service) => {
+    const text = `${service.brand || ''} ${service.name || ''} ${service.description || ''} ${service.vehicleType || ''} ${service.category || ''}`.toLocaleLowerCase()
+    const hasPrice = Number.isFinite(Number(service.price)) && Number(service.price) > 0
+    return (!rentalSearch.trim() || text.includes(rentalSearch.trim().toLocaleLowerCase()))
+      && (rentalPriceFilter === 'all' || (rentalPriceFilter === 'priced' ? hasPrice : !hasPrice))
+  })
+  const rentalServiceKey = (service, index) => String(service?._id || service?.id || service?.name || `vehicle-${index}`)
+  const selectedRentalService = allServices.find((service, index) => rentalServiceKey(service, index) === selectedRentalServiceId)
+
+  function renderVehicleRentalPreview() {
+    const featuredService = rentalServices[0]
+    const moreServices = rentalServices.slice(1, 4)
+    const location = company.location || company.address || company.city || ''
+    const openService = (service) => setSelectedRentalServiceId(rentalServiceKey(service, allServices.indexOf(service)))
+    if (selectedRentalService) {
+      const serviceIndex = allServices.indexOf(selectedRentalService)
+      return <div className="business-phone-rental business-phone-rental-detail">
+        <button type="button" className="business-phone-rental-back" onClick={() => setSelectedRentalServiceId('')}><ChevronLeft size={13} /> Back to vehicles</button>
+        <img className="business-phone-rental-detail-image" src={resolvePreviewImage(getVehicleRentalCardImage(selectedRentalService, serviceIndex, rentalKind))} alt="" />
+        <div className="business-phone-rental-detail-copy">
+          <span>{location || 'Location details available from the business'}</span>
+          <h2>{[selectedRentalService.brand, selectedRentalService.name].filter(Boolean).join(' ') || 'Vehicle'}</h2>
+          <b>{formatVehicleRentalPrice(selectedRentalService)}</b>
+          <p>{selectedRentalService.description || 'Details available from the business.'}</p>
+          <button type="button" className="business-phone-rental-details">Choose a date and send request</button>
+        </div>
+      </div>
+    }
+    return <div className="business-phone-rental">
+      {rentalShowAll ? <div className="business-phone-rental-explore-heading"><button type="button" onClick={() => setRentalShowAll(false)}><ChevronLeft size={14} /></button><span><b>Explore {rentalVocabulary.plural}</b><small>{rentalServices.length} listings</small></span></div> : <div className="business-phone-rental-intro"><h2>{rentalVocabulary.find}</h2><p>{company.description || `${allServices.length} rental offer${allServices.length === 1 ? '' : 's'}`}</p></div>}
+      <div className="business-phone-rental-search">
+        <div><Search size={14} /><input value={rentalSearch} onChange={(event) => setRentalSearch(event.target.value)} placeholder={rentalVocabulary.search} aria-label={rentalVocabulary.search} /></div>
+        <button type="button" aria-label="Filters" aria-expanded={rentalFiltersOpen} onClick={() => setRentalFiltersOpen((current) => !current)}><SlidersHorizontal size={15} /></button>
+      </div>
+      {rentalFiltersOpen && <div className="business-phone-rental-filters" role="group" aria-label="Filter by price">
+        {[['all', 'All prices'], ['priced', 'Price listed'], ['request', 'Price on request']].map(([value, label]) => <button key={value} type="button" className={rentalPriceFilter === value ? 'active' : ''} onClick={() => setRentalPriceFilter(value)}>{label}</button>)}
+      </div>}
+      {!rentalShowAll && <div className="business-phone-pickup">
+        <MapPin size={16} />
+        <span><small>PICK-UP LOCATION</small><b>{location || 'Confirm pick-up location with the company'}</b></span>
+        <ChevronRight size={16} />
+      </div>}
+      {rentalShowAll ? <div className="business-phone-rental-all-list">{rentalServices.map((service) => {
+        const serviceIndex = allServices.indexOf(service)
+        return <button type="button" className="business-phone-rental-more-item" key={rentalServiceKey(service, serviceIndex)} onClick={() => openService(service)}>
+          <img src={resolvePreviewImage(getVehicleRentalCardImage(service, serviceIndex, rentalKind))} alt="" />
+          <span><b>{[service.brand, service.name].filter(Boolean).join(' ') || 'Vehicle'}</b><small>{service.description || 'View vehicle details'}</small></span>
+          <strong>{formatVehicleRentalPrice(service)}</strong>
+        </button>
+      })}{!rentalServices.length && <p className="business-phone-rental-empty">No vehicles match these filters.</p>}</div> : <>
+      <div className="business-phone-rental-heading"><h3>{rentalVocabulary.featured}</h3><button type="button" onClick={() => setRentalShowAll(true)}>See All <ChevronRight size={13} /></button></div>
+      {featuredService ? <article className="business-phone-rental-featured">
+        <div className="business-phone-rental-image-wrap">
+          <img src={resolvePreviewImage(getVehicleRentalCardImage(featuredService, 0, rentalKind))} alt="" />
+          <button type="button" aria-label="Save vehicle preview" aria-pressed={savedRentalIds.includes(rentalServiceKey(featuredService, 0))} onClick={() => setSavedRentalIds((current) => current.includes(rentalServiceKey(featuredService, 0)) ? current.filter((id) => id !== rentalServiceKey(featuredService, 0)) : [...current, rentalServiceKey(featuredService, 0)])}><Heart size={16} fill={savedRentalIds.includes(rentalServiceKey(featuredService, 0)) ? 'currentColor' : 'none'} /></button>
+        </div>
+        <div className="business-phone-rental-info">
+          {location && <div className="business-phone-rental-address"><MapPin size={11} /><span>{location}</span></div>}
+          <div className="business-phone-rental-title"><b>{[featuredService.brand, featuredService.name].filter(Boolean).join(' ') || 'Vehicle'}</b><strong>{formatVehicleRentalPrice(featuredService)}</strong></div>
+          {featuredService.description && <p>{featuredService.description}</p>}
+          <button type="button" className="business-phone-rental-details" onClick={() => openService(featuredService)}>View details</button>
+        </div>
+      </article> : <p className="business-phone-rental-empty">No vehicles listed yet.</p>}
+      {moreServices.length > 0 && <>
+        <div className="business-phone-rental-heading business-phone-rental-heading-more"><h3>More {rentalVocabulary.plural}</h3><button type="button" onClick={() => setRentalShowAll(true)}>See All <ChevronRight size={13} /></button></div>
+        <div className="business-phone-rental-more">{moreServices.map((service) => {
+          const serviceIndex = allServices.indexOf(service)
+          return <button type="button" key={rentalServiceKey(service, serviceIndex)} onClick={() => openService(service)}>
+            <img src={resolvePreviewImage(getVehicleRentalCardImage(service, serviceIndex, rentalKind))} alt="" />
+            <span><b>{[service.brand, service.name].filter(Boolean).join(' ') || 'Vehicle'}</b><small>{formatVehicleRentalPrice(service)}</small></span>
+          </button>
+        })}</div>
+      </>}
+      </>}
+    </div>
+  }
+
+  function renderCatalogDetail(item) {
+    if (!item) return null
+    const image = resolvePreviewImage(item.imageUrl || item.image)
+    return <div className="business-phone-catalog-detail">
+      <button type="button" className="business-phone-catalog-back" onClick={() => setSelectedCatalogItemId('')}><ChevronLeft size={13} /> Back to {isRestaurant ? 'menu' : 'shop'}</button>
+      {image ? <img className="business-phone-catalog-detail-image" src={image} alt="" /> : <div className="business-phone-catalog-detail-placeholder">{visual.icon}</div>}
+      <div className="business-phone-catalog-detail-copy">
+        <small>{item.category || businessLabel}</small>
+        <h2>{item.name || 'Item'}</h2>
+        <strong>{item.priceMinor != null ? money(item.priceMinor, item.currency) : 'Price on request'}</strong>
+        <p>{item.description || 'Details available from the business.'}</p>
+        {item.prepTimeMinutes ? <small>Preparation · {item.prepTimeMinutes} min</small> : null}
+        <button type="button" onClick={() => { setPreviewCartCount((count) => count + 1); setSelectedCatalogItemId('') }}>{isRestaurant ? 'Add to order' : 'Add to cart'}</button>
+      </div>
+    </div>
+  }
+
+  function renderRestaurantPreview() {
+    if (!isPublished || isArchived) return <p className="business-phone-catalog-empty">The menu is hidden until this restaurant is published.</p>
+    if (catalogLoading) return <p className="business-phone-catalog-empty">Loading menu…</p>
+    if (catalogResult.error) return <p className="business-phone-catalog-empty">The menu is temporarily unavailable.</p>
+    if (selectedCatalogItem) return renderCatalogDetail(selectedCatalogItem)
+    if (previewCartOpen) return <div className="business-phone-catalog-empty-state"><h3>Your order · {previewCartCount}</h3><p>This preview does not submit real orders.</p><button type="button" onClick={() => setPreviewCartOpen(false)}>Continue browsing</button></div>
+
+    const offerItem = featuredCatalogItem
+    const offerImage = resolvePreviewImage(offerItem?.imageUrl || coverImage)
+    return <div className="business-phone-restaurant">
+      <div className="business-phone-menu-header">
+        <div><MapPin size={12} /><span>{company.location || 'Address not provided'}</span></div>
+        <button type="button" onClick={() => setPreviewCartOpen(true)}><ShoppingCart size={13} /><small>{previewCartCount}</small></button>
+      </div>
+      <div className="business-phone-fulfillment">
+        {['dine_in', 'takeaway'].map((type) => <button key={type} type="button" className={fulfillmentType === type ? 'active' : ''} onClick={() => setFulfillmentType(type)}>{type === 'dine_in' ? 'Eat in' : 'Take away'}</button>)}
+      </div>
+      {offerItem ? <button type="button" className="business-phone-menu-featured" onClick={() => setSelectedCatalogItemId(String(offerItem._id))}>
+        {offerImage ? <img src={offerImage} alt="" /> : null}<span>Chef’s pick</span><b>{offerItem.name}</b>
+      </button> : null}
+      <div className="business-phone-menu-search"><Search size={12} /><input value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder="Search dishes" aria-label="Search dishes" /><button type="button" aria-label="Menu filters" aria-expanded={catalogFiltersOpen} onClick={() => setCatalogFiltersOpen((open) => !open)}><SlidersHorizontal size={13} /></button></div>
+      {catalogFiltersOpen && <div className="business-phone-menu-sort"><button type="button" className={catalogSort === 'popular' ? 'active' : ''} onClick={() => setCatalogSort('popular')}>Popular</button><button type="button" className={catalogSort === 'price' ? 'active' : ''} onClick={() => setCatalogSort('price')}>Price: low to high</button></div>}
+      <div className="business-phone-catalog-categories">
+        {['', ...catalogCategories].map((category) => <button type="button" key={category || 'all'} className={catalogCategory === category ? 'active' : ''} onClick={() => setCatalogCategory(category)}>{category || 'For you'}</button>)}
+      </div>
+      {filteredCatalogItems.length ? <div className="business-phone-menu-grid">{filteredCatalogItems.map((item) => <article className="business-phone-menu-dish" key={item._id}>
+        <button type="button" className="business-phone-menu-dish-main" onClick={() => setSelectedCatalogItemId(String(item._id))}>
+          {item.imageUrl ? <img src={resolvePreviewImage(item.imageUrl)} alt="" /> : <span className="business-phone-menu-placeholder">🍽️</span>}
+          {item.badge && <small className="business-phone-menu-badge">{item.badge === 'offer' ? 'Offer' : item.badge}</small>}
+          <span className="business-phone-menu-dish-copy"><b>{item.name}</b><small>{item.prepTimeMinutes ? `${item.prepTimeMinutes} min` : ''}{item.calories ? ` · ${item.calories} kcal` : ''}</small><strong>{item.priceMinor != null ? money(item.priceMinor, item.currency) : 'Price on request'}</strong></span>
+        </button>
+        <button type="button" className="business-phone-menu-add" aria-label={`Add ${item.name}`} onClick={() => setPreviewCartCount((count) => count + 1)}>+</button>
+      </article>)}</div> : <p className="business-phone-catalog-empty">{catalogItems.length ? 'No dishes in this category.' : 'The menu will be available soon.'}</p>}
+    </div>
+  }
+
+  function renderRetailPreview() {
+    if (!isPublished || isArchived) return <p className="business-phone-catalog-empty">The shop is not published yet.</p>
+    if (catalogLoading) return <p className="business-phone-catalog-empty">Loading products…</p>
+    if (catalogResult.error) return <p className="business-phone-catalog-empty">Unable to load the shop.</p>
+    if (selectedCatalogItem) return renderCatalogDetail(selectedCatalogItem)
+
+    const retailCover = resolvePreviewImage(coverImage)
+    return <div className="business-phone-retail">
+      <div className="business-phone-retail-header"><span>{visual.icon}</span><div><small>{businessLabel}</small><b>{company.name}</b></div><button type="button" onClick={() => setPreviewCartOpen(true)}><ShoppingCart size={13} /><small>{previewCartCount}</small></button></div>
+      {previewCartOpen ? <div className="business-phone-catalog-empty-state"><h3>My cart · {previewCartCount}</h3><p>This preview does not submit real orders.</p><button type="button" onClick={() => setPreviewCartOpen(false)}>Continue shopping</button></div> : <>
+        <div className="business-phone-retail-cover" style={retailCover ? { backgroundImage: `linear-gradient(180deg, #100c1666, #100c16b8), url("${retailCover}")` } : undefined}>
+          <small>{businessLabel}</small><b>{retailView === 'home' ? `Discover ${company.name || 'the shop'}` : 'Explore products'}</b><span>{company.description || 'Technology for everyday life'}</span>
+          <button type="button" onClick={() => setRetailView('explore')}>Explore the shop <ArrowUpRight size={11} /></button>
+        </div>
+        <div className="business-phone-retail-tabs"><button type="button" className={retailView === 'home' ? 'active' : ''} onClick={() => setRetailView('home')}><Home size={12} /> Home</button><button type="button" className={retailView === 'explore' ? 'active' : ''} onClick={() => setRetailView('explore')}><Search size={12} /> Explore</button></div>
+        <div className="business-phone-retail-search"><Search size={12} /><input value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder="Search products" aria-label="Search products" /></div>
+        {retailView === 'home' && featuredCatalogItem ? <div className="business-phone-retail-featured"><div><b>Featured</b><button type="button" onClick={() => { setCatalogCategory(''); setCatalogSearch(''); setRetailView('explore') }}>View all ›</button></div>
+          <button type="button" className="business-phone-retail-featured-card" onClick={() => setSelectedCatalogItemId(String(featuredCatalogItem._id))}>
+            {featuredCatalogItem.imageUrl ? <img src={resolvePreviewImage(featuredCatalogItem.imageUrl)} alt="" /> : <span>{visual.icon}</span>}
+            <section><b>{featuredCatalogItem.name}</b><strong>{featuredCatalogItem.priceMinor != null ? money(featuredCatalogItem.priceMinor, featuredCatalogItem.currency) : 'Price on request'}</strong><small>{featuredCatalogItem.category || ''}</small></section>
+          </button>
+        </div> : null}
+        {catalogCategories.length ? <div className="business-phone-catalog-categories">{['', ...catalogCategories].map((category) => <button type="button" key={category || 'all'} className={catalogCategory === category ? 'active' : ''} onClick={() => setCatalogCategory(category)}>{category || 'All'}</button>)}</div> : null}
+        {filteredCatalogItems.length ? <><h3 className="business-phone-retail-products-title">{retailView === 'home' ? 'Our products' : 'Explore products'}</h3><div className="business-phone-retail-grid">{(retailView === 'home' ? filteredCatalogItems.slice(0, 4) : filteredCatalogItems).map((item) => <button type="button" key={item._id} onClick={() => setSelectedCatalogItemId(String(item._id))}>
+          {item.imageUrl ? <img src={resolvePreviewImage(item.imageUrl)} alt="" /> : <span>{visual.icon}</span>}
+          <b>{item.name}</b><small>{item.description || item.category || ''}</small><strong>{item.priceMinor != null ? money(item.priceMinor, item.currency) : 'Price on request'}</strong>
+        </button>)}</div></> : <p className="business-phone-catalog-empty">{catalogItems.length ? 'No products match your search.' : 'Products will appear here when available.'}</p>}
+      </>}
+    </div>
+  }
+
+  function renderBottomTabPreview() {
+    const pages = {
+      bookings: ['Bookings', `Your requests with ${company.name || 'this business'} will appear here.`],
+      messages: ['Messages', `Your conversations with ${company.name || 'this business'} will appear here.`],
+      profile: ['Profile', 'Sign in to manage your GoOn profile.'],
+    }
+    const [title, description] = pages[activeBottomTab] || pages.bookings
+    return <div className="business-phone-app-page"><h2>{title}</h2><p>{description}</p><button type="button" onClick={() => setActiveBottomTab('home')}>Return to Home</button></div>
+  }
+
+  function renderPreviewSection() {
+    if (activeSection === 'services') {
+      return services.length
+        ? <div className={`business-phone-items business-phone-items--${experienceLayout}`}>{services.map((service, index) => {
+          const image = resolvePreviewImage(service.image || service.imageUrl)
+          const price = Number(service.price)
+          return <article className="business-phone-item" key={service._id || index}>
+            {image ? <img className="business-phone-service-image" src={image} alt="" /> : <span className="business-phone-service-icon">{visual.icon}</span>}
+            <div className="business-phone-service-copy"><b>{service.name || service.title || 'Service'}</b><p>{service.description || 'Détails disponibles auprès de la boutique.'}</p>
+              <span>{Number.isFinite(price) && price > 0 ? `${price.toLocaleString('fr-FR')} $` : 'Sur demande'}</span>
+            </div>
+          </article>
+        })}</div>
+        : <p>Aucun service enregistré pour cette boutique.</p>
+    }
+    if (showCatalog) {
+      if (!isPublished || isArchived) return <p>Le catalogue est masqué tant que la boutique n’est pas publiée.</p>
+      if (catalogLoading) return <p>Chargement du catalogue…</p>
+      if (catalogResult.error) return <p>Catalogue indisponible dans cet aperçu.</p>
+      return catalogItems.length
+        ? <div className={`business-phone-items business-phone-items--${experienceLayout}`}>{catalogItems.map((item) => <article className="business-phone-item" key={item._id}>
+          {item.imageUrl || item.image ? <img className="business-phone-service-image" src={resolvePreviewImage(item.imageUrl || item.image)} alt="" /> : null}
+          <div className="business-phone-service-copy"><b>{item.name}</b><p>{item.description || item.category || ''}</p>{item.priceMinor != null && <span>{money(item.priceMinor, item.currency)}</span>}</div>
+        </article>)}</div>
+        : <p>Aucun article public dans ce catalogue.</p>
+    }
+    if (activeSection === 'gallery') {
+      return gallery.length
+        ? <div className="business-phone-gallery">{gallery.map((image, index) => <img src={resolvePreviewImage(image)} alt={`${company.name} ${index + 1}`} key={`${image}-${index}`} />)}</div>
+        : <p>Aucune photo disponible.</p>
+    }
+    if (activeSection === 'location') return <div className="business-phone-fact"><MapPin size={14} /><span>{company.location || 'Adresse non renseignée'}{company.openingHours ? ` · ${company.openingHours}` : ''}</span></div>
+    if (activeSection === 'contact') return <div className="business-phone-facts">{company.phone && <span>{company.phone}</span>}{company.email && <span>{company.email}</span>}{company.website && <span>{company.website}</span>}</div>
+    if (activeSection === 'booking') return <><p>Parcours de réservation configuré dans l’application GoOn.</p><button className="business-phone-cta" disabled>Choisir un service</button></>
+    if (activeSection === 'testimonials') return <p>{company.appreciationSummary?.total || 0} avis client</p>
+    return <p>Cette section est définie par la configuration de la boutique.</p>
+  }
+
+  return <aside className="business-phone-preview" aria-label="Aperçu mobile de la boutique">
+    <div className="business-phone-preview-heading"><span><Eye size={14} /> APERÇU CLIENT</span><small>{isArchived ? 'Archivée' : isPublished ? 'Publique' : 'Brouillon'}</small></div>
+    <div className="business-phone-frame"><div className="business-phone-screen" style={previewStyle}>
+      <div className="business-phone-status"><span className="business-phone-time">9:41</span><i className="business-phone-dynamic-island" /><span className="business-phone-system-icons"><span>••••</span><Wifi size={12} /><BatteryFull size={14} /></span></div>
+      <div className="business-phone-toolbar" style={{ backgroundColor: visual.accent, color: '#FFFFFF' }}>
+        <button type="button" aria-label="Back preview"><ChevronLeft size={17} /></button>
+        <span>{company.name || 'GoOn'}</span>
+        <button type="button" className="business-phone-followers" aria-label="Followers"><Heart size={15} /><small>{company.followersCount || company.followerCount || 0}</small></button>
+        <button type="button" aria-label="Share preview"><ArrowUpRight size={16} /></button>
+      </div>
+      {activeBottomTab !== 'home' ? renderBottomTabPreview() : isVehicleRental ? <div className="business-phone-rental-scroll">{renderVehicleRentalPreview()}</div> : isRestaurant && activeSection === 'menu' ? <div className="business-phone-catalog-scroll">{renderRestaurantPreview()}</div> : isRetail && activeSection === 'products' ? <div className="business-phone-catalog-scroll">{renderRetailPreview()}</div> : <div className="business-phone-scroll">
+        <div className={`business-phone-hero business-phone-hero--${visual.layout} ${coverImage ? 'has-cover' : 'category-cover'}`} style={coverImage ? { backgroundImage: `linear-gradient(180deg, #10251c18, #10251ca8), url("${resolvePreviewImage(coverImage)}")` } : undefined}>
+          {coverImage ? <span className="business-phone-photo-badge">{visual.icon} {businessLabel}</span> : <span className="business-phone-cover-shape" />}
+          <div className="business-phone-hero-copy"><b>{company.name}</b>{!coverImage && <span>{businessLabel}</span>}</div>
+          {!coverImage && <span className="business-phone-cover-icon">{visual.icon}</span>}
+        </div>
+        {company.description && <p className="business-phone-description">{company.description}</p>}
+        <nav className="business-phone-nav" aria-label="Navigation de la boutique">
+          {navItems.map((item) => <button className={activeSection === item.key ? 'active' : ''} key={item.key} onClick={() => setSelectedSection(item.key)}>{item.title}</button>)}
+        </nav>
+        <div className="business-phone-content business-phone-section"><span className="business-phone-kicker">{businessLabel}</span><h3>{previewTitle}</h3>
+          {renderPreviewSection()}
+        </div>
+      </div>}
+      <nav className="business-phone-bottom-nav" aria-label="App navigation preview">
+        <button type="button" className={activeBottomTab === 'home' ? 'active' : ''} onClick={() => setActiveBottomTab('home')}><Home size={14} /><small>Home</small></button>
+        <button type="button" className={activeBottomTab === 'bookings' ? 'active' : ''} onClick={() => setActiveBottomTab('bookings')}><CalendarDays size={14} /><small>Bookings</small></button>
+        <button type="button" className={activeBottomTab === 'messages' ? 'active' : ''} onClick={() => setActiveBottomTab('messages')}><MessageCircle size={14} /><small>Messages</small></button>
+        <button type="button" className={activeBottomTab === 'profile' ? 'active' : ''} onClick={() => setActiveBottomTab('profile')}><UserRound size={14} /><small>Profile</small></button>
+      </nav>
+    </div></div>
+    <p className="business-phone-note">Aperçu navigable · actions métier non exécutées depuis ce téléphone.</p>
+  </aside>
+}
+
+function OrdersPage({ tokenUser }) {
+  const [orders, setOrders] = useState([])
+  const [selectedId, setSelectedId] = useState('')
+  const [status, setStatus] = useState('all')
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [reason, setReason] = useState('')
+  const [session, setSession] = useState(null)
+  const sessionRef = useRef(null)
+  const [sessionNow, setSessionNow] = useState(0)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(!previewMode)
+  const [busy, setBusy] = useState(false)
+  const [revision, reload] = useReload()
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [search])
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/orders${queryString({ page: 1, limit: 50, status, q: query })}`, { token }))
+      .then((result) => {
+        if (!active) return
+        const nextOrders = result.data || []
+        setOrders(nextOrders)
+        setSelectedId((current) => nextOrders.some((order) => order._id === current) ? current : nextOrders[0]?._id || '')
+        setError('')
+      })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, query, status, revision])
+  useEffect(() => {
+    if (!session) return undefined
+    const interval = window.setInterval(() => setSessionNow(Date.now()), 1000)
+    return () => window.clearInterval(interval)
+  }, [session])
+  useEffect(() => () => {
+    const currentSession = sessionRef.current
+    if (!currentSession) return
+    tokenFor(tokenUser)
+      .then((token) => apiRequest(`/admin/assistance-sessions/${currentSession.id}`, { token, method: 'DELETE' }))
+      .catch(() => {})
+  }, [tokenUser])
+
+  const selectedOrder = orders.find((order) => order._id === selectedId) || null
+  const orderCompanyId = selectedOrder?.companyId?._id || selectedOrder?.companyId || ''
+  const sessionActive = Boolean(session && String(session.companyId) === String(orderCompanyId) && Date.parse(session.expiresAt) > sessionNow)
+  const sessionCompanyMatches = Boolean(session && String(session.companyId) === String(orderCompanyId))
+  const actionsByStatus = {
+    draft: ['confirm', 'cancel'],
+    confirmed: ['ready', 'fulfill', 'cancel'],
+    ready: ['fulfill', 'cancel'],
+    fulfilled: [],
+    cancelled: [],
+  }
+  const actionLabels = { confirm: 'Confirmer', ready: 'Marquer prête', fulfill: 'Marquer servie', cancel: 'Annuler' }
+
+  async function endSession() {
+    if (!session || busy) return true
+    setBusy(true)
+    try {
+      const token = await tokenFor(tokenUser)
+      await apiRequest(`/admin/assistance-sessions/${session.id}`, { token, method: 'DELETE' })
+      sessionRef.current = null
+      setSession(null)
+      setReason('')
+      return true
+    } catch (sessionError) {
+      setError(sessionError.message)
+      return false
+    } finally { setBusy(false) }
+  }
+
+  async function startSession(event) {
+    event.preventDefault()
+    if (!selectedOrder || busy || reason.trim().length < 8) return
+    if (session && !await endSession()) return
+    setBusy(true)
+    setError('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest('/admin/assistance-sessions', {
+        token,
+        method: 'POST',
+        body: { companyId: String(orderCompanyId), reason: reason.trim() },
+      })
+      sessionRef.current = result.data
+      setSession(result.data)
+      setSessionNow(Date.parse(result.data.expiresAt) - 15 * 60 * 1000)
+    } catch (sessionError) { setError(sessionError.message) } finally { setBusy(false) }
+  }
+
+  async function changeOrderStatus(action) {
+    if (!selectedOrder || !sessionActive || busy) return
+    const confirmation = action === 'cancel'
+      ? `Annuler la commande ${selectedOrder.orderNumber} ? Le stock sera rétabli et un paiement autorisé sera libéré.`
+      : action === 'confirm' && ['stripe', 'paypal'].includes(selectedOrder.paymentMethod)
+        ? `Confirmer ${selectedOrder.orderNumber} et tenter la capture du paiement ?`
+        : `${actionLabels[action]} la commande ${selectedOrder.orderNumber} ?`
+    if (!window.confirm(confirmation)) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/sales-orders/${selectedOrder._id}/${action}`, {
+        token,
+        method: 'POST',
+        assistanceSessionId: session.id,
+      })
+      setOrders((current) => current.map((order) => order._id === result.data._id ? { ...order, ...result.data } : order))
+      setNotice(`Commande ${selectedOrder.orderNumber} : ${actionLabels[action].toLowerCase()} avec succès.`)
+      reload()
+    } catch (transitionError) { setError(transitionError.message) } finally { setBusy(false) }
+  }
+
+  function chooseOrder(order) {
+    if (busy) return
+    if (session && String(session.companyId) !== String(order.companyId?._id || order.companyId)) {
+      endSession().then((ended) => { if (ended) { setSelectedId(order._id); setNotice(''); setError('') } })
+      return
+    }
+    setSelectedId(order._id)
+    setNotice('')
+    setError('')
+  }
+
+  return <>
+    <PageHeading eyebrow="ORDER OPERATIONS" title="Orders" description="Review orders and apply store workflow transitions." action={<button className="secondary-button" onClick={reload} disabled={loading}><RefreshCw className={loading ? 'refresh-icon is-refreshing' : 'refresh-icon'} size={15} /> Actualiser</button>} />
+    {error && <ErrorBanner message={error} onRetry={reload} />}
+    {notice && <div className="success-notice" role="status">{notice}</div>}
+    <section className="panel orders-workspace">
+      <aside className="orders-list-panel">
+        <div className="user-list-heading"><b>Commandes</b><small>{orders.length} affichées</small></div>
+        <label className="user-search"><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="N° commande, client ou e-mail" aria-label="Rechercher une commande" /></label>
+        <div className="queue-filter"><select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Filtrer les commandes"><option value="all">Tous les statuts</option><option value="draft">Brouillon</option><option value="confirmed">Confirmée</option><option value="ready">Prête</option><option value="fulfilled">Servie</option><option value="cancelled">Annulée</option></select></div>
+        <div className="orders-list">{orders.map((order) => <button type="button" className={`orders-list-item ${selectedId === order._id ? 'selected' : ''}`} key={order._id} onClick={() => chooseOrder(order)}>
+          <div><b>{order.orderNumber}</b><time>{relativeTime(order.createdAt)}</time></div><strong>{order.companyId?.name || 'Boutique'}</strong><small>{order.customer?.name || order.customerId?.name || 'Client'} · {money(order.totalMinor, order.currency)}</small><StatusTag value={order.status} />
+        </button>)}{loading && <LoadingLine />}{!loading && !orders.length && <EmptyState title="Aucune commande" text="Aucune commande ne correspond à ces filtres." />}</div>
+      </aside>
+      <div className="order-detail-panel">
+        {selectedOrder ? <>
+          <div className="order-detail-heading"><div><span className="eyebrow">{selectedOrder.channel || 'ORDER'} · {String(selectedOrder._id).slice(-8).toUpperCase()}</span><h2>{selectedOrder.orderNumber}</h2><p>{selectedOrder.companyId?.name || 'Boutique'} · {selectedOrder.customer?.name || selectedOrder.customerId?.name || 'Client'}</p></div><StatusTag value={selectedOrder.status} /></div>
+          <div className="order-meta-grid"><div><small>Paiement</small><b>{humanize(selectedOrder.paymentMethod)} · {humanize(selectedOrder.paymentStatus)}</b></div><div><small>Mode</small><b>{humanize(selectedOrder.fulfillmentType)}</b></div><div><small>Total</small><b>{money(selectedOrder.totalMinor, selectedOrder.currency)}</b></div></div>
+          <div className="order-lines">{(selectedOrder.lines || []).map((line) => <div className="order-line" key={line._id || `${line.productId}-${line.productName}`}><span><b>{line.quantity} × {line.productName}</b><small>{[line.size, line.color].filter(Boolean).join(' · ') || line.sku}</small></span><b>{money(line.lineTotalMinor, selectedOrder.currency)}</b></div>)}</div>
+          {sessionActive ? <div className="assistance-banner"><div><b>Assistance active · {selectedOrder.companyId?.name || 'Boutique'}</b><span>Motif : {session.reason} · jusqu’à {shortDate(session.expiresAt, true)}</span></div><button className="secondary-button" disabled={busy} onClick={endSession}>Terminer</button></div> : <form className="assistance-start" onSubmit={startSession}><label>Motif d’intervention sur la boutique<input value={reason} onChange={(event) => setReason(event.target.value)} minLength={8} maxLength={500} required placeholder="Décris le problème à résoudre" /></label><button className="secondary-button" disabled={busy || reason.trim().length < 8}>{sessionCompanyMatches ? 'Renouveler la session' : 'Démarrer l’assistance'}</button></form>}
+          <div className="order-actions"><b>Actions autorisées</b><div>{(actionsByStatus[selectedOrder.status] || []).map((action) => <button type="button" className={action === 'cancel' ? 'danger-button' : 'secondary-button'} key={action} disabled={!sessionActive || busy} onClick={() => changeOrderStatus(action)}>{busy ? 'Enregistrement…' : actionLabels[action]}</button>)}{!(actionsByStatus[selectedOrder.status] || []).length && <span>Cette commande ne peut plus être modifiée.</span>}</div></div>
+        </> : <div className="ticket-empty"><ShoppingBag size={28} /><h2>Sélectionne une commande</h2><p>Le détail et les actions métier apparaîtront ici.</p></div>}
+      </div>
     </section>
   </>
 }
@@ -273,152 +1726,157 @@ function BusinessesPage({ tokenUser }) {
 function PaymentsPage({ tokenUser }) {
   const [items, setItems] = useState([])
   const [totals, setTotals] = useState([])
+  const [summary, setSummary] = useState([])
+  const [pagination, setPagination] = useState({ page: 1, limit: 50, total: 0, pages: 1 })
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [revision, reload] = useReload()
-  useEffect(() => {
-    let active = true
-    tokenFor(tokenUser).then((token) => apiRequest('/admin/restaurant-payments?page=1&limit=50', { token }))
-      .then((result) => { if (active) { setItems(result.data || []); setTotals(result.totalsByCurrency || []); setError('') } })
-      .catch((loadError) => { if (active) setError(loadError.message) })
-      .finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
-  }, [tokenUser, revision])
-  return <>
-    <PageHeading eyebrow="FINANCIAL FLOW" title="Restaurant payments" description="Manual payments recorded on business orders." action={<button className="secondary-button" onClick={reload}><RefreshCw size={15} /> Refresh</button>} />
-    <div className="payment-summary">{totals.map((entry) => <article className="panel payment-total" key={entry.currency}><span className="eyebrow">{entry.currency || 'Unknown currency'}</span><strong>{money(entry.amountMinor, entry.currency)}</strong><span>{number(entry.count)} recorded payments</span></article>)}{!loading && !totals.length && <article className="panel payment-total"><span className="eyebrow">RECORDED VOLUME</span><strong>{number(items.length)}</strong><span>Payments on the loaded page</span></article>}</div>
-    <section className="panel table-panel"><div className="table-toolbar"><div className="table-count"><strong>{loading ? '—' : number(items.length)}</strong> paiements récents</div><span className="readonly-label"><LockKeyhole size={13} /> Lecture seule</span></div>{error && <ErrorBanner message={error} onRetry={reload} />}
-      <div className="table-scroll"><table><thead><tr><th>COMMANDE</th><th>ENTREPRISE</th><th>MÉTHODE</th><th>ENREGISTRÉ PAR</th><th>DATE</th><th>MONTANT</th></tr></thead><tbody>
-        {items.map((payment) => <tr key={payment._id}><td><b className="order-ref">{payment.salesOrderId?.orderNumber || String(payment.salesOrderId?._id || payment.salesOrderId || '—').slice(-8)}</b></td><td>{payment.companyId?.name || 'Entreprise'}</td><td><span className="type-label">{humanize(payment.method || 'other')}</span></td><td>{payment.recordedBy?.name || payment.recordedBy?.email || '—'}</td><td className="date-cell">{shortDate(payment.receivedAt || payment.createdAt)}</td><td><b>{money(payment.amountMinor, payment.currency)}</b></td></tr>)}
-        {loading && <tr><td colSpan="6"><LoadingLine /></td></tr>}{!loading && !items.length && <tr><td colSpan="6"><EmptyState title="Aucun paiement trouvé" text="Les paiements restaurant enregistrés apparaîtront ici." /></td></tr>}
-      </tbody></table></div><div className="table-foot">Les remboursements et paiements en ligne ne sont pas gérés par cette route.</div>
-    </section>
-  </>
-}
-
-function CatalogPage({ tokenUser }) {
-  const [catalog, setCatalog] = useState(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState('')
-  const [revision, reload] = useReload()
-  useEffect(() => {
-    let active = true
-    tokenFor(tokenUser).then((token) => apiRequest('/admin/catalog', { token }))
-      .then((result) => { if (active) { setCatalog(result.data); setError('') } })
-      .catch((loadError) => { if (active) setError(loadError.message) })
-      .finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
-  }, [tokenUser, revision])
-  async function toggleModule(module) {
-    setSaving(module.key)
-    setError('')
-    try {
-      const token = await tokenFor(tokenUser)
-      await apiRequest(`/admin/business-modules/${encodeURIComponent(module.key)}`, { token, method: 'PATCH', body: { active: !module.active } })
-      reload()
-    } catch (saveError) { setError(saveError.message) } finally { setSaving('') }
-  }
-  return <>
-    <PageHeading eyebrow="PRODUCT CONFIGURATION" title="Platform catalog" description="Manage business types and modules available to companies." action={<button className="secondary-button" onClick={reload}><RefreshCw size={15} /> Refresh</button>} />
-    {error && <ErrorBanner message={error} onRetry={reload} />}
-    <section className="panel catalog-panel"><div className="panel-heading"><div><span className="eyebrow">STRUCTURE</span><h2>Types d’activité</h2></div><span className="panel-meta">{catalog?.businessTypes?.length || 0} configurés</span></div>
-      {loading ? <LoadingLine /> : <div className="type-grid">{(catalog?.businessTypes || []).map((type) => <article className="type-card" key={type._id || type.key}><span className="type-card-icon">{type.icon || '◈'}</span><div><b>{type.labels?.fr || type.labels?.en || type.name || type.key}</b><small>{type.key}</small></div><StatusTag value={type.active ? 'active' : 'inactive'} /></article>)}{!catalog?.businessTypes?.length && <EmptyState title="Aucun type d’activité" text="Les types configurés apparaîtront ici." />}</div>}
-    </section>
-    <section className="panel catalog-panel"><div className="panel-heading"><div><span className="eyebrow">FONCTIONNALITÉS</span><h2>Modules plateforme</h2></div><span className="panel-meta">{catalog?.businessModules?.length || 0} configurés</span></div>
-      {loading ? <LoadingLine /> : <div className="module-list">{(catalog?.businessModules || []).map((module) => <div className="module-row" key={module._id || module.key}><span className={`module-indicator ${module.active ? 'on' : ''}`}><Check size={13} /></span><span className="module-copy"><b>{humanize(module.key || module.name)}</b><small>{module.description || module.key}</small></span>{module.mandatory && <span className="mandatory-tag">OBLIGATOIRE</span>}<button className={`switch ${module.active ? 'on' : ''}`} disabled={module.mandatory || saving === module.key} onClick={() => toggleModule(module)} aria-label={`${module.active ? 'Désactiver' : 'Activer'} ${module.key}`} aria-pressed={Boolean(module.active)}><i /></button></div>)}{!catalog?.businessModules?.length && <EmptyState title="Aucun module configuré" text="Les modules apparaîtront ici." />}</div>}
-    </section>
-  </>
-}
-
-function SupportPage({ tokenUser }) {
+  const [loading, setLoading] = useState(!previewMode)
+  const [search, setSearch] = useState('')
+  const [method, setMethod] = useState('')
   const [status, setStatus] = useState('')
-  const [tickets, setTickets] = useState([])
-  const [selectedId, setSelectedId] = useState('')
-  const [ticket, setTicket] = useState(null)
-  const [reply, setReply] = useState('')
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [selected, setSelected] = useState(null)
   const [revision, reload] = useReload()
-  const selectedTicketRef = useRef('')
+
   useEffect(() => {
+    if (previewMode) return undefined
     let active = true
-    tokenFor(tokenUser).then((token) => apiRequest(`/admin/support/tickets${queryString({ page: 1, limit: 30, status })}`, { token }))
-      .then((result) => { if (active) { setTickets(result.data || []); setError(''); if (!selectedTicketRef.current && result.data?.[0]) { selectedTicketRef.current = result.data[0]._id; setSelectedId(result.data[0]._id) } } })
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/restaurant-payments${queryString({ page: pagination.page, limit: pagination.limit, search, method, status, dateFrom, dateTo })}`, { token }))
+      .then((result) => { if (active) { setItems(result.data || []); setTotals(result.totalsByCurrency || []); setSummary(result.summary || []); setPagination(result.pagination || { page: 1, limit: 50, total: 0, pages: 1 }); setError('') } })
       .catch((loadError) => { if (active) setError(loadError.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [tokenUser, status, revision])
-  useEffect(() => {
-    if (!selectedId) return undefined
-    let active = true
-    tokenFor(tokenUser).then((token) => apiRequest(`/admin/support/tickets/${selectedId}`, { token }))
-      .then((result) => { if (active) { setTicket(result.data); setError('') } })
-      .catch((loadError) => { if (active) setError(loadError.message) })
-    return () => { active = false }
-  }, [tokenUser, selectedId, revision])
-  async function updateTicket(patch) {
-    if (!ticket) return
-    setSaving(true)
-    setError('')
-    try {
-      const token = await tokenFor(tokenUser)
-      const result = await apiRequest(`/admin/support/tickets/${ticket._id}`, { token, method: 'PATCH', body: patch })
-      setTicket(result.data)
-      reload()
-    } catch (saveError) { setError(saveError.message) } finally { setSaving(false) }
+  }, [tokenUser, revision, pagination.page, pagination.limit, search, method, status, dateFrom, dateTo])
+
+  const captured = summary.filter((entry) => entry.status === 'captured')
+  const refunded = summary.filter((entry) => entry.status === 'refunded')
+  const primaryCurrency = totals[0]?.currency || captured[0]?.currency || 'USD'
+  const capturedAmount = captured.filter((entry) => entry.currency === primaryCurrency).reduce((sum, entry) => sum + entry.amountMinor, 0)
+  const refundedAmount = refunded.filter((entry) => entry.currency === primaryCurrency).reduce((sum, entry) => sum + entry.amountMinor, 0)
+  const trendMap = new Map()
+  items.forEach((payment) => {
+    if (payment.currency !== primaryCurrency || payment.status !== 'captured') return
+    const date = new Date(payment.receivedAt || payment.createdAt)
+    if (Number.isNaN(date.getTime())) return
+    const key = date.toISOString().slice(0, 10)
+    trendMap.set(key, (trendMap.get(key) || 0) + Number(payment.amountMinor || 0))
+  })
+  const trend = [...trendMap.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-14)
+  const trendMax = Math.max(1, ...trend.map(([, value]) => value))
+
+  function exportPayments() {
+    const rows = [['Commande', 'Boutique', 'Méthode', 'Opérateur', 'Date', 'Statut', 'Montant', 'Devise'], ...items.map((payment) => [
+      payment.salesOrderId?.orderNumber || String(payment.salesOrderId?._id || payment._id),
+      payment.companyId?.name || '', payment.method || '', payment.recordedBy?.name || payment.recordedBy?.email || 'Système',
+      payment.receivedAt || payment.createdAt || '', payment.status || '', payment.amountMinor || 0, payment.currency || '',
+    ])]
+    const csv = rows.map((row) => row.map((value) => `"${String(value ?? '').replaceAll('"', '""')}"`).join(',')).join('\n')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `goon-payments-${new Date().toISOString().slice(0, 10)}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
   }
-  async function sendReply(event) {
-    event.preventDefault()
-    if (!reply.trim() || !ticket) return
-    setSaving(true)
-    try {
-      const token = await tokenFor(tokenUser)
-      const result = await apiRequest(`/admin/support/tickets/${ticket._id}/messages`, { token, method: 'POST', body: { body: reply.trim() } })
-      setTicket(result.data)
-      setReply('')
-      reload()
-    } catch (saveError) { setError(saveError.message) } finally { setSaving(false) }
+
+  function resetFilters() {
+    setSearch('')
+    setMethod('')
+    setStatus('')
+    setDateFrom('')
+    setDateTo('')
+    setPagination((current) => ({ ...current, page: 1 }))
   }
-  const messages = ticket?.messages || []
+
+  function changePage(page) {
+    setPagination((current) => ({ ...current, page }))
+  }
+
   return <>
-    <PageHeading eyebrow="RELATION CLIENT" title="Centre de support" description="Traite les demandes GoOn User et GoOn Professionnel." action={<button className="secondary-button" onClick={reload}><RefreshCw size={15} /> Actualiser</button>} />
-    {error && <ErrorBanner message={error} onRetry={reload} />}
-    <section className="support-workspace panel">
-      <aside className="ticket-queue"><div className="queue-toolbar"><span><b>Demandes</b><small>{tickets.length} affichées</small></span><SlidersHorizontal size={16} /></div>
-        <div className="queue-filter"><select value={status} onChange={(event) => { setStatus(event.target.value); selectedTicketRef.current = ''; setSelectedId(''); setTicket(null) }} aria-label="Filtrer par statut"><option value="">Tous les statuts</option><option value="new">Nouvelles</option><option value="open">Ouvertes</option><option value="awaiting_support">En attente support</option><option value="awaiting_requester">En attente demandeur</option><option value="resolved">Résolues</option><option value="closed">Clôturées</option></select></div>
-        <div className="ticket-list">{tickets.map((item) => <button key={item._id} className={`ticket-item ${selectedId === item._id ? 'selected' : ''}`} onClick={() => { selectedTicketRef.current = item._id; setSelectedId(item._id); setTicket(null) }}><div className="ticket-item-top"><span className={`priority-mark ${item.priority || 'normal'}`} /><time>{relativeTime(item.lastActivityAt)}</time></div><b>{item.subject}</b><small>{item.requester?.name || item.requesterId?.name || 'Demandeur'} · {item.company?.name || item.companyId?.name || item.userType || 'GoOn'}</small><StatusTag value={item.status} /></button>)}{loading && <LoadingLine />}{!loading && !tickets.length && <EmptyState title="Aucun ticket" text="Aucune demande ne correspond à ce filtre." />}</div>
-      </aside>
-      <div className="ticket-detail">{ticket ? <><div className="ticket-detail-head"><div><span className="ticket-id">DEMANDE · {String(ticket._id).slice(-8).toUpperCase()}</span><h2>{ticket.subject}</h2><p>{ticket.requester?.name || ticket.requesterId?.name || 'Demandeur'} · {ticket.requester?.email || ticket.requesterId?.email || 'E-mail non renseigné'}</p></div><div className="ticket-actions"><select value={ticket.status} onChange={(event) => updateTicket({ status: event.target.value })} disabled={saving} aria-label="Statut du ticket"><option value="new">Nouveau</option><option value="open">Ouvert</option><option value="awaiting_support">En attente support</option><option value="awaiting_requester">En attente demandeur</option><option value="resolved">Résolu</option><option value="closed">Clôturé</option></select><select value={ticket.priority || 'normal'} onChange={(event) => updateTicket({ priority: event.target.value })} disabled={saving} aria-label="Priorité"><option value="low">Basse</option><option value="normal">Normale</option><option value="high">Haute</option><option value="urgent">Urgente</option></select></div></div>
-        <div className="ticket-thread">{messages.length ? messages.map((message, index) => <article className={`thread-message ${message.isInternal ? 'internal' : ''}`} key={message._id || index}><div className="thread-avatar">{(message.author?.name || message.sender?.name || 'G').slice(0, 1).toUpperCase()}</div><div><div className="thread-meta"><b>{message.author?.name || message.sender?.name || (message.isInternal ? 'Équipe GoOn' : 'Demandeur')}</b><time>{shortDate(message.createdAt)}</time>{message.isInternal && <span>INTERNE</span>}</div><p>{message.message || message.body || message.content || ''}</p></div></article>) : <EmptyState title="Pas encore de messages" text="Les réponses apparaîtront dans ce fil." />}</div>
-        <form className="reply-form" onSubmit={sendReply}><textarea value={reply} onChange={(event) => setReply(event.target.value)} placeholder="Écrire une réponse au demandeur…" rows="3" /><div><span>Réponse visible par le demandeur</span><button className="primary-button" disabled={saving || !reply.trim()}><Send size={15} /> Envoyer</button></div></form>
-      </> : <div className="ticket-empty"><Headset size={28} /><h2>Sélectionne une demande</h2><p>Choisis un ticket dans la file pour consulter l’échange et répondre.</p></div>}</div>
+    <PageHeading eyebrow="FINANCIAL CONTROL" title="Payments" description="Audit every payment recorded against an order, without exposing provider secrets." action={<div className="page-heading-actions"><button className="secondary-button" onClick={exportPayments} disabled={loading || !items.length}><FileText size={15} /> Exporter CSV</button><button className="secondary-button" onClick={reload} disabled={loading}><RefreshCw className={loading ? 'refresh-icon is-refreshing' : 'refresh-icon'} size={15} /> Actualiser</button></div>} />
+    <div className="payment-summary">
+      <article className="panel payment-kpi"><div className="payment-kpi-icon"><ShieldCheck size={17} /></div><div><span className="eyebrow">Capturé</span><strong>{money(capturedAmount, primaryCurrency)}</strong><small>{number(captured.reduce((sum, entry) => sum + entry.count, 0))} paiements confirmés</small></div></article>
+      <article className="panel payment-kpi"><div className="payment-kpi-icon neutral"><ArrowUpRight size={17} /></div><div><span className="eyebrow">Remboursé</span><strong>{money(refundedAmount, primaryCurrency)}</strong><small>{number(refunded.reduce((sum, entry) => sum + entry.count, 0))} paiements annulés</small></div></article>
+      <article className="panel payment-kpi"><div className="payment-kpi-icon neutral"><CreditCard size={17} /></div><div><span className="eyebrow">Volume filtré</span><strong>{number(pagination.total)}</strong><small>{totals.length ? totals.map((entry) => entry.currency).join(' · ') : 'Toutes devises'}</small></div></article>
+    </div>
+    <section className="panel payment-flow">
+      <header><div><span className="eyebrow">CASH FLOW</span><h2>Flux capturé</h2></div><span>{primaryCurrency} · dernières dates chargées</span></header>
+      <div className="payment-chart" aria-label="Évolution des paiements capturés">
+        {trend.length ? trend.map(([key, value]) => <div className="payment-chart-column" key={key} title={`${shortDate(key)} · ${money(value, primaryCurrency)}`}>
+          <div className="payment-chart-track"><span style={{ height: `${Math.max(8, (value / trendMax) * 100)}%` }} /></div>
+          <small>{new Date(`${key}T12:00:00`).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}</small>
+        </div>) : <div className="payment-chart-empty">Aucun encaissement capturé sur cette sélection.</div>}
+      </div>
+    </section>
+    <section className="panel payment-workspace">
+      <div className="payment-toolbar">
+        <label className="payment-search"><Search size={14} /><input value={search} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setSearch(event.target.value) }} placeholder="Commande, boutique, référence ou opérateur" /></label>
+        <select value={method} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setMethod(event.target.value) }} aria-label="Filtrer par méthode"><option value="">Toutes méthodes</option><option value="cash">Espèces</option><option value="bank_transfer">Virement</option><option value="card_manual">Carte</option><option value="mobile_money_manual">Mobile money</option><option value="stripe">Stripe</option><option value="paypal">PayPal</option><option value="other">Autre</option></select>
+        <select value={status} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setStatus(event.target.value) }} aria-label="Filtrer par statut"><option value="">Tous les statuts</option><option value="captured">Capturé</option><option value="refunded">Remboursé</option></select>
+        <label className="payment-date"><span>Du</span><input type="date" value={dateFrom} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setDateFrom(event.target.value) }} /></label>
+        <label className="payment-date"><span>Au</span><input type="date" value={dateTo} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setDateTo(event.target.value) }} /></label>
+        {(search || method || status || dateFrom || dateTo) && <button className="clear-filter-button" onClick={resetFilters}><X size={13} /> Effacer</button>}
+      </div>
+      {error && <ErrorBanner message={error} onRetry={reload} />}
+      <div className="payment-table-layout">
+        <div className="table-scroll">
+          <table className="payment-table"><thead><tr><th>COMMANDE</th><th>BOUTIQUE</th><th>MÉTHODE</th><th>OPÉRATEUR</th><th>DATE</th><th>STATUT</th><th>MONTANT</th></tr></thead><tbody>
+            {items.map((payment) => <tr key={payment._id} className={selected?._id === payment._id ? 'active-row' : ''} onClick={() => setSelected(payment)}>
+              <td><b className="order-ref">{payment.salesOrderId?.orderNumber || String(payment.salesOrderId?._id || payment._id).slice(-8).toUpperCase()}</b>{payment.reference && <small className="payment-reference">Réf. {payment.reference}</small>}</td>
+              <td><b>{payment.companyId?.name || 'Entreprise supprimée'}</b><small className="payment-subtext">{humanize(payment.salesOrderId?.channel || 'direct')}</small></td>
+              <td><span className="type-label">{humanize(payment.method || 'other')}</span></td>
+              <td><b>{payment.recordedBy?.name || payment.recordedBy?.email || 'Système'}</b></td>
+              <td className="date-cell">{shortDate(payment.receivedAt || payment.createdAt, true)}</td>
+                           <td><StatusTag value={payment.status} /></td>
+              <td className="payment-amount"><b>{money(payment.amountMinor, payment.currency)}</b></td>
+            </tr>)}
+            {loading && <tr><td colSpan="7"><LoadingLine /></td></tr>}
+            {!loading && !items.length && <tr><td colSpan="7"><EmptyState title="Aucun paiement" text="Modifie les filtres ou vérifie qu’une commande a enregistré un encaissement." /></td></tr>}
+          </tbody></table>
+        </div>
+        {selected && <aside className="payment-detail">
+          <div className="payment-detail-heading"><div><span className="eyebrow">TRANSACTION</span><h3>{selected.salesOrderId?.orderNumber || String(selected._id).slice(-8).toUpperCase()}</h3></div><button className="icon-button" aria-label="Fermer le détail" onClick={() => setSelected(null)}><X size={15} /></button></div>
+          <div className="payment-detail-amount"><small>Montant</small><strong>{money(selected.amountMinor, selected.currency)}</strong><StatusTag value={selected.status} /></div>
+          <dl className="payment-detail-list"><div><dt>Boutique</dt><dd>{selected.companyId?.name || '—'}</dd></div><div><dt>Commande</dt><dd>{selected.salesOrderId?.orderNumber || '—'}</dd></div><div><dt>Méthode</dt><dd>{humanize(selected.method)}</dd></div><div><dt>Référence</dt><dd>{selected.reference || 'Aucune'}</dd></div><div><dt>Transaction</dt><dd>{selected.providerTransactionId || 'Non fournie'}</dd></div><div><dt>Enregistrée par</dt><dd>{selected.recordedBy?.name || selected.recordedBy?.email || 'Système'}</dd></div><div><dt>Reçue le</dt><dd>{shortDate(selected.receivedAt || selected.createdAt, true)}</dd></div></dl>
+          <div className="payment-readonly"><LockKeyhole size={14} /><div><b>Opération contrôlée</b><p>Les remboursements ne sont pas déclenchés depuis cet écran. Utilise l’assistance de la commande concernée pour agir via le fournisseur.</p></div></div>
+        </aside>}
+      </div>
+      <div className="table-pagination"><div><b>{number(pagination.total)}</b> transactions au total</div><div className="pagination-controls"><button className="secondary-button" disabled={pagination.page <= 1 || loading} onClick={() => changePage(pagination.page - 1)}>Précédent</button><span>Page {pagination.page} / {Math.max(1, pagination.pages)}</span><button className="secondary-button" disabled={pagination.page >= pagination.pages || loading} onClick={() => changePage(pagination.page + 1)}>Suivant</button></div></div>
     </section>
   </>
 }
 
 function AuditPage({ tokenUser }) {
   const [items, setItems] = useState([])
-  const [pagination, setPagination] = useState(null)
+  const [pagination, setPagination] = useState({ page: 1, limit: 50, total: 0, pages: 1 })
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!previewMode)
   const [revision, reload] = useReload()
   useEffect(() => {
+    if (previewMode) return undefined
     let active = true
-    tokenFor(tokenUser).then((token) => apiRequest('/admin/audit-logs?page=1&limit=50', { token }))
-      .then((result) => { if (active) { setItems(result.data || []); setPagination(result.pagination); setError('') } })
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/audit-logs${queryString({ page: pagination.page, limit: pagination.limit, q: query })}`, { token }))
+      .then((result) => { if (active) { setItems(result.data || []); setPagination(result.pagination || { page: 1, limit: 50, total: 0, pages: 1 }); setError('') } })
       .catch((loadError) => { if (active) setError(loadError.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [tokenUser, revision])
+  }, [tokenUser, revision, query, pagination.page, pagination.limit])
+
+  function submitSearch(event) {
+    event.preventDefault()
+    setPagination((current) => ({ ...current, page: 1 }))
+    setQuery(search.trim())
+  }
+
   return <>
-    <PageHeading eyebrow="SECURITY & COMPLIANCE" title="Audit log" description="History of administrative actions across the platform." action={<button className="secondary-button" onClick={reload}><RefreshCw size={15} /> Refresh</button>} />
-    <section className="panel table-panel"><div className="table-toolbar"><div className="table-count"><strong>{loading ? '—' : number(pagination?.total)}</strong> événements plateforme</div><span className="readonly-label"><LockKeyhole size={13} /> Journal en lecture seule</span></div>{error && <ErrorBanner message={error} onRetry={reload} />}
-      <div className="table-scroll"><table><thead><tr><th>ACTION</th><th>ADMINISTRATEUR</th><th>OBJET</th><th>CHAMPS MODIFIÉS</th><th>HORODATAGE</th></tr></thead><tbody>
-        {items.map((item) => <tr key={item._id}><td><span className="audit-action"><Activity size={14} />{humanize(item.action)}</span></td><td>{item.actorId?.name || item.actorId?.email || 'Administrateur'}</td><td><span className="type-label">{item.entityType || 'plateforme'}{item.entityId ? ` · ${String(item.entityId).slice(-8)}` : ''}</span></td><td className="changed-fields">{item.changedFields?.join(', ') || '—'}</td><td className="date-cell">{shortDate(item.createdAt, true)}</td></tr>)}
-        {loading && <tr><td colSpan="5"><LoadingLine /></td></tr>}{!loading && !items.length && <tr><td colSpan="5"><EmptyState title="Aucun événement enregistré" text="Les événements plateforme apparaîtront ici." /></td></tr>}
-      </tbody></table></div><div className="table-foot">Page 1 sur {pagination?.pages || 1} · Les événements ne peuvent pas être modifiés depuis la console.</div>
+    <PageHeading eyebrow="SECURITY & COMPLIANCE" title="Audit log" description="History of administrative actions across the platform." action={<button className="secondary-button" onClick={reload} disabled={loading}><RefreshCw size={15} /> Refresh</button>} />
+    <section className="panel table-panel"><div className="table-toolbar audit-toolbar"><div className="table-count"><strong>{loading ? '—' : number(pagination.total)}</strong> événements plateforme</div><form className="search-form" onSubmit={submitSearch}><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Action, administrateur, boutique ou motif" aria-label="Rechercher dans le journal" /><button type="submit" aria-label="Rechercher"><ArrowUpRight size={14} /></button></form><span className="readonly-label"><LockKeyhole size={13} /> Journal en lecture seule</span></div>{error && <ErrorBanner message={error} onRetry={reload} />}
+      <div className="table-scroll"><table><thead><tr><th>ACTION</th><th>ADMINISTRATEUR</th><th>OBJET</th><th>CHAMPS MODIFIÉS</th><th>MOTIF</th><th>HORODATAGE</th></tr></thead><tbody>
+        {items.map((item) => <tr key={item._id}><td><span className="audit-action"><Activity size={14} />{humanize(item.action)}</span></td><td>{item.actorId?.name || item.actorId?.email || 'Administrateur'}</td><td><span className="type-label">{item.entityType || 'plateforme'}{item.entityId ? ` · ${String(item.entityId).slice(-8)}` : ''}</span></td><td className="changed-fields">{item.changedFields?.join(', ') || '—'}</td><td className="audit-reason" title={item.reason || ''}>{item.reason || '—'}</td><td className="date-cell">{shortDate(item.createdAt, true)}</td></tr>)}
+        {loading && <tr><td colSpan="6"><LoadingLine /></td></tr>}{!loading && !error && !items.length && <tr><td colSpan="6"><EmptyState title="Aucun événement enregistré" text={query ? 'Aucun résultat ne correspond à cette recherche.' : 'Les événements plateforme apparaîtront ici.'} /></td></tr>}
+      </tbody></table></div><div className="table-pagination"><span>Page {pagination.page} sur {Math.max(1, pagination.pages)} · Journal immuable</span><div className="pagination-controls"><button className="secondary-button" disabled={pagination.page <= 1 || loading} onClick={() => setPagination((current) => ({ ...current, page: current.page - 1 }))}>Précédent</button><span>{pagination.total ? `${number((pagination.page - 1) * pagination.limit + 1)}–${number(Math.min(pagination.page * pagination.limit, pagination.total))} sur ${number(pagination.total)}` : '0 événement'}</span><button className="secondary-button" disabled={pagination.page >= pagination.pages || loading} onClick={() => setPagination((current) => ({ ...current, page: current.page + 1 }))}>Suivant</button></div></div>
     </section>
   </>
 }
@@ -451,6 +1909,36 @@ function relativeTime(value) {
   if (hours < 24) return `il y a ${hours} h`
   return `il y a ${Math.floor(hours / 24)} j`
 }
+function describeActivity(item) {
+  const verb = item.action?.split('.').slice(1).join('_') || ''
+  const phrases = {
+    accept_invite: 'a accepté une invitation',
+    add: 'a ajouté',
+    archive: 'a archivé',
+    cancel: 'a annulé',
+    confirm: 'a confirmé',
+    create: 'a créé',
+    delete: 'a supprimé',
+    fulfill: 'a traité',
+    invite: 'a invité',
+    invite_revoke: 'a annulé une invitation pour',
+    issue: 'a émis',
+    movement: 'a enregistré un mouvement pour',
+    payment: 'a enregistré un paiement pour',
+    receive: 'a réceptionné',
+    reject: 'a refusé',
+    reply: 'a répondu dans',
+    revoke: 'a révoqué',
+    update: 'a modifié',
+  }
+  const entity = item.entityType === 'support_ticket' ? 'une demande de support' : humanize(item.entityType).toLowerCase()
+  return `${phrases[verb] || humanize(verb).toLowerCase()} ${entity}`
+}
+function isNotificationUnread(item, readAt) {
+  return item.status === 'new'
+    || (item.action === 'support_ticket.reply' && item.status === 'awaiting_support')
+    || Date.parse(item.createdAt) > readAt
+}
 function money(amountMinor, currency) {
   if (amountMinor === undefined || amountMinor === null || !currency) return '—'
   try { return new Intl.NumberFormat('fr-FR', { style: 'currency', currency }).format(Number(amountMinor) / 100) }
@@ -460,6 +1948,577 @@ function humanize(value) { return String(value || '').replace(/[._-]+/g, ' ').re
 
 export default App
 
+function CommunicationsPage({ tokenUser }) {
+  const [channel, setChannel] = useState('email')
+  const [audience, setAudience] = useState('all')
+  const [search, setSearch] = useState('')
+  const [selectedRecipient, setSelectedRecipient] = useState(null)
+  const [audienceInfo, setAudienceInfo] = useState({ count: null, matches: [] })
+  const [title, setTitle] = useState('')
+  const [message, setMessage] = useState('')
+  const [media, setMedia] = useState(null)
+  const [mediaUploading, setMediaUploading] = useState(false)
+  const [campaigns, setCampaigns] = useState([])
+  const [selectedCampaign, setSelectedCampaign] = useState(null)
+  const [campaignDetailLoading, setCampaignDetailLoading] = useState(false)
+  const [audienceLoading, setAudienceLoading] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    const loadCampaigns = async () => {
+      try {
+        const token = await tokenFor(tokenUser)
+        const result = await apiRequest('/admin/communications', { token })
+        if (active) setCampaigns(Array.isArray(result.data) ? result.data : [])
+      } catch (loadError) {
+        if (active) setError(loadError.message)
+      }
+    }
+    loadCampaigns()
+    const interval = window.setInterval(loadCampaigns, 5000)
+    return () => { active = false; window.clearInterval(interval) }
+  }, [tokenUser])
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    const timer = window.setTimeout(async () => {
+      setAudienceLoading(true)
+      try {
+        const token = await tokenFor(tokenUser)
+        const result = await apiRequest(`/admin/communications/audience${queryString({
+          channel,
+          audience,
+          q: audience === 'individual' ? search.trim() : '',
+          recipientId: audience === 'individual' ? selectedRecipient?.id : '',
+        })}`, { token })
+        setAudienceInfo(result.data || { count: null, matches: [] })
+      } catch (loadError) {
+        setError(loadError.message)
+      } finally {
+        setAudienceLoading(false)
+      }
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [tokenUser, channel, audience, search, selectedRecipient?.id])
+
+  function changeAudience(value) {
+    setAudience(value)
+    setSelectedRecipient(null)
+    setSearch('')
+  }
+
+  async function uploadCampaignMedia(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setMediaUploading(true)
+    setError('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await uploadAttachment('/admin/communications/media', { token, file, fieldName: 'media' })
+      setMedia(result.data || null)
+    } catch (uploadError) {
+      setError(uploadError.message)
+    } finally {
+      setMediaUploading(false)
+    }
+  }
+
+  async function openCampaign(campaign) {
+    setCampaignDetailLoading(true)
+    setError('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/admin/communications/${campaign._id}`, { token })
+      setSelectedCampaign(result.data)
+    } catch (detailError) {
+      setError(detailError.message)
+    } finally {
+      setCampaignDetailLoading(false)
+    }
+  }
+
+  async function sendCampaign(event) {
+    event.preventDefault()
+    if (sending || !title.trim() || !message.trim() || !audienceInfo.count) return
+    const channelLabel = channel === 'email' ? 'e-mail' : 'notification push'
+    const targetLabel = audience === 'individual' ? selectedRecipient?.email : `${audienceInfo.count} comptes`
+    if (!window.confirm(`Envoyer ${channelLabel} à ${targetLabel} ? Cette action ne peut pas être annulée.`)) return
+    setSending(true)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest('/admin/communications', {
+        token,
+        method: 'POST',
+        body: {
+          channel,
+          audience,
+          ...(audience === 'individual' ? { recipientId: selectedRecipient?.id } : {}),
+          title: title.trim(),
+          message: message.trim(),
+          mediaUrl: media?.url || '',
+          mediaType: media?.mediaType || 'none',
+        },
+      })
+      setNotice(`Campagne ${result.data?._id || ''} mise en file pour ${result.data?.totalRecipients || audienceInfo.count} compte(s).`)
+      setSelectedCampaign(result.data || null)
+      setMedia(null)
+      const refreshed = await apiRequest('/admin/communications', { token })
+      setCampaigns(Array.isArray(refreshed.data) ? refreshed.data : [])
+    } catch (sendError) {
+      setError(sendError.message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const audienceLabel = audience === 'all' ? 'Tous les comptes' : audience === 'users' ? 'Comptes User' : audience === 'professionals' ? 'Comptes Pro' : 'Compte individuel'
+  const countLabel = audienceLoading ? 'Calcul…' : audienceInfo.count === null ? 'Recherche requise' : `${audienceInfo.count} destinataire${audienceInfo.count === 1 ? '' : 's'}`
+
+  if (selectedCampaign) return <>
+    <PageHeading eyebrow="HISTORIQUE DE COMMUNICATION" title={selectedCampaign.title} description="Contenu et livraison de la campagne envoyée." action={<button type="button" className="secondary-button" onClick={() => setSelectedCampaign(null)}><ChevronLeft size={15} /> Retour aux campagnes</button>} />
+    {notice && <div className="success-notice" role="status">{notice}</div>}
+    <section className="panel communication-detail-page">
+      <div className="communication-detail-toolbar"><StatusTag value={selectedCampaign.status} /><span>{new Date(selectedCampaign.createdAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}</span><b>{selectedCampaign.channel === 'email' ? 'E-mail' : 'Push + inbox'}</b></div>
+      <div className="communication-detail-audience"><Users size={15} /><span>{selectedCampaign.audience === 'all' ? 'Tous les comptes' : selectedCampaign.audience === 'users' ? 'Comptes User' : selectedCampaign.audience === 'professionals' ? 'Comptes Pro' : 'Compte individuel'}</span><strong>{selectedCampaign.totalRecipients} destinataires</strong></div>
+      <div className="communication-detail-message"><h2>{selectedCampaign.title}</h2><p>{selectedCampaign.message}</p></div>
+      {selectedCampaign.mediaUrl && selectedCampaign.mediaType === 'image' ? <img className="communication-detail-media" src={resolvePreviewImage(selectedCampaign.mediaUrl)} alt="Média de campagne" /> : null}
+      {selectedCampaign.mediaUrl && selectedCampaign.mediaType === 'video' ? <video className="communication-detail-media" src={resolvePreviewImage(selectedCampaign.mediaUrl)} controls playsInline /> : null}
+      <div className="communication-detail-stats"><div><small>Traités</small><b>{selectedCampaign.processedRecipients}/{selectedCampaign.totalRecipients}</b></div><div><small>Inbox créée</small><b>{selectedCampaign.deliveredCount}</b></div><div><small>Push échoués</small><b>{selectedCampaign.pushFailedCount || 0}</b></div><div><small>Ignorés / échecs</small><b>{(selectedCampaign.skippedCount || 0) + (selectedCampaign.failedCount || 0)}</b></div></div>
+      {selectedCampaign.lastError ? <p className="communication-campaign-error">{selectedCampaign.lastError}</p> : null}
+    </section>
+  </>
+
+  return <>
+    <PageHeading eyebrow="DIRECT COMMUNICATIONS" title="Email & Push" description="Send a platform update to all members, a user/pro audience, or one account." />
+    {error && <ErrorBanner message={error} onRetry={() => setError('')} />}
+    {notice && <div className="success-notice" role="status">{notice}</div>}
+    <div className="communications-layout">
+      <section className="panel communications-composer">
+        <div className="panel-heading"><div><span className="eyebrow">NOUVELLE CAMPAGNE</span><h2>Composer un message</h2></div><span className="panel-meta">Envoi confirmé manuellement</span></div>
+        <form onSubmit={sendCampaign}>
+          <div className="communications-fields">
+            <label>Canal<select value={channel} onChange={(event) => { setChannel(event.target.value); setAudienceInfo({ count: null, matches: [] }) }}><option value="email">E-mail</option><option value="push">Notification push + inbox GoOn</option></select></label>
+            <label>Audience<select value={audience} onChange={(event) => changeAudience(event.target.value)}><option value="all">Tous les comptes</option><option value="users">Comptes User uniquement</option><option value="professionals">Comptes Pro (propriétaires et équipes)</option><option value="individual">Un compte précis</option></select></label>
+          </div>
+          {audience === 'individual' ? <div className="communication-recipient-picker">
+            <label>Rechercher un compte<input value={search} onChange={(event) => { setSearch(event.target.value); setSelectedRecipient(null) }} placeholder="Nom ou adresse e-mail" autoComplete="off" /></label>
+            {selectedRecipient ? <div className="communication-selected-recipient"><span><b>{selectedRecipient.name}</b><small>{selectedRecipient.email}</small></span><button type="button" onClick={() => setSelectedRecipient(null)}>Changer</button></div> : search.trim().length >= 2 ? <div className="communication-recipient-results">{audienceInfo.matches.map((recipient) => <button type="button" key={recipient.id} onClick={() => setSelectedRecipient(recipient)}><b>{recipient.name}</b><small>{recipient.email}</small></button>)}{!audienceLoading && !audienceInfo.matches.length && <span>Aucun compte correspondant.</span>}</div> : <small>Saisis au moins 2 caractères pour rechercher un destinataire.</small>}
+          </div> : null}
+          <div className="communication-audience-summary"><Users size={15} /><span>{audienceLabel}</span><b>{countLabel}</b></div>
+          <label>{channel === 'email' ? 'Objet de l’e-mail' : 'Titre de la notification'}<input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={160} required placeholder={channel === 'email' ? 'Information importante pour les membres GoOn' : 'Actualité GoOn'} /></label>
+          <label>Message<textarea value={message} onChange={(event) => setMessage(event.target.value)} maxLength={5000} rows={6} required placeholder="Rédige l’information à transmettre…" /><small>{message.length}/5000</small></label>
+          <div className="communication-media-field"><label>Visuel de la campagne (facultatif)<input type="file" accept="image/*,video/*" onChange={uploadCampaignMedia} disabled={mediaUploading || sending} /></label>{mediaUploading ? <small>Envoi du média…</small> : null}{media ? <div className="communication-media-preview">{media.mediaType === 'image' ? <img src={resolvePreviewImage(media.url)} alt="Aperçu de la campagne" /> : <video src={resolvePreviewImage(media.url)} controls playsInline />}<span>{media.mediaType === 'video' ? 'Vidéo jointe' : 'Image jointe'}</span><button type="button" onClick={() => setMedia(null)} aria-label="Retirer le média">Retirer</button></div> : null}</div>
+          {channel === 'email' ? <p className="communication-config-note">La livraison e-mail nécessite `RESEND_API_KEY` et `EMAIL_FROM` ; pour un média stocké localement, configure aussi `PUBLIC_API_URL`.</p> : <p className="communication-config-note">Les notifications respectent les préférences générales et l’option digest de chaque compte.</p>}
+          <div className="communication-submit"><span>Les adresses des destinataires ne sont jamais visibles entre elles.</span><button className="primary-button" disabled={sending || mediaUploading || audienceLoading || !audienceInfo.count || !title.trim() || !message.trim() || (audience === 'individual' && !selectedRecipient)}><Send size={14} />{sending ? 'Mise en file…' : 'Confirmer l’envoi'}</button></div>
+        </form>
+      </section>
+      <section className="panel communications-history">
+        <div className="panel-heading"><div><span className="eyebrow">ACTIVITÉ</span><h2>Campagnes récentes</h2></div><span className="panel-meta">Actualisation automatique</span></div>
+        <div className="communications-campaign-list">{campaigns.map((campaign) => <article key={campaign._id}>
+          <button type="button" className="communication-campaign-open" onClick={() => openCampaign(campaign)} disabled={campaignDetailLoading}><span><b>{campaign.title}</b><small>{campaign.channel === 'email' ? 'E-mail' : 'Push'} · {campaign.audience === 'all' ? 'Tous' : campaign.audience === 'users' ? 'User' : campaign.audience === 'professionals' ? 'Pro' : 'Individuel'} · {new Date(campaign.createdAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}{campaign.mediaType && campaign.mediaType !== 'none' ? ` · ${campaign.mediaType === 'video' ? 'Vidéo' : 'Image'}` : ''}</small></span><ChevronRight size={15} /></button>
+          <StatusTag value={campaign.status} />
+          <small>{campaign.processedRecipients}/{campaign.totalRecipients} traités · {campaign.deliveredCount} inbox · {campaign.skippedCount || 0} ignorés · {campaign.pushFailedCount || 0} push échoués · {campaign.failedCount} échecs</small>
+          {campaign.lastError ? <small className="communication-campaign-error">{campaign.lastError}</small> : null}
+        </article>)}{!campaigns.length && <EmptyState title="Aucune campagne" text="Les messages envoyés apparaîtront ici avec leur progression." />}</div>
+      </section>
+    </div>
+  </>
+}
+
+function UsersPage({ tokenUser, onOpenBusiness }) {
+  const [users, setUsers] = useState([])
+  const [pagination, setPagination] = useState({ page: 1, limit: 30, total: 0, pages: 1 })
+  const [selectedId, setSelectedId] = useState('')
+  const [loadedUser, setSelectedUser] = useState(null)
+  const selectedUser = loadedUser?._id === selectedId ? loadedUser : null
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [accessFilter, setAccessFilter] = useState('all')
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(!previewMode)
+  const [saving, setSaving] = useState(false)
+  const [resetBusy, setResetBusy] = useState(false)
+  const [businessSearch, setBusinessSearch] = useState('')
+  const [businessScope, setBusinessScope] = useState('all')
+  const [selectedStatistic, setSelectedStatistic] = useState('')
+  const [activityItems, setActivityItems] = useState([])
+  const [activityLoading, setActivityLoading] = useState(false)
+  const [activityError, setActivityError] = useState('')
+  const [activitySearch, setActivitySearch] = useState('')
+  const [activityFilter, setActivityFilter] = useState('all')
+  const [expandedActivityId, setExpandedActivityId] = useState('')
+  const [revision, reload] = useReload()
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/users${queryString({ page: pagination.page, limit: pagination.limit, q: query, status: accessFilter === 'all' ? '' : accessFilter })}`, { token }))
+      .then((result) => {
+        if (!active) return
+        const nextUsers = result.data || []
+        setUsers(nextUsers)
+        setPagination(result.pagination || { page: 1, limit: 30, total: nextUsers.length, pages: 1 })
+        setError('')
+        setSelectedId((current) => nextUsers.some((item) => item._id === current) ? current : nextUsers[0]?._id || '')
+      })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, query, accessFilter, revision, pagination.page, pagination.limit])
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    if (!selectedId) {
+      return undefined
+    }
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/users/${selectedId}`, { token }))
+      .then((result) => { if (active) { setSelectedUser(result.data); setError('') } })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+    return () => { active = false }
+  }, [tokenUser, selectedId, revision])
+
+  useEffect(() => {
+    if (previewMode || !selectedId || !selectedStatistic || selectedStatistic === 'businesses') return undefined
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/users/${selectedId}/activity${queryString({ type: selectedStatistic })}`, { token }))
+      .then((result) => { if (active) setActivityItems(Array.isArray(result.data) ? result.data : []) })
+      .catch((loadError) => { if (active) setActivityError(loadError.message) })
+      .finally(() => { if (active) setActivityLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, selectedId, selectedStatistic, revision])
+
+  function toggleStatistic(statisticKey) {
+    const nextStatistic = selectedStatistic === statisticKey ? '' : statisticKey
+    setSelectedStatistic(nextStatistic)
+    setActivityItems([])
+    setActivityLoading(Boolean(nextStatistic && nextStatistic !== 'businesses'))
+    setActivityError('')
+    setActivitySearch('')
+    setActivityFilter('all')
+    setExpandedActivityId('')
+  }
+
+  async function updateAccess(status) {
+    if (!selectedUser || saving || reason.trim().length < 8) return
+    const action = status === 'suspended' ? 'Suspend' : 'Reactivate'
+    if (!window.confirm(`${action} access for ${selectedUser.name || selectedUser.email}?`)) return
+    setSaving(true)
+    setError('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/admin/users/${selectedUser._id}/access`, {
+        token,
+        method: 'PATCH',
+        body: { status, reason: reason.trim() },
+      })
+      setSelectedUser((current) => ({ ...current, ...result.data }))
+      setReason('')
+      reload()
+    } catch (saveError) {
+      setError(saveError.message)
+      reload()
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function copyUserId() {
+    if (!selectedUser?._id) return
+    try {
+      await navigator.clipboard.writeText(selectedUser._id)
+      setNotice('Identifiant du compte copié.')
+      setError('')
+    } catch {
+      setError('Impossible d’accéder au presse-papiers dans ce navigateur.')
+    }
+  }
+
+  async function sendUserPasswordReset() {
+    if (!auth || !selectedUser?.email || resetBusy) return
+    if (!window.confirm(`Envoyer un e-mail de réinitialisation à ${selectedUser.email} ?`)) return
+    setResetBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await sendPasswordResetEmail(auth, selectedUser.email)
+      setNotice(`E-mail de réinitialisation envoyé à ${selectedUser.email}.`)
+    } catch (resetError) {
+      setError(resetError.code === 'auth/user-not-found'
+        ? 'Aucun compte Firebase ne correspond à cette adresse e-mail.'
+        : resetError.message)
+    } finally {
+      setResetBusy(false)
+    }
+  }
+
+  const isSuspended = selectedUser?.adminAccessStatus === 'suspended'
+  const detailLoading = Boolean(selectedId && !selectedUser && !error)
+  const visibleBusinesses = (selectedUser?.businesses || []).filter((business) => {
+    const matchesScope = businessScope === 'all'
+      || (businessScope === 'owner' ? business.accessRole === 'Owner' : business.accessRole !== 'Owner')
+    const query = businessSearch.trim().toLowerCase()
+    const matchesSearch = !query || [business.name, business.businessTypeId, business.accessRole].some((value) => String(value || '').toLowerCase().includes(query))
+    return matchesScope && matchesSearch
+  })
+  const statistics = selectedUser?.statistics || {}
+  const appointmentsSent = Number(statistics.appointmentsSent) || 0
+  const appointmentsReceived = Number(statistics.appointmentsReceived) || 0
+  const messagesSent = Number(statistics.messagesSent) || 0
+  const messagesReceived = Number(statistics.messagesReceived) || 0
+  const notificationsTotal = Number(statistics.notificationsTotal) || 0
+  const notificationsUnread = Number(statistics.notificationsUnread) || 0
+  const ownerBusinessCount = (selectedUser?.businesses || []).filter((business) => business.accessRole === 'Owner').length
+  const verifiedBusinessCount = (selectedUser?.businesses || []).filter((business) => business.isVerified).length
+  const userStatistics = [
+    { key: 'businesses', label: 'Boutiques liées', value: selectedUser?.businesses?.length || 0, note: 'Propriétaire ou équipe', icon: Building2, tone: 'mint' },
+    { key: 'appointments', label: 'Rendez-vous', value: appointmentsSent + appointmentsReceived, note: `${number(appointmentsSent)} envoyés · ${number(appointmentsReceived)} reçus`, icon: CalendarDays, tone: 'blue' },
+    { key: 'messages', label: 'Messages', value: messagesSent + messagesReceived, note: `${number(messagesSent)} envoyés · ${number(messagesReceived)} reçus`, icon: MessageCircle, tone: 'violet' },
+    { key: 'notifications', label: 'Notifications', value: notificationsTotal, note: `${number(notificationsUnread)} non lues`, icon: Bell, tone: 'rose' },
+  ]
+  const activityStatuses = [...new Set(activityItems.map((item) => String(item.status || '').trim()).filter(Boolean))]
+  const activityQuery = activitySearch.trim().toLowerCase()
+  const visibleActivityItems = activityItems.filter((item) => {
+    const searchableText = [item.companyName, item.title, item.type, item.status, item.text, item.message].join(' ').toLowerCase()
+    const matchesSearch = !activityQuery || searchableText.includes(activityQuery)
+    let matchesFilter = true
+    if (selectedStatistic === 'appointments') {
+      if (activityFilter === 'sent' || activityFilter === 'received') matchesFilter = item.direction === activityFilter
+      else if (activityFilter.startsWith('status:')) matchesFilter = item.status === activityFilter.slice(7)
+    } else if (selectedStatistic === 'notifications') {
+      if (activityFilter === 'unread') matchesFilter = !item.read
+      else if (activityFilter === 'read') matchesFilter = Boolean(item.read)
+    }
+    return matchesSearch && matchesFilter
+  })
+  return <>
+    <PageHeading eyebrow="ACCOUNT MANAGEMENT" title="User accounts" description="Review account access and linked businesses." action={<button className="secondary-button" onClick={() => { setLoading(true); reload() }} disabled={loading} aria-busy={loading}><RefreshCw className={loading ? 'refresh-icon is-refreshing' : 'refresh-icon'} size={15} /> Actualiser</button>} />
+    {error && <ErrorBanner message={error} onRetry={() => { setLoading(true); reload() }} />}
+    <section className="panel user-workspace">
+      <aside className="user-list-panel">
+        <div className="user-list-heading"><b>Accounts</b><small>{number(pagination.total)} au total</small></div>
+        <div className="user-list-filters"><label className="user-search"><Search size={14} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} placeholder="Search name or email" aria-label="Search users" /></label><select value={accessFilter} onChange={(event) => { setAccessFilter(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} aria-label="Filtrer les comptes par accès"><option value="all">Tous les comptes</option><option value="active">Actifs</option><option value="suspended">Suspendus</option></select></div>
+        <div className="user-list">
+          {users.map((item) => <button type="button" className={`user-list-item ${selectedId === item._id ? 'selected' : ''}`} key={item._id} onClick={() => { setSelectedId(item._id); setSelectedUser(null); setReason(''); setSelectedStatistic(''); setActivityItems([]); setActivityLoading(false); setActivityError(''); setActivitySearch(''); setActivityFilter('all'); setExpandedActivityId('') }}>
+            <span className="user-list-avatar">{(item.name || item.email || 'U').slice(0, 1).toUpperCase()}</span>
+            <span className="user-list-copy"><b>{item.name || 'Unnamed account'}</b><small>{item.email}</small><small>{item.businessCount} boutiques · vu {relativeTime(item.lastActiveAt)}</small></span>
+            <StatusTag value={item.adminAccessStatus || 'active'} />
+          </button>)}
+          {loading && <LoadingLine />}
+          {!loading && !users.length && <EmptyState title="Aucun compte trouvé" text="Essaie une autre recherche." />}
+        </div>
+        <div className="user-pagination"><span>{pagination.total ? `${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} sur ${number(pagination.total)}` : '0 compte'}</span><div><button type="button" className="secondary-button" aria-label="Page précédente" disabled={loading || pagination.page <= 1} onClick={() => setPagination((current) => ({ ...current, page: current.page - 1 }))}><ChevronDown size={13} /></button><small>Page {pagination.page} / {Math.max(1, pagination.pages)}</small><button type="button" className="secondary-button next-page-button" aria-label="Page suivante" disabled={loading || pagination.page >= pagination.pages} onClick={() => setPagination((current) => ({ ...current, page: current.page + 1 }))}><ChevronDown size={13} /></button></div></div>
+      </aside>
+      <div className="user-detail-panel">
+        {detailLoading ? <LoadingLine /> : selectedUser ? <>
+          <div className="user-detail-head">
+            <span className="user-detail-avatar">{(selectedUser.name || selectedUser.email || 'U').slice(0, 1).toUpperCase()}</span>
+            <div className="user-detail-copy"><h2>{selectedUser.name || 'Unnamed account'}</h2><p>{selectedUser.email}</p></div>
+            <StatusTag value={selectedUser.adminAccessStatus || 'active'} />
+          </div>
+          <div className="user-detail-tools"><button type="button" className="secondary-button" onClick={copyUserId}><Copy size={14} /> Copier l’ID</button><button type="button" className="secondary-button" onClick={sendUserPasswordReset} disabled={!firebaseConfigured || !selectedUser.email || resetBusy}><KeyRound size={14} />{resetBusy ? 'Envoi…' : 'Réinitialiser le mot de passe'}</button></div>
+          {notice && <div className="success-notice user-notice" role="status">{notice}</div>}
+          <div className="user-facts"><span>Créé {shortDate(selectedUser.createdAt)}</span><span>Dernière activité {relativeTime(selectedUser.lastActiveAt)}</span></div>
+          <section className="user-stats" aria-label="Statistiques d’utilisation du compte">
+            <div className="user-section-heading"><b>Statistiques d’utilisation</b><span>Activité enregistrée</span></div>
+            <div className="user-stats-grid">
+              {userStatistics.map(({ key, label, value, note, icon: Icon, tone }) => <button type="button" className={`user-stat-card ${selectedStatistic === key ? 'selected' : ''}`} key={key} onClick={() => toggleStatistic(key)} aria-expanded={selectedStatistic === key} aria-controls="user-stat-details">
+                <span className={`user-stat-icon ${tone}`}><Icon size={15} strokeWidth={1.8} /></span>
+                <span className="user-stat-main"><strong>{number(value)}</strong><small>{label}</small></span>
+                <span className="user-stat-note">{note}</span>
+              </button>)}
+            </div>
+          </section>
+          {selectedStatistic && <section className="user-stat-detail" id="user-stat-details" aria-live="polite">
+            <div className="user-stat-detail-header">
+              <div><b>{userStatistics.find((item) => item.key === selectedStatistic)?.label}</b><small>{selectedStatistic === 'businesses' ? 'Répartition des boutiques liées' : '50 éléments récents maximum'}</small></div>
+              <button type="button" className="user-stat-close" onClick={() => toggleStatistic(selectedStatistic)} aria-label="Fermer le détail"><X size={14} /></button>
+            </div>
+            {selectedStatistic === 'businesses' ? <div className="user-stat-summary">
+              <span><strong>{number(ownerBusinessCount)}</strong><small>Propriétaire</small></span>
+              <span><strong>{number(Math.max(0, (selectedUser.businesses?.length || 0) - ownerBusinessCount))}</strong><small>Équipe</small></span>
+              <span><strong>{number(verifiedBusinessCount)}</strong><small>Vérifiées</small></span>
+              <p>Les boutiques ci-dessous peuvent être ouvertes pour gérer leur fiche.</p>
+            </div> : activityLoading ? <LoadingLine /> : activityError ? <p className="user-business-empty">{activityError}</p> : activityItems.length ? <div>
+              <div className="user-stat-activity-tools">
+                <label className="user-stat-search"><Search size={13} /><input value={activitySearch} onChange={(event) => setActivitySearch(event.target.value)} placeholder={selectedStatistic === 'notifications' ? 'Filtrer les notifications' : 'Filtrer par boutique'} aria-label="Filtrer les détails de statistique" /></label>
+                {selectedStatistic === 'appointments' && <select value={activityFilter} onChange={(event) => setActivityFilter(event.target.value)} aria-label="Filtrer les rendez-vous"><option value="all">Tous</option><option value="sent">Envoyés</option><option value="received">Reçus</option>{activityStatuses.map((status) => <option value={`status:${status}`} key={status}>{humanize(status)}</option>)}</select>}
+                {selectedStatistic === 'notifications' && <select value={activityFilter} onChange={(event) => setActivityFilter(event.target.value)} aria-label="Filtrer les notifications"><option value="all">Toutes</option><option value="unread">Non lues</option><option value="read">Lues</option></select>}
+              </div>
+              <p className="user-stat-results">{number(visibleActivityItems.length)} sur {number(activityItems.length)} éléments</p>
+              {visibleActivityItems.length ? <div className="user-stat-detail-list">
+              {visibleActivityItems.map((item) => {
+                const isAppointment = selectedStatistic === 'appointments'
+                const isMessage = selectedStatistic === 'messages'
+                const businessId = String(item.companyId || '').trim()
+                const detailId = String(item._id || `${item.companyId}-${item.createdAt || item.lastActivityAt}`)
+                const expanded = expandedActivityId === detailId
+                const title = isAppointment || isMessage ? item.companyName : item.title
+                const details = isAppointment
+                  ? `Envoyé par ${item.senderName} · reçu par ${item.receiverName} · ${relativeTime(item.createdAt)}`
+                  : isMessage
+                    ? `Envoyé par ${item.senderName} · reçu par ${item.receiverName} · ${relativeTime(item.createdAt)}`
+                    : `${item.type || 'Notification'} · ${relativeTime(item.createdAt)}`
+                const services = [
+                  ...(item.serviceSelections || []).map((service) => service.name),
+                  ...(item.serviceSelection?.name ? [item.serviceSelection.name] : []),
+                ].filter(Boolean).join(', ')
+                const requestedDate = item.date && !Number.isNaN(Date.parse(item.date))
+                  ? new Date(item.date).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
+                  : item.date || 'Non précisée'
+                return <div className="user-stat-activity-item" key={detailId}>
+                  <div className="user-stat-detail-row">
+                    <span className="user-stat-detail-copy"><b>{title || 'Boutique inconnue'}</b><small>{details}</small></span>
+                    <span className="user-stat-detail-actions">
+                      {isAppointment && <StatusTag value={item.status || 'pending'} />}
+                      {selectedStatistic === 'notifications' && <span className={`status-tag ${item.read ? 'good' : 'attention'}`}>{item.read ? 'Lue' : 'Non lue'}</span>}
+                      <button type="button" className="user-stat-detail-toggle" onClick={() => setExpandedActivityId((current) => current === detailId ? '' : detailId)} aria-label={expanded ? 'Masquer les détails' : 'Lire les détails'} aria-expanded={expanded}><Eye size={14} /></button>
+                      {businessId && <button type="button" className="user-stat-open-business" onClick={() => onOpenBusiness?.(businessId)} aria-label={`Gérer la boutique ${item.companyName || title}`}><ArrowUpRight size={14} /></button>}
+                    </span>
+                  </div>
+                  {expanded && <div className="user-stat-record-detail">
+                    {isMessage ? <>
+                      <div className="user-stat-record-facts">
+                        <span><small>Boutique</small><b>{item.companyName || 'Boutique inconnue'}</b></span>
+                        <span><small>Envoyé par</small><b>{item.senderName || 'Utilisateur inconnu'}</b></span>
+                        <span><small>Reçu par</small><b>{item.receiverName || 'Utilisateur inconnu'}</b></span>
+                      </div>
+                      <p>{item.text || 'Message sans texte.'}</p>
+                      {item.attachmentName && <small>Pièce jointe : {item.attachmentName}{item.attachmentMime ? ` · ${item.attachmentMime}` : ''}</small>}
+                    </> : isAppointment ? <>
+                      <p>{item.message || 'Aucune demande écrite.'}</p>
+                      <div className="user-stat-record-facts">
+                        <span><small>Boutique</small><b>{item.companyName || 'Boutique inconnue'}</b></span>
+                        <span><small>Envoyé par</small><b>{item.senderName || 'Utilisateur inconnu'}</b></span>
+                        <span><small>Reçu par</small><b>{item.receiverName || 'Utilisateur inconnu'}</b></span>
+                        <span><small>Date demandée</small><b>{requestedDate}</b></span>
+                        <span><small>Prestation</small><b>{services || 'Non précisée'}</b></span>
+                        <span><small>Paiement</small><b>{humanize(item.paymentStatus || 'Non renseigné')}{item.totalMinor != null ? ` · ${money(item.totalMinor, item.currency)}` : ''}</b></span>
+                      </div>
+                    </> : <p>{item.message || 'Aucun texte supplémentaire.'}</p>}
+                  </div>}
+                </div>
+              })}
+              </div> : <p className="user-business-empty">Aucun résultat pour ces filtres.</p>}
+            </div> : <p className="user-business-empty">Aucune activité enregistrée.</p>}
+          </section>}
+          <section className="user-businesses"><div className="user-section-heading"><b>Boutiques liées</b><span>{selectedUser.businesses?.length || 0}</span></div>
+            {selectedUser.businesses?.length ? <>
+              <div className="user-business-tools"><label className="user-business-search"><Search size={13} /><input value={businessSearch} onChange={(event) => setBusinessSearch(event.target.value)} placeholder="Filtrer les boutiques" aria-label="Filtrer les boutiques liées" /></label><div className="user-business-scope" role="group" aria-label="Filtrer par rôle"><button type="button" className={businessScope === 'all' ? 'active' : ''} aria-pressed={businessScope === 'all'} onClick={() => setBusinessScope('all')}>Toutes</button><button type="button" className={businessScope === 'owner' ? 'active' : ''} aria-pressed={businessScope === 'owner'} onClick={() => setBusinessScope('owner')}>Propriétaire</button><button type="button" className={businessScope === 'team' ? 'active' : ''} aria-pressed={businessScope === 'team'} onClick={() => setBusinessScope('team')}>Équipe</button></div></div>
+              {visibleBusinesses.length ? visibleBusinesses.map((business) => <button type="button" className="user-business-row" key={business._id} onClick={() => onOpenBusiness?.(business._id)} aria-label={`Ouvrir la boutique ${business.name}`}><span className="user-business-copy"><b>{business.name}</b><small>{business.businessTypeId || 'Activité non définie'} · {business.accessRole}</small></span><span className="user-business-badges"><span className={`status-tag ${business.isVerified ? 'good' : 'attention'}`}>{business.isVerified ? 'Vérifiée' : 'À vérifier'}</span><StatusTag value={business.setupStatus || 'incomplete'} /></span><ArrowUpRight size={14} /></button>) : <p className="user-business-empty">Aucune boutique ne correspond à ces filtres.</p>}
+            </> : <p className="user-business-empty">Aucune boutique associée.</p>}
+          </section>
+          <section className="user-access-section">
+            <div className="user-section-heading"><b>Accès au compte</b><span>{isSuspended ? 'Suspendu' : 'Actif'}</span></div>
+            {isSuspended && selectedUser.adminAccessReason && <p className="user-access-reason">Motif précédent : {selectedUser.adminAccessReason}</p>}
+            <label className="user-reason-field"><span>Motif obligatoire · 8 caractères minimum</span><textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows="2" placeholder="Décris la demande ou le problème traité…" /></label>
+            <div className="user-access-actions"><span>Action journalisée sous le compte administrateur.</span>{isSuspended
+              ? <button className="secondary-button" disabled={saving || reason.trim().length < 8} onClick={() => updateAccess('active')}>{saving ? 'Enregistrement…' : 'Réactiver le compte'}</button>
+              : <button className="danger-button" disabled={saving || reason.trim().length < 8 || selectedUser.isCurrentAdmin} onClick={() => updateAccess('suspended')}>{saving ? 'Enregistrement…' : 'Suspendre l’accès'}</button>}</div>
+            {selectedUser.isCurrentAdmin && <small className="user-self-note">Ton propre compte ne peut pas être suspendu ici.</small>}
+          </section>
+        </> : <div className="user-detail-empty"><Users size={28} /><h2>Sélectionne un compte</h2><p>Les boutiques liées et les actions d’accès apparaîtront ici.</p></div>}
+      </div>
+    </section>
+  </>
+}
+
+function ModerationPage({ tokenUser }) {
+  const [reports, setReports] = useState([])
+  const [selectedId, setSelectedId] = useState('')
+  const [status, setStatus] = useState('pending')
+  const [reviewNote, setReviewNote] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(!previewMode)
+  const [saving, setSaving] = useState(false)
+  const [pendingCount, setPendingCount] = useState(0)
+  const [revision, reload] = useReload()
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/moderation/reports${queryString({ page: 1, limit: 50, status })}`, { token }))
+      .then((result) => {
+        if (!active) return
+        const nextReports = result.data || []
+        setReports(nextReports)
+        setPendingCount(result.pendingCount || 0)
+        setSelectedId((current) => nextReports.some((report) => report._id === current) ? current : nextReports[0]?._id || '')
+        setError('')
+      })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, status, revision])
+
+  const selectedReport = reports.find((report) => report._id === selectedId) || null
+  async function decideReport(nextStatus) {
+    if (!selectedReport || saving || reviewNote.trim().length < 8) return
+    const action = nextStatus === 'reviewed' ? 'Marquer comme traité' : 'Écarter le signalement'
+    if (!window.confirm(`${action} ? La décision sera inscrite au journal admin.`)) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenFor(tokenUser)
+      await apiRequest(`/admin/moderation/reports/${selectedReport._id}`, {
+        token,
+        method: 'PATCH',
+        body: { status: nextStatus, reviewNote: reviewNote.trim() },
+      })
+      setReviewNote('')
+      setNotice(nextStatus === 'reviewed' ? 'Signalement traité et journalisé.' : 'Signalement écarté et journalisé.')
+      reload()
+    } catch (decisionError) {
+      setError(decisionError.message)
+    } finally { setSaving(false) }
+  }
+
+  return <>
+    <PageHeading eyebrow="TRUST & SAFETY" title="Moderation" description="Review reports and record a reasoned decision." action={<button className="secondary-button" onClick={reload} disabled={loading}><RefreshCw size={15} /> Actualiser</button>} />
+    {error && !previewMode && <ErrorBanner message={error} onRetry={reload} />}
+    {notice && <div className="success-notice" role="status">{notice}</div>}
+    <section className="panel moderation-workspace">
+      <aside className="moderation-list-panel">
+        <div className="user-list-heading"><b>Signalements</b><small>{pendingCount} en attente</small></div>
+        <div className="queue-filter"><select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Filtrer les signalements"><option value="pending">En attente</option><option value="reviewed">Traités</option><option value="dismissed">Écartés</option><option value="all">Tous</option></select></div>
+        <div className="moderation-list">
+          {reports.map((report) => <button type="button" className={`moderation-item ${selectedId === report._id ? 'selected' : ''}`} key={report._id} onClick={() => { setSelectedId(report._id); setReviewNote('') }}>
+            <div className="moderation-item-top"><StatusTag value={report.status} /><time>{relativeTime(report.createdAt)}</time></div>
+            <b>{report.reason}</b><small>{report.targetType} · {String(report.targetId).slice(-8)}</small>
+            <small>Par {report.reporterId?.name || report.reporterId?.email || 'Utilisateur inconnu'}</small>
+          </button>)}
+          {loading && <LoadingLine />}
+          {!loading && !reports.length && <EmptyState title={previewMode ? 'Aperçu sans données' : 'Aucun signalement'} text={previewMode ? 'Les signalements apparaîtront lorsque l’API sera connectée.' : 'Aucun élément ne correspond à ce filtre.'} />}
+        </div>
+      </aside>
+      <div className="moderation-detail">
+        {selectedReport ? <>
+          <div className="moderation-detail-head"><div><span className="eyebrow">SIGNALEMENT · {String(selectedReport._id).slice(-8).toUpperCase()}</span><h2>{selectedReport.reason}</h2><p>{selectedReport.targetType} · {selectedReport.targetId}</p></div><StatusTag value={selectedReport.status} /></div>
+          <div className="moderation-reporter"><span>Signalé par</span><b>{selectedReport.reporterId?.name || selectedReport.reporterId?.email || 'Utilisateur inconnu'}</b><time>{shortDate(selectedReport.createdAt, true)}</time></div>
+          <section className="moderation-content"><b>Détails du signalement</b><p>{selectedReport.details || 'Aucun détail ajouté.'}</p><small>La décision modifie le statut du signalement; elle ne supprime pas automatiquement le contenu.</small></section>
+          {selectedReport.status === 'pending' ? <div className="moderation-decision"><label>Note de décision · obligatoire<textarea value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} minLength="8" maxLength="500" rows="3" placeholder="Explique la décision de modération…" /></label><div><button className="secondary-button" disabled={saving} onClick={() => decideReport('dismissed')}>{saving ? 'Enregistrement…' : 'Écarter'}</button><button className="primary-button" disabled={saving} onClick={() => decideReport('reviewed')}>{saving ? 'Enregistrement…' : 'Marquer comme traité'}</button></div></div> : <section className="moderation-content"><b>Décision</b><p>{selectedReport.reviewNote || 'Aucune note.'}</p><small>{selectedReport.reviewedBy?.name || selectedReport.reviewedBy?.email || 'Administrateur'} · {shortDate(selectedReport.reviewedAt, true)}</small></section>}
+        </> : <div className="ticket-empty"><ShieldCheck size={28} /><h2>{previewMode ? 'Aucun signalement à afficher' : 'Sélectionne un signalement'}</h2><p>{previewMode ? 'Connecte l’API admin pour consulter les signalements.' : 'Le motif et le contenu du signalement apparaîtront ici.'}</p></div>}
+      </div>
+    </section>
+  </>
+}
+
 function AdminsPage({ tokenUser }) {
   const [delegations, setDelegations] = useState([])
   const [companies, setCompanies] = useState([])
@@ -467,13 +2526,14 @@ function AdminsPage({ tokenUser }) {
   const [email, setEmail] = useState('')
   const [roleKey, setRoleKey] = useState('manager')
   const [selectedCompanyIds, setSelectedCompanyIds] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!previewMode)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [setupLink, setSetupLink] = useState('')
   const [revision, reload] = useReload()
 
   useEffect(() => {
+    if (previewMode) return undefined
     let active = true
     tokenFor(tokenUser).then((token) => Promise.all([
       apiRequest('/admin/delegations', { token }),
@@ -540,8 +2600,8 @@ function AdminsPage({ tokenUser }) {
         <div className="company-picker">
           <div className="company-picker-head"><b>Authorized businesses</b><span>{selectedCompanyIds.length} selected</span></div>
           <div className="company-picker-grid">
-            {companies.map((company) => <label className={`company-check ${selectedCompanyIds.includes(company._id) ? 'selected' : ''}`} key={company._id}><input type="checkbox" checked={selectedCompanyIds.includes(company._id)} onChange={() => toggleCompany(company._id)} /><span className="entity-avatar">{(company.name || 'E').slice(0, 1).toUpperCase()}</span><span><b>{company.name}</b><small>{company.businessTypeId || 'Activity not set'}</small></span><Check size={14} /></label>)}
-            {!loading && !companies.length && <EmptyState title="No businesses available" text="Businesses will appear here after loading." />}
+            {companies.map((company) => <label className={`company-check ${selectedCompanyIds.includes(company._id) ? 'selected' : ''}`} key={company._id}><input type="checkbox" checked={selectedCompanyIds.includes(company._id)} onChange={() => toggleCompany(company._id)} /><span className="entity-avatar">{(company.name || 'E').slice(0, 1).toUpperCase()}</span><span><b>{company.name}</b><small>{company.businessTypeId || 'Activité non définie'}</small></span><Check size={14} /></label>)}
+            {!loading && !companies.length && <EmptyState title="Aucun type d’activité" text="Les types configurés apparaîtront ici." />}
           </div>
         </div>
         <div className="delegation-submit"><span>The account receives access only to the selected businesses.</span><button className="primary-button" disabled={saving || !name.trim() || !email.trim() || !selectedCompanyIds.length}><UserCog size={15} /> Create access</button></div>

@@ -2,17 +2,21 @@ import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
+  TextInput,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  Alert,
   Image,
   ImageBackground,
   Linking,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, useFocusEffect } from '@react-navigation/native';
-import { getCompanyById } from '../services/api';
+import { ArrowUpRight, Globe, Mail, MapPin, Phone } from 'lucide-react-native';
+import { getCompanyById, respondToAppointmentReview } from '../services/api';
 import { API_URL } from '../env';
 import { useLanguage } from '../context/LanguageContext';
 import { resolveAvatarUri } from '../utils/profileUtils';
@@ -58,28 +62,31 @@ const SectionTitle = ({ title, subtitle }) => (
   </View>
 );
 
-const ActionButton = ({ icon, label, onPress }) => {
+const ActionButton = ({ icon: Icon, label, onPress }) => {
   if (!onPress) return null;
   return (
-    <TouchableOpacity style={styles.actionButton} activeOpacity={0.8} onPress={onPress}>
-      <Text style={styles.actionIcon}>{icon}</Text>
+    <TouchableOpacity style={styles.actionButton} activeOpacity={0.8} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
+      <Icon size={18} color={COLORS.brandDark} />
       <Text style={styles.actionLabel}>{label}</Text>
     </TouchableOpacity>
   );
 };
 
-const InfoItem = ({ icon, title, value }) => {
+const InfoItem = ({ icon: Icon, title, value, onPress, accessibilityLabel, actionLabel }) => {
   if (!value) return null;
+  const Container = onPress ? TouchableOpacity : View;
   return (
-    <View style={styles.infoItem}>
+    <Container style={styles.infoItem} onPress={onPress} accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={accessibilityLabel}>
       <View style={styles.infoIconWrap}>
-        <Text style={styles.infoIcon}>{icon}</Text>
+        {typeof Icon === 'string' ? <Text style={styles.infoIcon}>{Icon}</Text> : <Icon size={18} color={COLORS.brandDark} />}
       </View>
       <View style={styles.infoContent}>
         <Text style={styles.infoTitle}>{title}</Text>
         <Text style={styles.infoValue}>{value}</Text>
+        {actionLabel ? <Text style={styles.infoAction}>{actionLabel}</Text> : null}
       </View>
-    </View>
+      {onPress ? <ArrowUpRight size={18} color={COLORS.brandDark} /> : null}
+    </Container>
   );
 };
 
@@ -91,6 +98,8 @@ export default function AboutScreen(props) {
   const [company, setCompany] = useState(null);
   const [loading, setLoading] = useState(true);
   const [reportVisible, setReportVisible] = useState(false);
+  const [reviewReplyDrafts, setReviewReplyDrafts] = useState({});
+  const [savingReviewReplyId, setSavingReviewReplyId] = useState('');
 
   const load = useCallback(async () => {
     if (!companyId) {
@@ -114,6 +123,34 @@ export default function AboutScreen(props) {
       load();
     }, [load])
   );
+
+  const saveReviewReply = async (review) => {
+    const reviewId = String(review?._id || '');
+    const appointmentId = String(review?.appointmentId || '');
+    if (!reviewId || !appointmentId || savingReviewReplyId) return;
+    const reply = String(reviewReplyDrafts[reviewId] ?? review.businessResponse ?? '').trim();
+    if (reply.length > 500) return;
+
+    setSavingReviewReplyId(reviewId);
+    try {
+      const saved = await respondToAppointmentReview(appointmentId, reviewId, reply);
+      const businessResponse = String(saved?.businessResponse ?? reply);
+      setCompany((current) => current ? {
+        ...current,
+        appreciations: (current.appreciations || []).map((item) => (
+          String(item?._id) === reviewId ? { ...item, businessResponse } : item
+        )),
+      } : current);
+      setReviewReplyDrafts((current) => ({ ...current, [reviewId]: businessResponse }));
+    } catch (error) {
+      Alert.alert(
+        t('error', 'Error'),
+        error?.response?.data?.error || (activeLanguage === 'fr' ? 'Impossible d’enregistrer la réponse.' : 'Unable to save the reply.'),
+      );
+    } finally {
+      setSavingReviewReplyId('');
+    }
+  };
 
   if (!companyId) {
     return (
@@ -171,6 +208,7 @@ export default function AboutScreen(props) {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
+      <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.heroCard}>
           <ImageBackground
@@ -179,7 +217,6 @@ export default function AboutScreen(props) {
             imageStyle={styles.heroBackgroundImage}
           >
             <View style={styles.heroOverlay} />
-            <View style={styles.heroTopDecor} />
             <View style={styles.logoFrame}>
               {company?.logo ? (
                 <Image source={{ uri: companyImage(company.logo) }} style={styles.logo} />
@@ -239,21 +276,21 @@ export default function AboutScreen(props) {
           </View>
         </View>
 
-        <View style={styles.sectionCard}>
-          <SectionTitle title={t('quickContact', 'Quick contact')} subtitle={t('directActions', 'Direct actions')} />
+        {(company?.phone || company?.email || company?.website) ? <View style={styles.sectionCard}>
+          <SectionTitle title={t('quickContact', 'Quick contact')} />
           <View style={styles.actionsRow}>
             <ActionButton
-              icon="📞"
+              icon={Phone}
               label={t('callLabel', 'Appeler')}
               onPress={company?.phone ? () => safeOpenURL(`tel:${company.phone}`) : null}
             />
             <ActionButton
-              icon="✉️"
+              icon={Mail}
               label="Email"
               onPress={company?.email ? () => safeOpenURL(`mailto:${company.email}`) : null}
             />
             <ActionButton
-              icon="🌐"
+              icon={Globe}
               label={t('website', 'Site web')}
               onPress={company?.website
                 ? () => {
@@ -265,19 +302,19 @@ export default function AboutScreen(props) {
                 : null}
             />
           </View>
-        </View>
+        </View> : null}
 
-        <View style={styles.sectionCard}>
-          <SectionTitle title={t('contact')} subtitle={t('coordinatesLabel', 'Coordinates')} />
-          <InfoItem icon="📍" title={t('location')} value={company?.location} />
-          <InfoItem icon="📞" title={t('phone')} value={company?.phone} />
-          <InfoItem icon="✉️" title={t('email')} value={company?.email} />
-          <InfoItem icon="🌐" title={t('website')} value={company?.website} />
-        </View>
+        {(company?.location || company?.phone || company?.email || company?.website) ? <View style={styles.sectionCard}>
+          <SectionTitle title={t('contact')} />
+          <InfoItem icon={MapPin} title={t('location')} value={company?.location} onPress={() => props.navigation.navigate('BusinessLocation', { companyId: String(companyId) })} accessibilityLabel={activeLanguage === 'fr' ? 'Voir l’itinéraire' : 'View directions'} actionLabel={activeLanguage === 'fr' ? 'Voir l’itinéraire' : 'View directions'} />
+          <InfoItem icon={Phone} title={t('phone')} value={company?.phone} onPress={company?.phone ? () => safeOpenURL(`tel:${company.phone}`) : undefined} />
+          <InfoItem icon={Mail} title={t('email')} value={company?.email} onPress={company?.email ? () => safeOpenURL(`mailto:${company.email}`) : undefined} />
+          <InfoItem icon={Globe} title={t('website')} value={company?.website} onPress={company?.website ? () => safeOpenURL(/^https?:\/\//i.test(company.website) ? company.website : `https://${company.website}`) : undefined} />
+        </View> : null}
 
         {company?.description ? (
           <View style={styles.sectionCard}>
-            <SectionTitle title={t('aboutSection')} subtitle={t('presentationSubtitle', 'Presentation')} />
+            <SectionTitle title={t('aboutSection')} />
             <Text style={styles.bodyText}>{company.description}</Text>
           </View>
         ) : null}
@@ -310,6 +347,31 @@ export default function AboutScreen(props) {
                 <Text style={styles.commentDate}>
                   {item?.createdAt ? new Date(item.createdAt).toLocaleDateString(activeLanguage === 'en' ? 'en-US' : language === 'es' ? 'es-ES' : language === 'pt' ? 'pt-PT' : 'fr-FR') : ''}
                 </Text>
+                {!!item?.appointmentId && (
+                  <View style={styles.reviewReplyWrap}>
+                    {!!item.businessResponse && !Object.prototype.hasOwnProperty.call(reviewReplyDrafts, String(item._id)) && (
+                      <Text style={styles.reviewReplyExisting}>{item.businessResponse}</Text>
+                    )}
+                    <TextInput
+                      value={reviewReplyDrafts[String(item._id)] ?? item.businessResponse ?? ''}
+                      onChangeText={(value) => setReviewReplyDrafts((current) => ({ ...current, [String(item._id)]: value }))}
+                      placeholder={activeLanguage === 'fr' ? 'Répondre à cet avis' : 'Reply to this review'}
+                      maxLength={500}
+                      multiline
+                      style={styles.reviewReplyInput}
+                    />
+                    <TouchableOpacity
+                      style={[styles.reviewReplyButton, savingReviewReplyId === String(item._id) && { opacity: 0.6 }]}
+                      onPress={() => saveReviewReply(item)}
+                      disabled={Boolean(savingReviewReplyId)}
+                      accessibilityRole="button"
+                    >
+                      {savingReviewReplyId === String(item._id)
+                        ? <ActivityIndicator size="small" color="#FFFFFF" />
+                        : <Text style={styles.reviewReplyButtonText}>{activeLanguage === 'fr' ? 'Enregistrer la réponse' : 'Save reply'}</Text>}
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             ))
           ) : (
@@ -407,9 +469,9 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
   heroCard: {
-    marginHorizontal: 14,
-    marginTop: 8,
-    borderRadius: 24,
+    marginHorizontal: 0,
+    marginTop: 0,
+    borderRadius: 0,
     overflow: 'hidden',
     shadowColor: '#131A2A',
     shadowOffset: { width: 0, height: 10 },
@@ -419,7 +481,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.card,
   },
   heroBackground: {
-    minHeight: 300,
+    minHeight: 240,
     paddingHorizontal: 18,
     paddingVertical: 18,
     justifyContent: 'flex-end',
@@ -443,9 +505,9 @@ const styles = StyleSheet.create({
     opacity: 0.28,
   },
   logoFrame: {
-    width: 96,
-    height: 96,
-    borderRadius: 26,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     borderWidth: 2,
     borderColor: 'rgba(255,255,255,0.55)',
     overflow: 'hidden',
@@ -529,7 +591,7 @@ const styles = StyleSheet.create({
   kpiCard: {
     flex: 1,
     backgroundColor: COLORS.card,
-    borderRadius: 16,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 14,
@@ -546,6 +608,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.textSoft,
+    textAlign: 'center',
   },
   kpiMeta: {
     marginTop: 2,
@@ -553,14 +616,14 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   sectionCard: {
-    marginHorizontal: 14,
-    marginTop: 12,
-    borderRadius: 18,
+    marginHorizontal: 0,
+    marginTop: 8,
+    borderRadius: 0,
     backgroundColor: COLORS.card,
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: COLORS.line,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
   },
   sectionTitleWrap: {
     marginBottom: 10,
@@ -582,13 +645,15 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     flex: 1,
-    borderRadius: 14,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: '#FAFBFF',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
+    minHeight: 60,
+    gap: 5,
   },
   actionIcon: {
     fontSize: 17,
@@ -631,6 +696,7 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontWeight: '600',
   },
+  infoAction: { color: COLORS.brandDark, fontSize: 12, fontWeight: '700', marginTop: 5 },
   bodyText: {
     fontSize: 14,
     lineHeight: 22,
@@ -690,6 +756,39 @@ const styles = StyleSheet.create({
     color: COLORS.textSoft,
     fontSize: 13,
     lineHeight: 20,
+  },
+  reviewReplyWrap: {
+    marginTop: 12,
+    gap: 8,
+  },
+  reviewReplyExisting: {
+    color: COLORS.textSoft,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  reviewReplyInput: {
+    minHeight: 64,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    color: COLORS.text,
+    textAlignVertical: 'top',
+    fontSize: 13,
+  },
+  reviewReplyButton: {
+    alignSelf: 'flex-start',
+    minHeight: 36,
+    justifyContent: 'center',
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    backgroundColor: COLORS.brand,
+  },
+  reviewReplyButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 12,
   },
   commentDate: {
     marginTop: 5,

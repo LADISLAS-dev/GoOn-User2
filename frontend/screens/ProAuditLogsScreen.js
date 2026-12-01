@@ -24,7 +24,7 @@ const COLORS = {
 
 const FILTERS = ['all', 'customer', 'employee', 'role', 'business_module', 'appointment'];
 
-export default function ProAuditLogsScreen({ companyId }) {
+export default function ProAuditLogsScreen({ companyId, navigation }) {
   const { activeLanguage } = useLanguage();
   const isFrench = activeLanguage === 'fr';
   const [logs, setLogs] = useState([]);
@@ -130,6 +130,9 @@ export default function ProAuditLogsScreen({ companyId }) {
         <Text style={styles.eyebrow}>{isFrench ? 'ESPACE PROFESSIONNEL' : 'BUSINESS WORKSPACE'}</Text>
         <Text style={styles.title}>{copy.title}</Text>
         <Text style={styles.subtitle}>{copy.subtitle}</Text>
+        <TouchableOpacity style={styles.timelineLink} onPress={() => navigation?.navigate?.('BusinessTimeline', { companyId })} accessibilityRole="button">
+          <Text style={styles.timelineLinkText}>{isFrench ? 'Ouvrir la chronologie métier' : 'Open business timeline'} →</Text>
+        </TouchableOpacity>
       </View>
 
       <FlatList
@@ -180,6 +183,8 @@ const styles = StyleSheet.create({
   eyebrow: { color: COLORS.textSoft, fontSize: 10, fontWeight: '800', marginBottom: 5 },
   title: { color: COLORS.text, fontSize: 24, fontWeight: '900' },
   subtitle: { color: COLORS.textSoft, fontSize: 13, marginTop: 5 },
+  timelineLink: { alignSelf: 'flex-start', minHeight: 34, justifyContent: 'center', marginTop: 10, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: COLORS.border },
+  timelineLinkText: { color: COLORS.accent, fontSize: 12, fontWeight: '800' },
   filters: { paddingHorizontal: 18, paddingVertical: 10, gap: 7 },
   filterButton: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: COLORS.border },
   filterButtonActive: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },

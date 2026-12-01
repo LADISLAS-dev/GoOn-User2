@@ -16,6 +16,8 @@ const productSchema = new mongoose.Schema(
     sku: { type: String, required: true, trim: true, uppercase: true, maxlength: 64 },
     barcode: { type: String, default: '', trim: true, maxlength: 64 },
     category: { type: String, default: '', trim: true, maxlength: 80 },
+    sizes: { type: [{ type: String, trim: true, maxlength: 32 }], default: [] },
+    colors: { type: [{ type: String, trim: true, maxlength: 40 }], default: [] },
     priceMinor: { type: Number, required: true, min: 0 },
     currency: { type: String, required: true, uppercase: true, minlength: 3, maxlength: 3 },
     stockOnHand: { type: Number, default: 0, min: 0 },

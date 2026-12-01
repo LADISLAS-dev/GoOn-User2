@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -15,6 +16,8 @@ const authMiddleware = require('../middleware/authMiddleware');
 const admin = require('../services/firebaseAdmin');
 const upload = require('../middleware/upload');
 const { storeUploadedFile } = require('../services/mediaStorage');
+const { removeMarketplaceApplications } = require('../services/marketplaceApplicationService');
+const { removePublicationViews } = require('../services/publicationViewCleanup');
 const {
   UPLOADS_URL_PREFIX,
   normalizeAvatarValue,
@@ -29,6 +32,18 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
   allowMessages: true,
   allowBookings: true,
   allowGeneral: true,
+  allowNewProducts: true,
+  allowPromotions: true,
+  allowNewServices: true,
+  allowAddressChanges: true,
+  allowBusinessHours: true,
+  allowReviewResponses: true,
+  allowBusinessEvents: true,
+  allowBusinessPhotos: true,
+  allowDeliveryUpdates: true,
+  nearbyBusinessNotifications: true,
+  nearbyBackgroundNotifications: true,
+  nearbyRadiusKm: 1,
   bannerEnabled: true,
   soundEnabled: true,
   badgeEnabled: true,
@@ -66,6 +81,18 @@ function sanitizeNotificationPreferences(raw = {}) {
     allowMessages: Boolean(merged.allowMessages),
     allowBookings: Boolean(merged.allowBookings),
     allowGeneral: Boolean(merged.allowGeneral),
+    allowNewProducts: Boolean(merged.allowNewProducts),
+    allowPromotions: Boolean(merged.allowPromotions),
+    allowNewServices: Boolean(merged.allowNewServices),
+    allowAddressChanges: Boolean(merged.allowAddressChanges),
+    allowBusinessHours: Boolean(merged.allowBusinessHours),
+    allowReviewResponses: Boolean(merged.allowReviewResponses),
+    allowBusinessEvents: Boolean(merged.allowBusinessEvents),
+    allowBusinessPhotos: Boolean(merged.allowBusinessPhotos),
+    allowDeliveryUpdates: Boolean(merged.allowDeliveryUpdates),
+    nearbyBusinessNotifications: Boolean(merged.nearbyBusinessNotifications),
+    nearbyBackgroundNotifications: Boolean(merged.nearbyBackgroundNotifications),
+    nearbyRadiusKm: Number(merged.nearbyRadiusKm) === 0.5 ? 0.5 : 1,
     bannerEnabled: Boolean(merged.bannerEnabled),
     soundEnabled: Boolean(merged.soundEnabled),
     badgeEnabled: Boolean(merged.badgeEnabled),
@@ -544,7 +571,8 @@ router.patch('/profile', authMiddleware, upload.single('avatarFile'), async (req
       return res.status(403).json({ error: 'Account deleted', code: 'ACCOUNT_DELETED' });
     }
 
-    const { name, email, bio, avatar, language } = req.body;
+    const { name, email, bio, avatar, language, homeBusinessId } = req.body;
+    const hasHomeBusinessSelection = Object.prototype.hasOwnProperty.call(req.body || {}, 'homeBusinessId');
     const cleanLanguage = normalizeLanguage(language, '');
     const uploadedAvatarUrl = req.file
       ? await storeUploadedFile(req.file, {
@@ -571,6 +599,34 @@ router.patch('/profile', authMiddleware, upload.single('avatarFile'), async (req
       name: nextName,
       email: nextEmail,
     };
+
+    if (hasHomeBusinessSelection) {
+      const requestedHomeBusinessId = String(homeBusinessId || '').trim();
+      if (!requestedHomeBusinessId) {
+        update.homeBusinessId = null;
+      } else {
+        if (!mongoose.Types.ObjectId.isValid(requestedHomeBusinessId)) {
+          return res.status(400).json({ error: 'Identifiant de l’entreprise d’accueil invalide.' });
+        }
+        const homeBusiness = await Company.findById(requestedHomeBusinessId)
+          .select('_id setupStatus profileValidatedAt isDraft isVerified archive carouselImages services')
+          .lean();
+        if (!homeBusiness || homeBusiness.archive?.archivedAt) {
+          return res.status(404).json({ error: 'Cette entreprise n’est pas disponible comme page d’accueil.' });
+        }
+        const hasLegacyPublicContent = homeBusiness.isDraft !== true
+          && (homeBusiness.carouselImages?.length || 0) >= 1
+          && (homeBusiness.services?.length || 0) >= 2;
+        const isPublic = homeBusiness.isVerified === true
+          || homeBusiness.setupStatus === 'ready'
+          || Boolean(homeBusiness.profileValidatedAt)
+          || hasLegacyPublicContent;
+        if (!isPublic) {
+          return res.status(403).json({ error: 'Cette entreprise n’est pas encore publiée.' });
+        }
+        update.homeBusinessId = homeBusiness._id;
+      }
+    }
 
     if (cleanLanguage) {
       update.language = cleanLanguage;
@@ -608,6 +664,7 @@ router.patch('/profile', authMiddleware, upload.single('avatarFile'), async (req
             name: nextName,
             email: nextEmail,
             bio: typeof bio === 'string' ? bio : existingByEmail.bio,
+            ...(hasHomeBusinessSelection ? { homeBusinessId: update.homeBusinessId } : {}),
             ...(cleanLanguage ? { language: cleanLanguage } : {}),
             ...(uploadedAvatarUrl
               ? { avatar: uploadedAvatarUrl }
@@ -627,6 +684,7 @@ router.patch('/profile', authMiddleware, upload.single('avatarFile'), async (req
       name: nextName,
       email: nextEmail,
       bio: typeof bio === 'string' ? bio : '',
+      ...(hasHomeBusinessSelection ? { homeBusinessId: update.homeBusinessId } : {}),
       avatar: uploadedAvatarUrl || (typeof avatar === 'string' ? normalizeAvatarValue(avatar) : ''),
       ...(cleanLanguage ? { language: cleanLanguage } : {}),
       expoPushToken: null,
@@ -664,6 +722,7 @@ router.delete('/me', authMiddleware, async (req, res) => {
     }
 
     if (!currentUser) {
+      await removeMarketplaceApplications({ applicantUid: firebaseUid });
       const marker = await upsertDeletedAccountMarker(firebaseUid, firebaseEmail);
 
       const authRevocation = await enforceFirebaseAccountRevocation(firebaseUid, marker?._id || null);
@@ -692,6 +751,8 @@ router.delete('/me', authMiddleware, async (req, res) => {
       '_id logo backgroundImage carouselImages galleryImages services'
     );
     const ownedCompanyIds = ownedCompanies.map((company) => company._id);
+    await removeMarketplaceApplications({ applicantUid: firebaseUid, companyIds: ownedCompanyIds });
+    await removePublicationViews({ userId: currentUser._id, companyIds: ownedCompanyIds });
 
     const appointmentQuery = buildNonEmptyOrFilters([
       { senderId: currentUser._id },

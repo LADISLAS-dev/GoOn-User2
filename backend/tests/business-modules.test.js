@@ -26,7 +26,7 @@ test('default modules omit booking for categories without a booking template', (
 test('legacy companies derive modules from their existing categories', () => {
   const modules = getCompanyModuleKeys({ categoryId: '9' });
 
-  assert.deepEqual(modules, ['company', 'appointments', 'messages', 'business_info', 'team', 'audit_logs']);
+  assert.deepEqual(modules, ['company', 'appointments', 'messages', 'business_info', 'team', 'audit_logs', 'marketplace_listings']);
 });
 
 test('companies without saved module choices keep the legacy fallback', () => {
@@ -45,7 +45,7 @@ test('explicit company configuration takes precedence over defaults', () => {
     ],
   });
 
-  assert.deepEqual(modules, ['company', 'business_info', 'team', 'audit_logs']);
+  assert.deepEqual(modules, ['company', 'marketplace_listings', 'business_info', 'team', 'audit_logs']);
 });
 
 test('product catalog modules stay enabled even when an old company disabled them', () => {
@@ -60,6 +60,41 @@ test('product catalog modules stay enabled even when an old company disabled the
   assert.equal(modules.includes('inventory'), true);
   assert.equal(modules.includes('sales_orders'), true);
   assert.equal(getCategoryRequiredModuleKeys({ categoryId: '2' }).has('inventory'), true);
+});
+
+test('job listing access is available to marketplace and other businesses', () => {
+  const marketplace = getCompanyModuleKeys({ categoryId: '7', enabledModules: [] });
+  const serviceBusiness = getCompanyModuleKeys({ categoryId: '3', enabledModules: [] });
+
+  assert.equal(marketplace.includes('marketplace_listings'), true);
+  assert.equal(serviceBusiness.includes('marketplace_listings'), true);
+});
+
+test('Back Office tasks are required only for Back Office companies', () => {
+  const backOffice = getCompanyModuleKeys({
+    categoryId: '19',
+    platformConfig: { family: 'back_office' },
+    enabledModules: [],
+  });
+  const serviceBusiness = getCompanyModuleKeys({ categoryId: '3', enabledModules: [] });
+
+  assert.equal(backOffice.includes('tasks'), true);
+  assert.equal(backOffice.includes('documents'), true);
+  assert.equal(backOffice.includes('workflows'), true);
+  assert.equal(serviceBusiness.includes('tasks'), false);
+  assert.equal(serviceBusiness.includes('documents'), false);
+  assert.equal(serviceBusiness.includes('workflows'), false);
+});
+
+test('Back Office documents are required only for Back Office companies', () => {
+  const backOffice = getCompanyModuleKeys({
+    platformConfig: { family: 'back_office' },
+    enabledModules: [],
+  });
+  const serviceBusiness = getCompanyModuleKeys({ categoryId: '3', enabledModules: [] });
+
+  assert.equal(backOffice.includes('documents'), true);
+  assert.equal(serviceBusiness.includes('documents'), false);
 });
 
 test('default assignments store stable module keys', () => {
@@ -108,6 +143,20 @@ test('procurement stays optional until an administrator or owner enables it', ()
   const result = buildCompanyModuleAssignments([{ key: 'procurement', enabled: true }]);
   assert.equal(result.unknownKeys.length, 0);
   assert.equal(result.assignments.find((module) => module.key === 'procurement').enabled, true);
+});
+
+test('Commerce promotions remain optional and can be enabled by the owner', () => {
+  const defaults = getCompanyModuleKeys({ categoryId: '15' });
+  const enabled = getCompanyModuleKeys({ categoryId: '15', enabledModules: [{ key: 'promotions', enabled: true }] });
+  assert.equal(defaults.includes('promotions'), false);
+  assert.equal(enabled.includes('promotions'), true);
+});
+
+test('Commerce loyalty remains optional and can be enabled by the owner', () => {
+  const defaults = getCompanyModuleKeys({ categoryId: '15' });
+  const enabled = getCompanyModuleKeys({ categoryId: '15', enabledModules: [{ key: 'loyalty', enabled: true }] });
+  assert.equal(defaults.includes('loyalty'), false);
+  assert.equal(enabled.includes('loyalty'), true);
 });
 
 test('company can explicitly enable the analytics module', () => {

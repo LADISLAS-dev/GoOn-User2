@@ -1,14 +1,15 @@
 const express = require('express');
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 const router = express.Router();
 
 const Appointment = require('../models/Appointment');
 const Company = require('../models/company');
+const MarketplaceListing = require('../models/MarketplaceListing');
 const User = require('../models/User');
-const Notification = require('../models/Notification');
 const authMiddleware = require('../middleware/authMiddleware');
-const { sendExpoPushNotificationToUser } = require('../utils/expoPush');
 const { extractAllPushTokens } = require('../utils/pushTokenSelection');
+const { notificationEngine } = require('../services/notificationEngine');
 const {
   buildAppointmentStatusUpdateCopy,
   getUserNotificationLanguage,
@@ -16,6 +17,9 @@ const {
 const AppointmentAppreciation = require('../models/AppointmentAppreciation');
 const { hasPermission, resolveCompanyAccess } = require('../services/rbacService');
 const { logAuditEvent } = require('../services/auditLogService');
+const { captureOnlinePayment, getPublicPaymentOptions, voidOnlinePayment } = require('../services/onlinePaymentService');
+const { businessEventEngine } = require('../services/businessEventEngine');
+const { buildAppointmentCancelledEvent, buildReviewCreatedEvent } = require('../services/businessEventPayloads');
 
 const {
   createAppointment,
@@ -25,6 +29,19 @@ async function getCurrentMongoUser(req) {
   if (!req.user?.uid) return null;
   return User.findOne({ firebaseUid: req.user.uid });
 }
+
+router.get('/public/company/:companyId/payment-options', async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.companyId)) {
+      return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    }
+    const company = await Company.findById(req.params.companyId).select('paymentAccounts');
+    if (!company) return res.status(404).json({ error: 'Entreprise introuvable.' });
+    return res.json({ success: true, paymentOptions: getPublicPaymentOptions(company) });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger les moyens de paiement.' });
+  }
+});
 
 function summarizeAppreciations(appreciations = []) {
   const total = appreciations.length;
@@ -144,6 +161,10 @@ router.post('/:id/appreciations', authMiddleware, async (req, res) => {
     const comment = String(req.body?.comment || '').trim().slice(0, 300);
 
     const reviewedUserId = currentUserId === senderId ? receiverId : senderId;
+    const previousAppreciation = await AppointmentAppreciation.findOne({
+      appointmentId: appointment._id,
+      reviewerId: currentUser._id,
+    }).select('_id').lean();
 
     const mine = await AppointmentAppreciation.findOneAndUpdate(
       {
@@ -167,6 +188,14 @@ router.post('/:id/appreciations', authMiddleware, async (req, res) => {
     )
       .populate('reviewerId', 'name email avatar')
       .populate('reviewedUserId', 'name email avatar');
+
+    if (!previousAppreciation) {
+      try {
+        await businessEventEngine.publish(buildReviewCreatedEvent(mine));
+      } catch (eventError) {
+        console.error('REVIEW_CREATED event persistence failed:', eventError?.message || eventError);
+      }
+    }
 
     const appreciations = await AppointmentAppreciation.find({ appointmentId: appointment._id })
       .populate('reviewerId', 'name email avatar')
@@ -192,6 +221,67 @@ router.post('/:id/appreciations', authMiddleware, async (req, res) => {
   }
 });
 
+router.patch('/:id/appreciations/:appreciationId/business-response', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id) || !mongoose.Types.ObjectId.isValid(req.params.appreciationId)) {
+      return res.status(400).json({ error: 'Identifiant d’avis invalide.' });
+    }
+    if (typeof req.body?.businessResponse !== 'string') {
+      return res.status(400).json({ error: 'La réponse doit être un texte.' });
+    }
+    const businessResponse = req.body.businessResponse.trim();
+    if (businessResponse.length > 500) {
+      return res.status(400).json({ error: 'La réponse est limitée à 500 caractères.' });
+    }
+
+    const appointment = await Appointment.findById(req.params.id).select('companyId');
+    if (!appointment) return res.status(404).json({ error: 'Rendez-vous introuvable.' });
+    const access = await resolveCompanyAccess({
+      firebaseUid: req.user?.uid,
+      companyId: appointment.companyId,
+      permission: 'appointments:manage',
+    });
+    if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+
+    const review = await AppointmentAppreciation.findOne({
+      _id: req.params.appreciationId,
+      appointmentId: appointment._id,
+      companyId: access.company._id,
+    }).select('_id reviewerId businessResponse').lean();
+    if (!review) return res.status(404).json({ error: 'Avis introuvable.' });
+
+    const wasChanged = String(review.businessResponse || '') !== businessResponse;
+    const updated = await AppointmentAppreciation.findByIdAndUpdate(review._id, {
+      $set: {
+        businessResponse,
+        businessRespondedAt: businessResponse ? new Date() : null,
+        businessResponderId: businessResponse ? access.user._id : null,
+      },
+    }, { new: true }).select('_id businessResponse businessRespondedAt').lean();
+
+    if (businessResponse && wasChanged) {
+      const digest = crypto.createHash('sha256').update(businessResponse).digest('hex').slice(0, 16);
+      try {
+        await businessEventEngine.publish({
+          eventId: `review:${review._id}:response:${digest}`,
+          eventType: 'REVIEW_RESPONDED',
+          businessId: access.company._id,
+          userId: access.user._id,
+          priority: 'normal',
+          source: 'appointments.appreciations.response',
+          metadata: { reviewId: String(review._id), reviewerId: String(review.reviewerId) },
+        });
+      } catch (eventError) {
+        console.error('REVIEW_RESPONDED event persistence failed:', eventError?.message || eventError);
+      }
+    }
+
+    return res.json({ success: true, data: updated });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible d’enregistrer la réponse à cet avis.' });
+  }
+});
+
 router.post('/', authMiddleware, async (req, res) => {
   const currentUser = await getCurrentMongoUser(req);
   if (!currentUser) {
@@ -206,6 +296,15 @@ router.post('/', authMiddleware, async (req, res) => {
   const company = await Company.findById(companyId);
   if (!company) {
     return res.status(404).json({ error: 'Company not found' });
+  }
+
+  if (req.body?.marketplaceListingId) {
+    if (!mongoose.Types.ObjectId.isValid(req.body.marketplaceListingId)) return res.status(400).json({ error: 'Identifiant d’annonce invalide.' });
+    const listing = await MarketplaceListing.findOne({ _id: req.body.marketplaceListingId, companyId: company._id, listingType: 'property', status: 'active' }).select('_id').lean();
+    if (!listing || !(company.profileValidatedAt || company.setupStatus === 'ready')) return res.status(404).json({ error: 'Cette annonce n’est plus disponible.' });
+    const date = new Date(req.body.date);
+    if (!req.body.date || Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) return res.status(400).json({ error: 'Choisissez une date et une heure futures.' });
+    req.body.marketplaceListingId = listing._id;
   }
 
   if (req.body?.serviceId) {
@@ -408,10 +507,37 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     if (!allowedStatuses.includes(nextStatus)) {
       return res.status(400).json({ error: 'Invalid status' });
     }
+    if (existing.paymentMethod && ['accepted', 'rejected'].includes(nextStatus) && companyAccess.error) {
+      return res.status(403).json({ error: 'Seul le responsable de l’entreprise peut confirmer ou refuser un rendez-vous avec paiement.' });
+    }
+    if (existing.paymentStatus === 'paid' && ['rejected', 'cancelled'].includes(nextStatus)) {
+      return res.status(409).json({ error: 'Le paiement a déjà été prélevé. Contacte l’entreprise pour gérer une annulation ou un remboursement.' });
+    }
 
     const updatePayload = { status: nextStatus };
     if (nextStatus === 'cancelled' && req.body.cancellationReason) {
       updatePayload.cancellationReason = String(req.body.cancellationReason).trim();
+    }
+
+    if (existing.paymentMethod && ['stripe', 'paypal'].includes(existing.paymentMethod)) {
+      const company = await Company.findById(existing.companyId).select('paymentAccounts');
+      if (!company) return res.status(404).json({ error: 'Entreprise introuvable.' });
+      if (nextStatus === 'accepted' && existing.paymentStatus !== 'authorized' && existing.paymentStatus !== 'paid') {
+        return res.status(409).json({ error: 'Le paiement doit être autorisé avant de confirmer ce rendez-vous.' });
+      }
+      if (nextStatus === 'accepted' && existing.paymentStatus === 'authorized') {
+        const capture = await captureOnlinePayment(existing, company);
+        if (capture.amountMinor !== existing.totalMinor) {
+          return res.status(409).json({ error: 'Le montant capturé ne correspond pas au rendez-vous.' });
+        }
+        updatePayload.paymentStatus = 'paid';
+        updatePayload.paidMinor = existing.totalMinor;
+      } else if (['rejected', 'cancelled'].includes(nextStatus) && existing.paymentStatus === 'authorized') {
+        await voidOnlinePayment(existing, company);
+        updatePayload.paymentStatus = 'voided';
+      } else if (['rejected', 'cancelled'].includes(nextStatus) && existing.paymentStatus === 'unpaid') {
+        updatePayload.paymentStatus = 'voided';
+      }
     }
 
     const appointment =
@@ -431,10 +557,19 @@ router.patch('/:id', authMiddleware, async (req, res) => {
         action: 'appointment.update',
         entityType: 'appointment',
         entityId: existing._id,
-        changedFields: nextStatus === 'cancelled' && updatePayload.cancellationReason
-          ? ['status', 'cancellationReason']
-          : ['status'],
+        changedFields: [
+          'status',
+          ...(updatePayload.cancellationReason ? ['cancellationReason'] : []),
+          ...(updatePayload.paymentStatus ? ['paymentStatus'] : []),
+        ],
       });
+    }
+    if (statusChanged && nextStatus === 'cancelled') {
+      try {
+        await businessEventEngine.publish(buildAppointmentCancelledEvent(existing, currentUser._id));
+      } catch (eventError) {
+        console.error('APPOINTMENT_CANCELLED event persistence failed:', eventError?.message || eventError);
+      }
     }
     if (statusChanged) {
       const companyOwnerId = String(companyAccess.company?.ownerId || '');
@@ -450,55 +585,38 @@ router.patch('/:id', authMiddleware, async (req, res) => {
           currentUser.name || 'Utilisateur',
           nextStatus
         );
+        const previousVersion = existing.updatedAt instanceof Date && !Number.isNaN(existing.updatedAt.getTime())
+          ? existing.updatedAt.getTime()
+          : null;
 
-        const notification = await Notification.create({
-          companyId: existing.companyId,
-          appointmentId: existing._id,
-          senderId: currentUser._id,
-          receiverId: targetUserId,
-          title,
-          message,
-          type: 'appointment',
-          status: nextStatus,
-          date: existing.date || null,
-          read: false,
-        });
-
-        const targetTokens = extractAllPushTokens(targetUser);
-        const pushResult = await sendExpoPushNotificationToUser(targetUser, {
-          title: notification.title,
-          body: notification.message,
-          data: {
+        try {
+          await notificationEngine.notify({
+          receiver: targetUser,
+          notification: {
+            companyId: existing.companyId,
+            appointmentId: existing._id,
+            senderId: currentUser._id,
+            title,
+            message,
             type: 'appointment',
+            status: nextStatus,
+            date: existing.date || null,
+            read: false,
+            ...(previousVersion !== null ? {
+              idempotencyKey: `appointment:${existing._id}:transition:${existing.status}:${nextStatus}:${previousVersion}`,
+            } : {}),
+          },
+          data: {
             appointmentId: String(existing._id),
             companyId: String(existing.companyId),
-            notificationId: String(notification._id),
             status: nextStatus,
             senderId: String(currentUser._id),
             senderName: currentUser.name || 'Utilisateur',
           },
-        }, {
-          tokens: targetTokens,
-        });
-
-        if (pushResult.queuedForDigest) {
-          await Notification.findByIdAndUpdate(notification._id, {
-            status: nextStatus,
-            deliveryState: 'digest_queued',
-            errorMessage: 'Queued for digest summary delivery',
-            digestQueuedAt: new Date(),
+          pushOptions: { tokens: extractAllPushTokens(targetUser) },
           });
-        } else if (pushResult.successCount > 0) {
-          await Notification.findByIdAndUpdate(notification._id, {
-            status: nextStatus,
-            deliveryState: 'sent',
-          });
-        } else {
-          await Notification.findByIdAndUpdate(notification._id, {
-            status: nextStatus,
-            deliveryState: 'failed',
-            errorMessage: pushResult.error || 'Push notification delivery failed',
-          });
+        } catch (notificationError) {
+          console.error('Appointment status notification failed:', notificationError?.message || notificationError);
         }
       }
     }

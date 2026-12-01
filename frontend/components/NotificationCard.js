@@ -1,17 +1,25 @@
-import React, { useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Image, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Archive, ArrowRight, Building2, CalendarDays, Check, LifeBuoy, Megaphone, MessageCircle, Package, Share2, ShoppingBag, Tag } from 'lucide-react-native';
+import { VideoView, useVideoPlayer } from 'expo-video';
+import { Swipeable } from 'react-native-gesture-handler';
 import { useNotifications } from '../context/NotificationContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getLocalizedNotificationCopy } from '../utils/notificationI18n';
+import { getAdminNotificationMedia, isAdminGoOnAnnouncement } from '../utils/adminNotificationPresentation';
+import FullScreenPhoto from './FullScreenPhoto';
+import { API_URL } from '../env';
+import { resolveAvatarUri } from '../utils/profileUtils';
+
+const LOCALE_BY_LANGUAGE = { fr: 'fr-FR', en: 'en-US', es: 'es-ES', pt: 'pt-PT' };
 
 const formatDate = (dateStr, t, locale) => {
   const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now - date;
+  if (Number.isNaN(date.getTime())) return '';
+  const diffMs = Date.now() - date.getTime();
   const diffMin = Math.floor(diffMs / 60000);
   const diffHr = Math.floor(diffMs / 3600000);
   const diffDay = Math.floor(diffMs / 86400000);
-
   if (diffMin < 1) return t('justNow');
   if (diffMin < 60) return t('minutesAgo', `${diffMin}m`).replace('{count}', String(diffMin));
   if (diffHr < 24) return t('hoursAgo', `${diffHr}h`).replace('{count}', String(diffHr));
@@ -19,217 +27,846 @@ const formatDate = (dateStr, t, locale) => {
   return date.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
 };
 
-const STATUS_CONFIG = {
-  sent: { labelKey: 'notifStatusSent', color: '#4CAF50', emoji: '✅' },
-  delivered: { labelKey: 'notifStatusDelivered', color: '#4CAF50', emoji: '✅' },
-  pending: { labelKey: 'notifStatusPending', color: '#FF9800', emoji: '⏳' },
-  failed: { labelKey: 'notifStatusFailed', color: '#F44336', emoji: '❌' },
+const formatEventDate = (value, language) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString(LOCALE_BY_LANGUAGE[language] || 'en-US', { day: 'numeric', month: 'short' });
 };
 
-const LOCALE_BY_LANGUAGE = {
-  fr: 'fr-FR',
-  en: 'en-US',
-  es: 'es-ES',
-  pt: 'pt-PT',
+const CATEGORY = {
+  BUSINESS: { labelFr: 'Entreprise', labelEn: 'Business', Icon: Building2, color: '#176B55' },
+  BUSINESS_EVENT: { labelFr: 'Événement', labelEn: 'Event', Icon: CalendarDays, color: '#D65A32' },
+  PRODUCT: { labelFr: 'Produit', labelEn: 'Product', Icon: Package, color: '#426A8A' },
+  PROMOTION: { labelFr: 'Promotion', labelEn: 'Promotion', Icon: Tag, color: '#A45D20' },
+  APPOINTMENT: { labelFr: 'Réservation', labelEn: 'Booking', Icon: CalendarDays, color: '#625AA6' },
+  ORDER: { labelFr: 'Commande', labelEn: 'Order', Icon: ShoppingBag, color: '#426A8A' },
+  CONVERSATION: { labelFr: 'Message', labelEn: 'Message', Icon: MessageCircle, color: '#176B55' },
+  SUPPORT: { labelFr: 'Support', labelEn: 'Support', Icon: LifeBuoy, color: '#176B55' },
+  ANNOUNCEMENT: { labelFr: 'Annonce GoOn', labelEn: 'GoOn announcement', Icon: Megaphone, color: '#176B55' },
 };
 
-const NotificationCard = ({ notification, compact = false }) => {
-  const { markAsRead } = useNotifications();
+function NotificationVideo({ uri, style, contentFit = 'cover' }) {
+  const source = useMemo(() => (uri ? { uri } : null), [uri]);
+  const player = useVideoPlayer(source, (instance) => {
+    instance.muted = true;
+    instance.loop = false;
+  });
+  return <VideoView player={player} style={style} contentFit={contentFit} nativeControls />;
+}
+
+export default function NotificationCard({ notification, compact = false, onNavigate }) {
+  const { handleNotificationNavigation, markAsRead, dismissNotification } = useNotifications();
   const { t, language } = useLanguage();
-
-  const {
-    _id,
-    message,
-    title,
-    senderId,
-    receiverId,
-    status,
-    read,
-    createdAt,
-    errorMessage,
-  } = notification;
-
-  const statusConfig = STATUS_CONFIG[status] || STATUS_CONFIG.pending;
-  const senderName = senderId?.name || t('unknownSender', 'Unknown sender');
-  const senderRole = senderId?.role || '?';
-  const roleColor = senderRole === 'A' ? '#6C63FF' : '#FF6584';
+  const [imageFailed, setImageFailed] = useState(false);
+  const [photoViewerVisible, setPhotoViewerVisible] = useState(false);
+  const opacity = useRef(new Animated.Value(0)).current;
+  const swipeableRef = useRef(null);
+  const notificationId = String(notification?._id || '');
+  const read = Boolean(notification?.read);
+  const createdAt = notification?.createdAt || notification?.updatedAt;
+  const notificationEventType = String(notification?.metadata?.eventType || notification?.eventType || '').toUpperCase();
+  const notificationTitle = String(notification?.title || '').trim();
+  const type = String(notification?.type || '').toLowerCase();
+  const isAdminAnnouncement = isAdminGoOnAnnouncement(notification);
+  const directTargetType = String(notification?.targetType || '').toUpperCase();
+  const supportTicketId = String(notification?.metadata?.supportTicketId || notification?.supportTicketId || '').trim();
+  const isLegacyBusinessEvent = ['BUSINESS_EVENT_CREATED', 'BUSINESS_EVENT_CANCELLED'].includes(notificationEventType)
+    || /^(new business event|event at |event cancelled at |nouvel evenement|evenement chez |evenement annule chez |nouvel événement|événement chez |événement annulé chez )/i.test(notificationTitle);
+  const hasPromotionMetadata = Boolean(notification?.metadata?.promotionId || notification?.promotionId);
+  const looksLikePromotion = /^(offer at |offre chez |promotion at |promotion chez )/i.test(notificationTitle)
+    || /\d+% off|\d+% de réduction/i.test(String(notification?.message || notification?.metadata?.message || ''));
+  const isPromotionEvent = Boolean(notification?.compactPromotion)
+    || directTargetType === 'PROMOTION'
+    || notificationEventType === 'PROMOTION_CREATED'
+    || type.includes('promotion')
+    || hasPromotionMetadata
+    || looksLikePromotion;
+  const isSupportNotification = directTargetType === 'SUPPORT' || type === 'support_reply' || Boolean(supportTicketId);
+  const targetType = String(isPromotionEvent ? 'PROMOTION' : isSupportNotification ? 'SUPPORT' : (directTargetType || (isLegacyBusinessEvent ? 'BUSINESS_EVENT' : ''))).toUpperCase();
+  const isBusinessEvent = targetType === 'BUSINESS_EVENT' || isLegacyBusinessEvent;
+  const isPromotion = targetType === 'PROMOTION' || notificationEventType === 'PROMOTION_CREATED' || type.includes('promotion');
+  const isProduct = targetType === 'PRODUCT' || type.includes('product');
+  const isAppointment = targetType === 'APPOINTMENT' || type.includes('appointment') || type.includes('booking');
+  const isOrder = targetType === 'ORDER' || type === 'order' || type === 'sales_order';
+  const isConversation = targetType === 'CONVERSATION' || type === 'message';
+  const isBusiness = targetType === 'BUSINESS' || targetType === 'DISCOVERY';
+  const category = isAdminAnnouncement ? CATEGORY.ANNOUNCEMENT : CATEGORY[targetType] || CATEGORY[type === 'message' ? 'CONVERSATION' : type === 'appointment' ? 'APPOINTMENT' : type === 'order' ? 'ORDER' : type.includes('product') ? 'PRODUCT' : type.includes('promotion') ? 'PROMOTION' : 'BUSINESS'];
+  const CategoryIcon = category.Icon;
+  const senderName = notification?.senderName || notification?.senderId?.name || t('unknownSender', 'GoOn');
   const { title: displayTitle, message: displayMessage } = getLocalizedNotificationCopy(notification, language, {
     senderName,
-    fallbackTitle: title,
-    fallbackMessage: message,
+    fallbackTitle: notification?.title,
+    fallbackMessage: notification?.message,
   });
+  const { mediaType, mediaUrl } = getAdminNotificationMedia(notification);
+  const mediaUri = resolveAvatarUri(mediaUrl, API_URL);
+  const isVideoNotification = mediaType === 'video' && Boolean(mediaUri);
+  const imageUri = !isVideoNotification ? resolveAvatarUri(notification?.imageUrl || mediaUrl, API_URL) : '';
+  const messageEventTitle = displayMessage
+    .replace(/\s+(?:was just published|will no longer take place)\.?$/i, '')
+    .replace(/\s+vient d[’']etre publie\.?$/i, '')
+    .replace(/\s+n’aura pas lieu\.?$/i, '')
+    .trim();
+  const eventTitle = String(notification?.metadata?.eventTitle || notification?.metadata?.title || (isBusinessEvent ? messageEventTitle : displayTitle) || '').trim();
+  const eventVenue = String(notification?.metadata?.eventVenue || '').trim();
+  const eventDate = formatEventDate(notification?.metadata?.eventStartsAt, language);
+  const promotionTitle = String(notification?.metadata?.promotionTitle || notification?.metadata?.title || displayTitle || '').trim();
+  const discountPercent = Number(notification?.metadata?.discountPercent || 0) || 0;
+  const promotionExpiresAt = formatEventDate(notification?.metadata?.expiresAt, language);
+  const promotionCode = String(notification?.metadata?.code || notification?.promotionCode || '').trim();
+  const promotionMinMinor = Number(notification?.metadata?.minSubtotalMinor || 0);
+  const promotionMaxMinor = Number(notification?.metadata?.maxDiscountMinor || 0);
+  const promotionUses = Number(notification?.metadata?.redemptionCount || 0);
+  const promotionMaxUses = Number(notification?.metadata?.maxRedemptions || 0);
+  const promotionCurrency = String(notification?.metadata?.currency || 'USD').toUpperCase();
+  const promotionScale = 100;
 
-  const handlePress = useCallback(() => {
-    if (!read) {
-      markAsRead(_id);
-    }
-  }, [_id, read, markAsRead]);
+  const handlePress = useCallback((source = 'inbox') => {
+    const isEventCard = isBusinessEvent;
+    onNavigate?.();
+    handleNotificationNavigation(notification, { source: isEventCard ? 'center' : source });
+  }, [handleNotificationNavigation, notification, isBusinessEvent, onNavigate]);
 
-  if (compact) {
-    return (
-      <TouchableOpacity
-        style={[styles.card, styles.compactCard, !read && styles.unreadCard]}
-        onPress={handlePress}
-        activeOpacity={0.7}
-      >
-        {!read && <View style={styles.unreadDot} />}
-        <View style={styles.compactLeft}>
-          <View style={[styles.roleChip, { backgroundColor: roleColor + '22' }]}>
-            <Text style={[styles.roleChipText, { color: roleColor }]}>{senderRole}</Text>
-          </View>
-          <Text style={styles.compactMessage} numberOfLines={1}>
-            {displayTitle}
-          </Text>
-        </View>
-        <Text style={styles.compactTime}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text>
-      </TouchableOpacity>
-    );
-  }
+  useEffect(() => { setImageFailed(false); }, [imageUri]);
+  useEffect(() => {
+    const animation = Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [opacity]);
 
-  return (
-    <TouchableOpacity
-      style={[styles.card, !read && styles.unreadCard]}
-      onPress={handlePress}
-      activeOpacity={0.75}
-    >
-      {!read && <View style={styles.unreadDot} />}
+  const imageFallback = (
+    <View style={[styles.standardImage, styles.imageFallback, { backgroundColor: `${category.color}14` }]}>
+      <CategoryIcon size={20} color={category.color} />
+    </View>
+  );
 
-      {/* Card header */}
-      <View style={styles.cardHeader}>
-        <View style={styles.senderInfo}>
-          <View style={[styles.avatar, { backgroundColor: roleColor }]}>
-            <Text style={styles.avatarText}>{senderRole}</Text>
-          </View>
-          <View>
-            <Text style={styles.senderName}>{senderName}</Text>
-            <Text style={styles.senderRole}>{t('senderRoleLabel').replace('{role}', senderRole)}</Text>
-          </View>
-        </View>
-        <View style={styles.meta}>
-          <Text style={styles.timestamp}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text>
-          <View style={[styles.statusChip, { backgroundColor: statusConfig.color + '22' }]}>
-            <Text style={[styles.statusText, { color: statusConfig.color }]}>
-              {statusConfig.emoji} {t(statusConfig.labelKey)}
-            </Text>
-          </View>
-        </View>
-      </View>
-
-      {/* Message */}
-      <Text style={styles.title}>{displayTitle}</Text>
-      <Text style={styles.message}>{displayMessage}</Text>
-
-      {/* Error message if failed */}
-      {status === 'failed' && errorMessage && (
-        <View style={styles.errorBox}>
-          <Text style={styles.errorText}>⚠️ {errorMessage}</Text>
-        </View>
-      )}
-
-      {!read && (
-        <Text style={styles.tapToRead}>{t('tapToRead')}</Text>
-      )}
+  const standardCard = (
+    <TouchableOpacity style={[styles.standardCard, !read && styles.standardUnread, compact && styles.compactCard]} onPress={() => handlePress('inbox')} activeOpacity={0.84}>
+      {isVideoNotification ? <NotificationVideo uri={mediaUri} style={styles.standardImage} /> : imageUri && !imageFailed ? <Image source={{ uri: imageUri }} onError={() => setImageFailed(true)} style={styles.standardImage} resizeMode="cover" /> : imageFallback}
+      <Animated.View style={[styles.standardCopy, { opacity }]}>
+        {!compact ? <View style={styles.metaRow}><CategoryIcon size={12} color={category.color} /><Text style={[styles.categoryText, { color: category.color }]}>{language === 'fr' ? category.labelFr : category.labelEn}</Text>{!read ? <View style={styles.unreadDot} /> : null}</View> : null}
+        <Text style={styles.title} numberOfLines={1}>{displayTitle}</Text>
+        <Text style={styles.message} numberOfLines={compact ? 1 : 2}>{displayMessage}</Text>
+        {!compact ? <View style={styles.footer}><Text style={styles.sender} numberOfLines={1}>{senderName}</Text><Text style={styles.time}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text></View> : null}
+        {(notification?.reasonCode || notification?.metadata?.reasonCode) && !compact ? <Text style={styles.reason}>{language === 'fr' ? 'Recommandé pour vous' : 'Recommended for you'}</Text> : null}
+      </Animated.View>
+      {compact ? <Text style={styles.time}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text> : null}
     </TouchableOpacity>
   );
-};
+
+  const announcementCard = (
+    <TouchableOpacity style={[styles.announcementCard, !read && styles.announcementUnread, compact && styles.announcementCompactCard]} onPress={() => handlePress('inbox')} activeOpacity={0.88} accessibilityRole="button">
+      <View style={styles.announcementEyebrow}><Megaphone size={13} color="#176B55" /><Text style={styles.announcementEyebrowText}>{language === 'fr' ? 'ANNONCE GOON' : 'GOON ANNOUNCEMENT'}</Text>{!read ? <View style={styles.unreadDot} /> : null}</View>
+      <Text style={styles.announcementTitle}>{displayTitle}</Text>
+      {displayMessage ? <Text style={styles.announcementMessage}>{displayMessage}</Text> : null}
+      {mediaUri ? (isVideoNotification
+        ? <NotificationVideo uri={mediaUri} style={[styles.announcementMedia, compact && styles.announcementCompactMedia]} contentFit="contain" />
+        : !imageFailed ? <TouchableOpacity style={[styles.announcementMediaTap, compact && styles.announcementCompactMedia]} onPress={(event) => { event.stopPropagation?.(); setPhotoViewerVisible(true); }} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Afficher l’image en plein écran' : 'View image full screen'}><Image source={{ uri: mediaUri }} onError={() => setImageFailed(true)} style={styles.announcementMediaImage} resizeMode="contain" /></TouchableOpacity> : null) : null}
+      <View style={styles.announcementFooter}><Text style={styles.sender} numberOfLines={1}>{senderName}</Text><Text style={styles.time}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text></View>
+    </TouchableOpacity>
+  );
+
+  const businessEventCard = (
+    <View style={[styles.eventCard, !read && styles.eventCardUnread]}>
+      <TouchableOpacity onPress={() => handlePress('center')} activeOpacity={0.9} accessibilityRole="button">
+        {imageUri && !imageFailed ? <Image source={{ uri: imageUri }} onError={() => setImageFailed(true)} style={styles.eventHero} resizeMode="cover" /> : <View style={[styles.eventHero, styles.eventHeroFallback]}><CalendarDays size={28} color="#D65A32" /></View>}
+      </TouchableOpacity>
+      <Animated.View style={[styles.eventBody, { opacity }]}>
+        <View style={styles.eventCategoryRow}>
+          <View style={styles.eventCategory}><CalendarDays size={13} color="#D65A32" /><Text style={styles.eventCategoryText}>{language === 'fr' ? 'ÉVÉNEMENT' : 'BUSINESS EVENT'}</Text></View>
+          {!read ? <View style={styles.unreadDot} /> : null}
+        </View>
+        <View style={styles.eventTitleRow}>
+          <Text style={styles.eventTitle} numberOfLines={2}>{eventTitle}</Text>
+          {eventDate ? <View style={styles.eventDate}><CalendarDays size={12} color="#26332D" /><Text style={styles.eventDateText}>{eventDate}</Text></View> : null}
+        </View>
+        {eventVenue ? <View style={styles.eventMetaRow}><Text style={styles.eventPin}>⌖</Text><Text style={styles.eventMeta} numberOfLines={1}>{eventVenue}</Text></View> : null}
+        <Text style={styles.eventDescription} numberOfLines={2}>{displayMessage}</Text>
+        <View style={styles.eventActions}>
+          <TouchableOpacity style={styles.eventShareButton} onPress={() => Share.share({ message: [eventTitle, eventVenue, notification?.deepLink].filter(Boolean).join(' · ') })} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Partager l’événement' : 'Share event'}>
+            <Share2 size={17} color="#26332D" />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.eventOpenButton} onPress={() => handlePress('center')} accessibilityRole="button">
+            <Text style={styles.eventOpenText}>{language === 'fr' ? 'Voir l’événement' : 'View event'}</Text><ArrowRight size={16} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
+        <View style={styles.footer}><Text style={styles.sender} numberOfLines={1}>{senderName}</Text><Text style={styles.time}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text></View>
+      </Animated.View>
+    </View>
+  );
+
+  const promotionCard = (
+    <TouchableOpacity style={[styles.promotionCard, !read && styles.promotionCardUnread]} onPress={() => handlePress('center')} activeOpacity={0.88} accessibilityRole="button">
+      <Animated.View style={[styles.promotionCompactBody, { opacity }]}>
+        <View style={styles.promotionCompactTop}>
+          <View style={styles.promotionCompactIcon}><Tag size={18} color="#176B55" /></View>
+          <View style={styles.promotionCompactCopy}>
+            <Text style={styles.promotionCompactCode} numberOfLines={1}>{language === 'fr' ? 'COUPON' : 'COUPON'}</Text>
+            <Text style={styles.promotionCompactTitle} numberOfLines={2}>{promotionTitle}</Text>
+          </View>
+        </View>
+
+        <View style={styles.promotionCompactDivider}>
+          <View style={styles.promotionCutoutLeft} />
+          <View style={styles.promotionCutoutRight} />
+        </View>
+
+        <View style={styles.promotionCompactDetails}>
+          <View style={styles.promotionDetailChip}>
+            <Text style={styles.promotionDetailLabel}>{language === 'fr' ? 'Utilisations' : 'Uses'}</Text>
+            <Text style={styles.promotionDetailValue}>{promotionUses}{promotionMaxUses ? ` / ${promotionMaxUses}` : ''}</Text>
+          </View>
+        </View>
+
+        <View style={styles.promotionCompactFooter}>
+          <View style={styles.promotionStatusWrap}>
+            <View style={styles.promotionStatusActive}><Text style={styles.promotionStatusText}>{language === 'fr' ? 'Actif' : 'Active'}</Text></View>
+            {promotionExpiresAt ? <Text style={styles.promotionDateText}>{language === 'fr' ? 'Expire le' : 'Expires'} {promotionExpiresAt}</Text> : null}
+          </View>
+          <TouchableOpacity style={styles.promotionOpenIcon} onPress={() => handlePress('center')} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Voir l’offre' : 'View offer'}><ArrowRight size={16} color="#176B55" /></TouchableOpacity>
+        </View>
+      </Animated.View>
+    </TouchableOpacity>
+  );
+
+  const productCard = (
+    <View style={[styles.typeCard, styles.productCard, !read && styles.typeCardUnread]}>
+      <TouchableOpacity style={styles.typeCardImageWrap} onPress={() => handlePress('inbox')} activeOpacity={0.88}>
+        {imageUri && !imageFailed ? <Image source={{ uri: imageUri }} onError={() => setImageFailed(true)} style={styles.typeCardImage} resizeMode="cover" /> : <View style={[styles.typeCardImage, styles.typeCardImageFallback]}><Package size={28} color="#426A8A" /></View>}
+      </TouchableOpacity>
+      <Animated.View style={[styles.typeCardBody, { opacity }]}>
+        <View style={styles.typeCardEyebrowRow}><View style={styles.typeCardEyebrow}><Package size={12} color="#426A8A" /><Text style={[styles.typeCardEyebrowText, { color: '#426A8A' }]}>{language === 'fr' ? 'PRODUIT' : 'PRODUCT'}</Text></View>{!read ? <View style={styles.unreadDot} /> : null}</View>
+        <Text style={styles.typeCardTitle} numberOfLines={2}>{displayTitle}</Text>
+        <Text style={styles.typeCardMessage} numberOfLines={2}>{displayMessage}</Text>
+        <View style={styles.typeCardActions}><TouchableOpacity style={styles.typeCardShare} onPress={() => Share.share({ message: [displayTitle, displayMessage, notification?.deepLink].filter(Boolean).join(' · ') })} accessibilityRole="button"><Share2 size={17} color="#26332D" /></TouchableOpacity><TouchableOpacity style={[styles.typeCardOpen, { backgroundColor: '#426A8A' }]} onPress={() => handlePress('inbox')}><Text style={styles.typeCardOpenText}>{language === 'fr' ? 'Voir le produit' : 'View product'}</Text><ArrowRight size={16} color="#FFFFFF" /></TouchableOpacity></View>
+      </Animated.View>
+    </View>
+  );
+
+  const appointmentCard = (
+    <View style={[styles.typeCard, styles.appointmentCard, !read && styles.typeCardUnread]}>
+      <View style={styles.appointmentMark}><CalendarDays size={22} color="#625AA6" /></View>
+      <Animated.View style={[styles.typeCardBody, styles.appointmentBody, { opacity }]}>
+        <View style={styles.typeCardEyebrowRow}><View style={styles.typeCardEyebrow}><CalendarDays size={12} color="#625AA6" /><Text style={[styles.typeCardEyebrowText, { color: '#625AA6' }]}>{language === 'fr' ? 'RÉSERVATION' : 'BOOKING'}</Text></View>{!read ? <View style={styles.unreadDot} /> : null}</View>
+        <Text style={styles.typeCardTitle} numberOfLines={2}>{displayTitle}</Text>
+        <Text style={styles.typeCardMessage} numberOfLines={3}>{displayMessage}</Text>
+        <TouchableOpacity style={[styles.typeCardOpen, styles.appointmentOpen]} onPress={() => handlePress('inbox')}><Text style={styles.typeCardOpenText}>{language === 'fr' ? 'Voir le rendez-vous' : 'View booking'}</Text><ArrowRight size={16} color="#FFFFFF" /></TouchableOpacity>
+      </Animated.View>
+    </View>
+  );
+
+  const orderCard = (
+    <View style={[styles.typeCard, styles.orderCard, !read && styles.typeCardUnread]}>
+      <View style={styles.appointmentMark}><ShoppingBag size={22} color="#426A8A" /></View>
+      <Animated.View style={[styles.typeCardBody, styles.appointmentBody, { opacity }]}>
+        <View style={styles.typeCardEyebrowRow}><View style={styles.typeCardEyebrow}><ShoppingBag size={12} color="#426A8A" /><Text style={[styles.typeCardEyebrowText, { color: '#426A8A' }]}>{language === 'fr' ? 'COMMANDE' : 'ORDER'}</Text></View>{!read ? <View style={styles.unreadDot} /> : null}</View>
+        <Text style={styles.typeCardTitle} numberOfLines={2}>{displayTitle}</Text>
+        <Text style={styles.typeCardMessage} numberOfLines={3}>{displayMessage}</Text>
+        <TouchableOpacity style={[styles.typeCardOpen, styles.orderOpen]} onPress={() => handlePress('inbox')}><Text style={styles.typeCardOpenText}>{language === 'fr' ? 'Voir la commande' : 'View order'}</Text><ArrowRight size={16} color="#FFFFFF" /></TouchableOpacity>
+      </Animated.View>
+    </View>
+  );
+
+  const card = isAdminAnnouncement
+    ? announcementCard
+    : isPromotion
+    ? promotionCard
+    : isBusinessEvent
+      ? businessEventCard
+      : isProduct
+        ? productCard
+        : isAppointment
+          ? appointmentCard
+          : isOrder
+            ? orderCard
+            : standardCard;
+  if (compact) return card;
+  if (compact) return <>{card}<FullScreenPhoto visible={photoViewerVisible} uri={mediaUri} isFrench={language === 'fr'} onClose={() => setPhotoViewerVisible(false)} /></>;
+
+  return (
+    <>
+      <Swipeable
+        key={notificationId}
+        ref={swipeableRef}
+        overshootLeft={false}
+        overshootRight={false}
+        renderLeftActions={(progress) => (
+          <TouchableOpacity style={styles.archiveButton} onPress={() => { swipeableRef.current?.close(); dismissNotification(notificationId); }} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Archiver' : 'Archive'}>
+            <Animated.View style={[styles.archiveIconWrap, { opacity: progress }]}><Archive size={18} color="#AD4932" /></Animated.View>
+            <Animated.Text style={[styles.archiveText, { opacity: progress }]}>{language === 'fr' ? 'Archiver' : 'Archive'}</Animated.Text>
+          </TouchableOpacity>
+        )}
+        renderRightActions={(progress) => (
+          <TouchableOpacity style={styles.markAsReadButton} onPress={() => { swipeableRef.current?.close(); markAsRead(notificationId); }} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Marquer comme lu' : 'Mark as read'}>
+            <Animated.View style={[styles.markAsReadIconWrap, { opacity: progress }]}><Check size={18} color="#176B55" /></Animated.View>
+            <Animated.Text style={[styles.markAsReadText, { opacity: progress }]}>{language === 'fr' ? 'Marquer comme lu' : 'Mark as read'}</Animated.Text>
+          </TouchableOpacity>
+        )}
+        onSwipeableOpen={() => { }}
+        onSwipeableClose={() => { }}
+        containerStyle={[styles.swipeableContainer, compact && styles.compactSwipeable]}
+      >
+        {card}
+      </Swipeable>
+      <FullScreenPhoto visible={photoViewerVisible} uri={mediaUri} isFrench={language === 'fr'} onClose={() => setPhotoViewerVisible(false)} />
+    </>
+  );
+}
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: '#1A1A2E',
-    borderRadius: 14,
-    padding: 16,
+  swipeableContainer: {
+    overflow: 'hidden',
+  },
+  compactSwipeable: {
+    borderRadius: 12,
+    marginBottom: 8,
+  },
+  standardCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E1E9E5',
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 14,
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
+  standardUnread: {
+    backgroundColor: '#F4FAF7',
+    borderColor: '#A8D1BF',
+  },
+  announcementCard: {
+    overflow: 'hidden',
+    padding: 14,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#2A2A3E',
-    position: 'relative',
+    borderColor: '#DCE8E2',
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
   },
-  unreadCard: {
-    borderColor: '#6C63FF44',
-    backgroundColor: '#1E1A35',
-  },
-  unreadDot: {
-    position: 'absolute',
-    top: 16,
-    right: 16,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#6C63FF',
-  },
-  // Compact styles
+  announcementUnread: { borderColor: '#8FC5AE', backgroundColor: '#F7FBF9' },
+  announcementEyebrow: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  announcementEyebrowText: { color: '#176B55', fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
+  announcementTitle: { color: '#202823', fontSize: 16, lineHeight: 21, fontWeight: '800', marginTop: 7 },
+  announcementMessage: { color: '#4F5D56', fontSize: 13, lineHeight: 19, marginTop: 5 },
+  announcementMedia: { width: '100%', aspectRatio: 1.25, marginTop: 10, borderRadius: 8, backgroundColor: '#F1F4F2' },
+    announcementMediaTap: { width: '100%', aspectRatio: 1.25, marginTop: 10, overflow: 'hidden', borderRadius: 8, backgroundColor: '#F1F4F2' },
+    announcementMediaImage: { width: '100%', height: '100%' },
+  announcementFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10 },
+  announcementCompactCard: { padding: 9 },
+  announcementCompactMedia: { width: 58, height: 58, flex: 0, aspectRatio: 1, marginTop: 7 },
   compactCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
   },
-  compactLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    gap: 10,
-    marginRight: 8,
+  standardImage: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    marginRight: 12,
   },
-  roleChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  roleChipText: { fontSize: 11, fontWeight: '700' },
-  compactMessage: { flex: 1, fontSize: 14, color: '#CCC' },
-  compactTime: { fontSize: 11, color: '#555', flexShrink: 0 },
-  // Full card styles
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  senderInfo: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  imageFallback: {
     justifyContent: 'center',
     alignItems: 'center',
   },
-  avatarText: { color: '#FFF', fontWeight: '700', fontSize: 14 },
-  senderName: { fontSize: 14, fontWeight: '700', color: '#FFF' },
-  senderRole: { fontSize: 11, color: '#666', marginTop: 1 },
-  meta: { alignItems: 'flex-end', gap: 6 },
-  timestamp: { fontSize: 11, color: '#555' },
-  statusChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+  standardCopy: {
+    flex: 1,
+    minWidth: 0,
   },
-  statusText: { fontSize: 11, fontWeight: '600' },
-  title: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#888',
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     marginBottom: 4,
   },
-  message: {
-    fontSize: 15,
-    color: '#DDD',
-    lineHeight: 22,
-  },
-  errorBox: {
-    backgroundColor: '#F4433615',
-    borderRadius: 8,
-    padding: 8,
-    marginTop: 8,
-    borderWidth: 1,
-    borderColor: '#F4433633',
-  },
-  errorText: { fontSize: 12, color: '#F44336' },
-  tapToRead: {
+  categoryText: {
     fontSize: 11,
-    color: '#6C63FF',
+    lineHeight: 15,
+    fontWeight: '700',
+    marginLeft: 4,
+  },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FF3D00',
+    position: 'absolute',
+    top: 0,
+    right: 0,
+  },
+  title: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '700',
+    color: '#202D27',
+    marginBottom: 3,
+  },
+  message: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#596860',
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginTop: 8,
-    fontWeight: '500',
+  },
+  sender: {
+    flexShrink: 1,
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#69766F',
+  },
+  time: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#999999',
+  },
+  reason: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#FF3D00',
+    marginTop: 4,
+  },
+  eventCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E1E9E5',
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
+  eventCardUnread: {
+    backgroundColor: '#F9FCFA',
+    borderColor: '#A8D1BF',
+  },
+  eventHero: {
+    width: '100%',
+    height: 120,
+  },
+  eventHeroFallback: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F0F0F0',
+  },
+  eventBody: {
+    padding: 14,
+  },
+  eventCategoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  eventCategory: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FBF0EB',
+    borderRadius: 6,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    marginRight: 8,
+  },
+  eventCategoryText: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '700',
+    color: '#A7472D',
+    marginLeft: 4,
+  },
+  eventTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 8,
+  },
+  eventTitle: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '700',
+    color: '#202D27',
+    flex: 1,
+  },
+  eventDate: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  eventDateText: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#69766F',
+    marginLeft: 4,
+  },
+  eventMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  eventPin: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#FF3D00',
+    marginRight: 4,
+  },
+  eventMeta: {
+    flexShrink: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#596860',
+  },
+  eventDescription: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#596860',
+    marginBottom: 12,
+  },
+  eventActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
+  eventShareButton: {
+    width: 38,
+    height: 38,
+    backgroundColor: '#EDF2EF',
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eventOpenButton: {
+    backgroundColor: '#B84D30',
+    borderRadius: 8,
+    minHeight: 38,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  eventOpenText: {
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginRight: 4,
+  },
+  promotionCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: '#AEBFB4',
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
+  promotionCardUnread: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#4C8A69',
+  },
+  promotionCompactBody: {
+    padding: 14,
+  },
+  promotionCompactTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  promotionCompactIcon: {
+    backgroundColor: '#E7F2EC',
+    borderRadius: 20,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  promotionCompactCopy: {
+    flex: 1,
+    marginLeft: 8,
+  },
+  promotionCompactCode: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#125C43',
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  promotionCompactTitle: {
+    fontSize: 16,
+    lineHeight: 21,
+    color: '#17211B',
+    fontWeight: '800',
+  },
+  discountBadge: {
+    backgroundColor: '#D65A32',
+    borderRadius: 12,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  discountBadgeValue: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#FFFFFF',
+    marginRight: 4,
+  },
+  discountBadgeCurrency: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#FFFFFF',
+  },
+  promotionCompactDivider: {
+    height: 1,
+    backgroundColor: '#D5DED8',
+    marginVertical: 8,
+  },
+  promotionCompactDetails: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  promotionDetailChip: {
+    backgroundColor: '#EAF3ED',
+    borderWidth: 1,
+    borderColor: '#B8D0C0',
+    borderRadius: 16,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 8,
+  },
+  promotionDetailLabel: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#3F4A43',
+    fontWeight: '600',
+    marginRight: 4,
+  },
+  promotionDetailValue: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#17211B',
+    fontWeight: '800',
+  },
+  promotionCompactFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  promotionStatusWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  promotionStatusActive: {
+    backgroundColor: '#DCEFE2',
+    borderWidth: 1,
+    borderColor: '#A8CDB5',
+    borderRadius: 16,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    marginRight: 8,
+  },
+  promotionStatusText: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#14532D',
+    fontWeight: '800',
+  },
+  promotionDateText: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#59655D',
+  },
+  promotionOpenIcon: {
+    backgroundColor: '#E5EFE8',
+    borderRadius: 16,
+    padding: 8,
+  },
+  typeCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E1E9E5',
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
+  typeCardUnread: {
+    backgroundColor: '#F4FAF7',
+    borderColor: '#A8D1BF',
+  },
+  typeCardImageWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    overflow: 'hidden',
+    marginRight: 12,
+  },
+  typeCardImage: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 32,
+  },
+  typeCardImageFallback: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F0F0F0',
+  },
+  typeCardBody: {
+    padding: 12,
+  },
+  typeCardEyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  typeCardEyebrow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F0F0F0',
+    borderRadius: 16,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    marginRight: 8,
+  },
+  typeCardEyebrowText: {
+    fontSize: 12,
+    lineHeight: 16,
+    marginLeft: 4,
+  },
+  typeCardTitle: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '700',
+    color: '#202D27',
+    marginBottom: 4,
+  },
+  typeCardMessage: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#596860',
+    marginBottom: 10,
+  },
+  typeCardActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  typeCardShare: {
+    backgroundColor: '#F0F0F0',
+    borderRadius: 16,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  typeCardOpen: {
+    backgroundColor: '#426A8A',
+    borderRadius: 8,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+  },
+  typeCardOpenText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#FFFFFF',
+    marginRight: 4,
+  },
+  appointmentCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 14,
+  },
+  appointmentCardUnread: {
+    backgroundColor: '#F9F9F9',
+  },
+  appointmentMark: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#F0EDF8',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  appointmentBody: {
+    flex: 1,
+    minWidth: 0,
+    padding: 0,
+  },
+  orderCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 14,
+  },
+  orderCardUnread: {
+    backgroundColor: '#F9F9F9',
+  },
+  orderOpen: {
+    backgroundColor: '#426A8A',
+  },
+  orderOpenText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#FFFFFF',
+    marginRight: 4,
+  },
+  archiveButton: {
+    width: 96,
+    backgroundColor: '#AD4932',
+    borderRadius: 8,
+    marginRight: 8,
+    marginBottom: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  archiveIconWrap: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  archiveText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+    color: '#FFFFFF',
+  },
+  markAsReadButton: {
+    width: 96,
+    backgroundColor: '#176B55',
+    borderRadius: 8,
+    marginLeft: 8,
+    marginBottom: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  markAsReadIconWrap: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  markAsReadText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+    color: '#FFFFFF',
   },
 });
-
-export default NotificationCard;

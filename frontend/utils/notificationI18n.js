@@ -352,11 +352,15 @@ function hasAppointmentClues(notification, fallbackTitle, fallbackMessage) {
 }
 
 function isAppointmentNotification(notification) {
+  const targetType = String(notification?.targetType || notification?.metadata?.targetType || '').trim().toUpperCase();
+  if (targetType) return targetType === 'APPOINTMENT';
+
   const type = String(notification?.type || '').trim().toLowerCase();
+  if (type) return type === 'appointment' || type === 'booking' || type.includes('appointment') || type.includes('booking');
+
   const status = String(notification?.status || '').trim().toLowerCase();
   const hasAppointmentId = String(notification?.appointmentId || '').trim().length > 0;
 
-  if (type === 'appointment' || type === 'booking') return true;
   if (hasAppointmentId) return true;
 
   if (
@@ -366,7 +370,6 @@ function isAppointmentNotification(notification) {
     status === 'accepted' ||
     status === 'rejected' ||
     status === 'cancelled' ||
-    status === 'pending' ||
     status === 'completed' ||
     status === 'finalized'
   ) {
@@ -420,10 +423,26 @@ export function getLocalizedNotificationCopy(
   { senderName = '', fallbackTitle = '', fallbackMessage = '' } = {}
 ) {
   const resolvedLanguage = normalizeLanguage(language);
+  const eventType = String(notification?.metadata?.eventType || notification?.eventType || '').toUpperCase();
+  const targetType = String(notification?.targetType || '').toUpperCase();
+  const titleText = String(fallbackTitle || notification?.title || '').trim();
+  const isPromotion = eventType === 'PROMOTION_CREATED'
+    || targetType === 'PROMOTION'
+    || Boolean(notification?.compactPromotion)
+    || Boolean(notification?.metadata?.promotionId)
+    || /^(offer at |offre chez |promotion at |promotion chez )/i.test(titleText);
+
+  if (isPromotion) {
+    return {
+      title: titleText,
+      message: String(fallbackMessage || notification?.message || '').trim(),
+    };
+  }
 
   const shouldLocalizeAsAppointment =
-    isAppointmentNotification(notification) ||
-    hasAppointmentClues(notification, fallbackTitle, fallbackMessage);
+    isAppointmentNotification(notification) || (
+      !targetType && hasAppointmentClues(notification, fallbackTitle, fallbackMessage)
+    );
 
   if (!shouldLocalizeAsAppointment) {
     return {
@@ -444,9 +463,12 @@ export function getLocalizedNotificationCopy(
 }
 
 export function getNotificationTagKey(notification) {
+  const eventType = String(notification?.metadata?.eventType || notification?.eventType || '').toUpperCase();
+  const targetType = String(notification?.targetType || '').toUpperCase();
   const type = String(notification?.type || '').toLowerCase();
   const status = String(notification?.status || '').toLowerCase();
 
+  if (eventType === 'PROMOTION_CREATED' || targetType === 'PROMOTION' || Boolean(notification?.compactPromotion) || Boolean(notification?.metadata?.promotionId) || type.includes('promotion')) return 'promotions';
   if (type === 'message') return 'messages';
   if (status === 'accepted') return 'accepted';
   if (status === 'rejected') return 'rejected';
@@ -464,14 +486,15 @@ export function localizeNotificationContent(notification, language) {
 export function localizeNotificationTag(metaKey, t) {
   const normalized = String(metaKey || '').toLowerCase();
 
+  if (normalized === 'promotion' || normalized === 'promotions') {
+    return t('promotions', 'Promotions');
+  }
   if (normalized === 'message' || normalized === 'messages') {
     return t('messages', 'Messages');
   }
-
   if (normalized === 'accepted') {
     return t('accepted', 'Accepted');
   }
-
   if (normalized === 'rejected') {
     return t('rejected', 'Rejected');
   }

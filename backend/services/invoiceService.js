@@ -48,8 +48,12 @@ function normalizeInvoiceInput(input = {}) {
 
   const subtotalMinor = lines.reduce((sum, line) => sum + line.lineSubtotalMinor, 0);
   const taxMinor = lines.reduce((sum, line) => sum + line.lineTaxMinor, 0);
-  const totalMinor = subtotalMinor + taxMinor;
-  if (![subtotalMinor, taxMinor, totalMinor].every(Number.isSafeInteger)) {
+  const discountMinor = Number(input.discountMinor || 0);
+  const totalMinor = subtotalMinor + taxMinor - discountMinor;
+  if (!Number.isSafeInteger(discountMinor) || discountMinor < 0 || discountMinor > subtotalMinor) {
+    throw new Error('La remise doit être un montant entier entre 0 et le sous-total.');
+  }
+  if (![subtotalMinor, taxMinor, totalMinor].every(Number.isSafeInteger) || totalMinor < 0) {
     throw new Error('Le total de facture est trop élevé.');
   }
 
@@ -62,7 +66,7 @@ function normalizeInvoiceInput(input = {}) {
     if (Number.isNaN(dueAt.getTime())) throw new Error('La date d’échéance est invalide.');
   }
 
-  return { currency, lines, subtotalMinor, taxMinor, totalMinor, notes, dueAt };
+  return { currency, lines, subtotalMinor, discountMinor, taxMinor, totalMinor, notes, dueAt };
 }
 
 function buildInvoiceInputFromSalesOrder(order = {}) {
@@ -79,7 +83,9 @@ function buildInvoiceInputFromSalesOrder(order = {}) {
 
   const orderReference = `Commande ${String(order.orderNumber || '').trim()}`;
   const tableReference = order.tableNumber ? `Table ${String(order.tableNumber).trim()}` : '';
-  const notes = [String(order.notes || '').trim(), orderReference, tableReference].filter(Boolean).join('\n').slice(0, 1500);
+  const couponReference = order.promotionCode ? `Coupon ${String(order.promotionCode).trim()}` : '';
+  const loyaltyReference = Number(order.loyaltyPointsRedeemed) > 0 ? `Loyalty points ${order.loyaltyPointsRedeemed}` : '';
+  const notes = [String(order.notes || '').trim(), orderReference, tableReference, couponReference, loyaltyReference].filter(Boolean).join('\n').slice(0, 1500);
   const lines = (order.lines || []).map((line) => ({
     productId: line.productId,
     description: line.productName,
@@ -95,6 +101,7 @@ function buildInvoiceInputFromSalesOrder(order = {}) {
   }
   const invoice = normalizeInvoiceInput({
     currency: order.currency,
+    discountMinor: Number(order.discountMinor || 0) + Number(order.loyaltyDiscountMinor || 0),
     notes,
     lines,
   });

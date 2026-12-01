@@ -1,12 +1,22 @@
-# 🔔 NotificationApp — Push Notification Testing App
+# GoOn — Application Overview
 
-A complete full-stack app to test **Expo push notifications** between two users, built with:
-- **Frontend**: React Native + Expo
-- **Backend**: Node.js + Express + MongoDB
+GoOn is an existing business platform with User and Pro experiences, company storefronts, service bookings, product catalogs, sales orders, messaging, notifications, and operational workspaces.
+
+**Canonical architecture and contributor guide:** [GOON_MASTER_ARCHITECTURE.md](GOON_MASTER_ARCHITECTURE.md). It documents the current React Native/Expo frontend, Express/MongoDB backend, Firebase authentication, modules, permissions, payments, media, AI, testing, and deployment boundaries.
+
+Specialized references: [GOON_AI_ARCHITECTURE.md](GOON_AI_ARCHITECTURE.md), [GOON_DESIGN_SYSTEM.md](GOON_DESIGN_SYSTEM.md), and [README_INDEX.md](README_INDEX.md).
+
+## Route Preview
+
+In development, the optional route preview uses the public Valhalla demonstration service after the user confirms sharing their current location and destination. The demo has no availability guarantee, distance limits, and may not provide transit routes. Google Maps remains available as a fallback.
+
+For a release build, set `EXPO_PUBLIC_VALHALLA_URL` to an HTTPS Valhalla service operated or authorized for your deployment. Without it, the in-app route preview is unavailable. Provision OpenStreetMap routing and transit data as needed, review the provider's privacy and usage requirements, and retain visible OpenStreetMap attribution. The public demo is not a production service.
+
+> The notification-test setup material below is historical. Keep it as a reference for push troubleshooting only; use the master architecture for the current GoOn application structure and workflows.
 
 ---
 
-## 📁 Project Structure
+## Historical Notification Prototype Structure
 
 ```
 notification-app/

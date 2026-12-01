@@ -1,0 +1,33 @@
+export const GOON_DESIGN_TOKENS = {
+  color: {
+    brand: '#8B2FC9',
+    brandPressed: '#6A1FA0',
+    ink: '#19171D',
+    inkSoft: '#55515D',
+    muted: '#77727E',
+    light: {
+      background: '#F6F5F7',
+      surface: '#FFFFFF',
+      surfaceRaised: '#F0EEF2',
+      border: '#E3E0E7',
+      text: '#19171D',
+      textMuted: '#68636F',
+    },
+    dark: {
+      background: '#100D13',
+      surface: '#19151D',
+      surfaceRaised: '#242029',
+      border: '#302B35',
+      text: '#F8F5F7',
+      textMuted: '#A8A1AA',
+    },
+    success: '#157347',
+    warning: '#9A5B00',
+    danger: '#B42318',
+    info: '#245B6A',
+  },
+  spacing: { xxs: 4, xs: 8, sm: 12, md: 16, lg: 24, xl: 32, xxl: 48 },
+  radius: { control: 8, card: 12, panel: 16, modal: 20, pill: 999 },
+  type: { caption: 12, body: 15, subtitle: 17, section: 21, title: 28, display: 34, metric: 30 },
+  motion: { fast: 140, standard: 220, expressive: 320 },
+};

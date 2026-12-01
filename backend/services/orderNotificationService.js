@@ -1,8 +1,7 @@
-const Notification = require('../models/Notification');
 const User = require('../models/User');
-const { sendExpoPushNotificationToUser } = require('../utils/expoPush');
 const { extractAllPushTokens } = require('../utils/pushTokenSelection');
 const { getUserNotificationLanguage } = require('../utils/notificationLocalization');
+const { notificationEngine } = require('./notificationEngine');
 
 const COPY = {
   fr: {
@@ -75,30 +74,26 @@ async function notifyOrderStatusChange({ order, companyName, actorId }) {
     });
     if (!copy) return null;
 
-    const notification = await Notification.create({
-      companyId: order.companyId,
-      senderId: actorId,
-      receiverId: receiver._id,
-      title: copy.title,
-      message: copy.message,
-      type: 'order',
-      status: order.status,
-      read: false,
-    });
-
-    await sendExpoPushNotificationToUser(receiver, {
-      title: copy.title,
-      body: copy.message,
-      data: {
+    return await notificationEngine.notify({
+      receiver,
+      notification: {
+        companyId: order.companyId,
+        senderId: actorId,
+        title: copy.title,
+        message: copy.message,
         type: 'order',
+        status: order.status,
+        read: false,
+        idempotencyKey: `order:${order._id}:status:${order.status}`,
+      },
+      data: {
         orderId: String(order._id),
         orderNumber: order.orderNumber,
         companyId: String(order.companyId),
         status: order.status,
-        notificationId: String(notification._id),
       },
-    }, { tokens: extractAllPushTokens(receiver) });
-    return notification;
+      pushOptions: { tokens: extractAllPushTokens(receiver) },
+    });
   } catch (error) {
     console.warn('Order notification failed:', error?.message || error);
     return null;

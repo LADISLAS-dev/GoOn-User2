@@ -6,13 +6,31 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
+import { ArrowUpRight, Check, Plus, Send, Sparkles, Trash2, X } from 'lucide-react-native';
+import { useNavigation } from '@react-navigation/native';
+import { getCompanyCategoryVisual } from '../components/CompanyCategoryVisual';
 
-import api from '../services/api';
+import api, {
+  askBusinessAssistant,
+  deleteBusinessAssistantConversation,
+  getBusinessInsights,
+  getAIActionProposals,
+  createAIActionProposal,
+  approveAIActionProposal,
+  rejectAIActionProposal,
+  getBusinessEventAnalytics,
+  getBusinessProductAnalytics,
+  getBusinessServiceAnalytics,
+  getBusinessNotificationAnalytics,
+  getBusinessAssistantConversation,
+  getBusinessAssistantConversations,
+} from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 
 const COLORS = {
@@ -152,7 +170,30 @@ function createSmoothPath(points) {
 }
 
 export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '' }) {
-  const { t } = useLanguage();
+  const { t, activeLanguage } = useLanguage();
+  const navigation = useNavigation();
+  const isFrench = activeLanguage === 'fr';
+  const eventTypeLabels = isFrench ? {
+    BUSINESS_CREATED: 'Nouvelle entreprise', BUSINESS_EVENT_CREATED: 'Evenement publie', BUSINESS_EVENT_CANCELLED: 'Evenement annule', BUSINESS_LOCATION_CHANGED: 'Adresse modifiée', BUSINESS_HOURS_CHANGED: 'Horaires modifies',
+    PRODUCT_CREATED: 'Produit ajouté', PRODUCT_VIEWED: 'Produit consulte', PRODUCT_FAVORITED: 'Produit favori', PRODUCT_RESTOCKED: 'Produit reapprovisionne',
+    SERVICE_VIEWED: 'Service consulte',
+    PRODUCT_UNFAVORITED: 'Favori retiré', SERVICE_CREATED: 'Service ajouté', PROMOTION_CREATED: 'Promotion créée',
+    BUSINESS_MEDIA_UPDATED: 'Photos mises a jour', DELIVERY_ENABLED: 'Livraison activee', REVIEW_RESPONDED: 'Reponse a un avis',
+    ORDER_CREATED: 'Commande créée', ORDER_COMPLETED: 'Commande terminée', ORDER_CANCELLED: 'Commande annulée',
+    APPOINTMENT_CREATED: 'Rendez-vous créé', APPOINTMENT_CANCELLED: 'Rendez-vous annulé',
+    MESSAGE_RECEIVED: 'Message reçu', REVIEW_CREATED: 'Avis reçu', USER_FOLLOWED_BUSINESS: 'Abonnement',
+    USER_UNFOLLOWED_BUSINESS: 'Désabonnement', USER_VISITED_BUSINESS: 'Visite',
+  } : {
+    BUSINESS_CREATED: 'Business created', BUSINESS_EVENT_CREATED: 'Event published', BUSINESS_EVENT_CANCELLED: 'Event cancelled', BUSINESS_LOCATION_CHANGED: 'Location changed', BUSINESS_HOURS_CHANGED: 'Hours changed',
+    PRODUCT_CREATED: 'Product created', PRODUCT_VIEWED: 'Product viewed', PRODUCT_FAVORITED: 'Product favorited', PRODUCT_RESTOCKED: 'Product restocked',
+    SERVICE_VIEWED: 'Service viewed',
+    PRODUCT_UNFAVORITED: 'Product unfavorited', SERVICE_CREATED: 'Service created', PROMOTION_CREATED: 'Promotion created',
+    BUSINESS_MEDIA_UPDATED: 'Photos updated', DELIVERY_ENABLED: 'Delivery enabled', REVIEW_RESPONDED: 'Review reply',
+    ORDER_CREATED: 'Order created', ORDER_COMPLETED: 'Order completed', ORDER_CANCELLED: 'Order cancelled',
+    APPOINTMENT_CREATED: 'Booking created', APPOINTMENT_CANCELLED: 'Booking cancelled',
+    MESSAGE_RECEIVED: 'Message received', REVIEW_CREATED: 'Review received', USER_FOLLOWED_BUSINESS: 'Follow',
+    USER_UNFOLLOWED_BUSINESS: 'Unfollow', USER_VISITED_BUSINESS: 'Visit',
+  };
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -162,11 +203,66 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
   const [summary, setSummary] = useState(null);
   const [engagement, setEngagement] = useState(null);
   const [monthlyTrend, setMonthlyTrend] = useState([]);
+  const [serverInsights, setServerInsights] = useState([]);
+  const [insightSourcesByKey, setInsightSourcesByKey] = useState({});
+  const [eventAnalytics, setEventAnalytics] = useState(null);
+  const [productAnalytics, setProductAnalytics] = useState(null);
+  const [serviceAnalytics, setServiceAnalytics] = useState(null);
+  const [notificationAnalytics, setNotificationAnalytics] = useState(null);
+  const [insightLoadError, setInsightLoadError] = useState('');
+  const [assistantMessages, setAssistantMessages] = useState([]);
+  const [assistantConversations, setAssistantConversations] = useState([]);
+  const [assistantConversationId, setAssistantConversationId] = useState('');
+  const [assistantInput, setAssistantInput] = useState('');
+  const [assistantLoading, setAssistantLoading] = useState(false);
+  const [assistantError, setAssistantError] = useState('');
+  const [actionProposals, setActionProposals] = useState([]);
+  const [proposalDescription, setProposalDescription] = useState('');
+  const [proposalBusyId, setProposalBusyId] = useState('');
+  const [proposalError, setProposalError] = useState('');
 
   const selectedCompany = useMemo(
     () => companies.find((c) => String(c._id) === String(selectedCompanyId)) || null,
     [companies, selectedCompanyId]
   );
+  const companyVisual = useMemo(() => selectedCompany
+    ? getCompanyCategoryVisual(
+      selectedCompany.categoryId || selectedCompany.categoryIds?.[0],
+      [],
+      'Business',
+      selectedCompany.designPresetId,
+    )
+    : null, [selectedCompany]);
+  const businessAccent = companyVisual?.accent || COLORS.accent;
+  const businessAccentSoft = companyVisual?.background || COLORS.accentSoft;
+
+  useEffect(() => {
+    setAssistantMessages([]);
+    setAssistantConversations([]);
+    setAssistantConversationId('');
+    setAssistantInput('');
+    setAssistantError('');
+  }, [selectedCompanyId]);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedCompanyId) return () => { active = false; };
+    getBusinessAssistantConversations(selectedCompanyId)
+      .then(async (conversations) => {
+        if (!active) return;
+        setAssistantConversations(conversations);
+        if (conversations.length) {
+          const latest = await getBusinessAssistantConversation(selectedCompanyId, conversations[0]._id);
+          if (!active || !latest) return;
+          setAssistantConversationId(String(latest.conversation._id));
+          setAssistantMessages(latest.messages.map(({ role, content }) => ({ role, content })));
+        }
+      })
+      .catch(() => {
+        if (active) setAssistantError(isFrench ? 'Impossible de charger les conversations.' : 'Unable to load conversations.');
+      });
+    return () => { active = false; };
+  }, [selectedCompanyId, isFrench]);
 
   const loadAnalytics = useCallback(async (companyId) => {
     try {
@@ -176,11 +272,38 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
         setSummary(null);
         setEngagement(null);
         setMonthlyTrend([]);
+        setServerInsights([]);
+        setInsightSourcesByKey({});
+        setEventAnalytics(null);
+        setProductAnalytics(null);
+        setServiceAnalytics(null);
+        setNotificationAnalytics(null);
+          setActionProposals([]);
+          setProposalError('');
+        setInsightLoadError('');
         setError(t('analyticsNoCompany'));
         return;
       }
 
-      const companyRes = await api.get(`/companies/${companyId}`);
+      const [companyRes, insightsData, eventAnalyticsData, productAnalyticsData, serviceAnalyticsData, actionProposalData, notificationAnalyticsData] = await Promise.all([
+        api.get(`/companies/${companyId}`),
+        getBusinessInsights(companyId, activeLanguage).catch(() => null),
+        getBusinessEventAnalytics(companyId, 90).catch(() => null),
+        getBusinessProductAnalytics(companyId, 90).catch(() => null),
+        getBusinessServiceAnalytics(companyId, 90).catch(() => null),
+        getAIActionProposals(companyId).catch(() => []),
+        getBusinessNotificationAnalytics(companyId, 30).catch(() => null),
+      ]);
+      setEventAnalytics(eventAnalyticsData);
+      setProductAnalytics(productAnalyticsData);
+      setServiceAnalytics(serviceAnalyticsData);
+        setActionProposals(actionProposalData);
+        setNotificationAnalytics(notificationAnalyticsData);
+        setActionProposals([]);
+        setNotificationAnalytics(null);
+      setServerInsights(Array.isArray(insightsData?.insights) ? insightsData.insights : []);
+      setInsightSourcesByKey(Object.fromEntries((insightsData?.sources || []).map((source) => [source.key, source])));
+      setInsightLoadError(insightsData ? '' : (activeLanguage === 'fr' ? 'Les recommandations ne sont pas disponibles pour le moment.' : 'Recommendations are unavailable right now.'));
 
       let appointments = [];
       try {
@@ -233,8 +356,13 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
       setSummary(null);
       setEngagement(null);
       setMonthlyTrend([]);
+      setServerInsights([]);
+      setInsightSourcesByKey({});
+      setEventAnalytics(null);
+      setProductAnalytics(null);
+      setInsightLoadError('');
     }
-  }, [t]);
+  }, [activeLanguage, t]);
 
   const loadCompanies = useCallback(async () => {
     if (fixedCompanyId) {
@@ -335,7 +463,7 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
         key: 'total',
         label: t('analyticsAppointmentsTotal'),
         value: summary.total,
-        tone: COLORS.accent,
+        tone: businessAccent,
       },
       {
         key: 'acceptance',
@@ -353,12 +481,145 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
         key: 'engagement',
         label: t('analyticsEngagementIndex'),
         value: `${engagement.engagementIndex.toFixed(1)}%`,
-        tone: '#7C3AED',
+        tone: businessAccent,
       },
     ];
-  }, [summary, engagement, t]);
+  }, [summary, engagement, businessAccent, t]);
 
   const statusBreakdown = useMemo(() => buildStatusBreakdown(summary), [summary]);
+  const businessInsights = useMemo(() => serverInsights.map((insight) => ({
+    ...insight,
+    tone: insight.key === 'acceptance-rate' ? COLORS.danger : insight.key === 'steady-activity' ? COLORS.success : insight.action === 'bookings' ? COLORS.warning : businessAccent,
+    actionLabel: insight.action === 'bookings'
+      ? (isFrench ? 'Rendez-vous' : 'Bookings')
+      : (isFrench ? 'Voir la vitrine' : 'View storefront'),
+    sourceLabel: (insight.sourceKeys || [])
+      .map((key) => insightSourcesByKey[key])
+      .filter(Boolean)
+      .map((source) => `${source.label} · ${source.window}`)
+      .join(' · '),
+  })), [serverInsights, insightSourcesByKey, businessAccent, isFrench]);
+  const openInsightDestination = (destination) => {
+    const activeCompanyId = selectedCompanyId || fixedCompanyId;
+    if (!activeCompanyId) return;
+    const routeNames = navigation.getState?.()?.routeNames || [];
+    if (destination === 'bookings' && routeNames.includes('Booking')) {
+      navigation.navigate('Booking', { companyId: activeCompanyId });
+      return;
+    }
+    if (routeNames.includes('CompanyOverview')) {
+      navigation.navigate('CompanyOverview', { companyId: activeCompanyId });
+    }
+  };
+  const createDescriptionProposal = async () => {
+    const activeCompanyId = selectedCompanyId || fixedCompanyId;
+    const description = proposalDescription.trim();
+    if (!activeCompanyId || !description || proposalBusyId) return;
+    setProposalBusyId('create');
+    setProposalError('');
+    try {
+      const proposal = await createAIActionProposal(activeCompanyId, { description });
+      if (proposal) setActionProposals((current) => [proposal, ...current]);
+      setProposalDescription('');
+    } catch (requestError) {
+      setProposalError(requestError?.response?.data?.error || (isFrench ? 'Impossible de créer la proposition.' : 'Unable to create the proposal.'));
+    } finally {
+      setProposalBusyId('');
+    }
+  };
+  const useLatestAssistantReply = () => {
+    const latestReply = assistantMessages.slice().reverse().find((message) => message.role === 'assistant');
+    const description = String(latestReply?.content || '').trim();
+    if (!description) return;
+    if (description.length > 180) {
+      setProposalError(isFrench ? 'Demandez à l’assistant une version plus courte (180 caractères max.).' : 'Ask the assistant for a shorter version (180 characters max.).');
+      return;
+    }
+    setProposalError('');
+    setProposalDescription(description);
+  };
+  const decideDescriptionProposal = async (proposal, decision) => {
+    const activeCompanyId = selectedCompanyId || fixedCompanyId;
+    if (!activeCompanyId || proposalBusyId) return;
+    setProposalBusyId(String(proposal._id));
+    setProposalError('');
+    try {
+      if (decision === 'approve') {
+        await approveAIActionProposal(activeCompanyId, proposal._id, proposal.payloadHash);
+      } else {
+        await rejectAIActionProposal(activeCompanyId, proposal._id, proposal.payloadHash);
+      }
+      setActionProposals(await getAIActionProposals(activeCompanyId));
+    } catch (requestError) {
+      setProposalError(requestError?.response?.data?.error || (isFrench ? 'Impossible de traiter cette proposition.' : 'Unable to process this proposal.'));
+      setActionProposals(await getAIActionProposals(activeCompanyId).catch(() => actionProposals));
+    } finally {
+      setProposalBusyId('');
+    }
+  };
+  const sendAssistantMessage = async () => {
+    const activeCompanyId = selectedCompanyId || fixedCompanyId;
+    const content = assistantInput.trim();
+    if (!activeCompanyId || !content || assistantLoading) return;
+
+    const nextMessages = [...assistantMessages, { role: 'user', content }].slice(-8);
+    setAssistantMessages(nextMessages);
+    setAssistantInput('');
+    setAssistantError('');
+    setAssistantLoading(true);
+    try {
+      const result = await askBusinessAssistant({
+        companyId: activeCompanyId,
+        message: content,
+        conversationId: assistantConversationId || undefined,
+        language: activeLanguage,
+      });
+      setAssistantConversationId(String(result.conversationId || ''));
+      setAssistantMessages((current) => [...current, { role: 'assistant', content: result.answer }].slice(-8));
+      setAssistantConversations(await getBusinessAssistantConversations(activeCompanyId));
+    } catch (requestError) {
+      setAssistantError(
+        requestError?.response?.data?.error || (isFrench ? 'Impossible de répondre pour le moment.' : 'Unable to get an answer right now.')
+      );
+    } finally {
+      setAssistantLoading(false);
+    }
+  };
+  const startAssistantConversation = () => {
+    setAssistantConversationId('');
+    setAssistantMessages([]);
+    setAssistantError('');
+  };
+  const openAssistantConversation = async (conversationId) => {
+    const activeCompanyId = selectedCompanyId || fixedCompanyId;
+    if (!activeCompanyId || assistantLoading) return;
+    setAssistantLoading(true);
+    setAssistantError('');
+    try {
+      const result = await getBusinessAssistantConversation(activeCompanyId, conversationId);
+      if (!result) return;
+      setAssistantConversationId(String(result.conversation._id));
+      setAssistantMessages(result.messages.map(({ role, content }) => ({ role, content })));
+    } catch (requestError) {
+      setAssistantError(requestError?.response?.data?.error || (isFrench ? 'Impossible de charger cette conversation.' : 'Unable to load this conversation.'));
+    } finally {
+      setAssistantLoading(false);
+    }
+  };
+  const removeAssistantConversation = async () => {
+    const activeCompanyId = selectedCompanyId || fixedCompanyId;
+    if (!activeCompanyId || !assistantConversationId || assistantLoading) return;
+    setAssistantLoading(true);
+    try {
+      await deleteBusinessAssistantConversation(activeCompanyId, assistantConversationId);
+      setAssistantConversations((current) => current.filter((item) => String(item._id) !== assistantConversationId));
+      startAssistantConversation();
+    } catch (requestError) {
+      setAssistantError(requestError?.response?.data?.error || (isFrench ? 'Impossible de supprimer cette conversation.' : 'Unable to delete this conversation.'));
+    } finally {
+      setAssistantLoading(false);
+    }
+  };
   const trendMax = useMemo(
     () => Math.max(...monthlyTrend.map((x) => x.value), 1),
     [monthlyTrend]
@@ -424,11 +685,11 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
             <Text style={styles.title}>{t('analyticsTitle')}</Text>
             <Text style={styles.subtitle}>{t('analyticsSubtitle')}</Text>
             {selectedCompany ? (
-              <Text style={styles.companyName}>{selectedCompany.name}</Text>
+              <Text style={[styles.companyName, { color: businessAccent }]}>{selectedCompany.name}</Text>
             ) : null}
           </View>
-          <TouchableOpacity style={styles.refreshBtn} onPress={onRefresh} activeOpacity={0.8}>
-            <Text style={styles.refreshText}>{t('analyticsRefresh')}</Text>
+          <TouchableOpacity style={[styles.refreshBtn, { backgroundColor: businessAccentSoft }]} onPress={onRefresh} activeOpacity={0.8}>
+            <Text style={[styles.refreshText, { color: businessAccent }]}>{t('analyticsRefresh')}</Text>
           </TouchableOpacity>
         </View>
 
@@ -445,11 +706,11 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
                 const active = String(item._id) === String(selectedCompanyId);
                 return (
                   <TouchableOpacity
-                    style={[styles.companyChip, active && styles.companyChipActive]}
+                    style={[styles.companyChip, active && { backgroundColor: businessAccentSoft, borderColor: companyVisual?.shape || businessAccent }]}
                     activeOpacity={0.8}
                     onPress={() => onSelectCompany(item._id)}
                   >
-                    <Text style={[styles.companyChipText, active && styles.companyChipTextActive]}>
+                    <Text style={[styles.companyChipText, active && { color: businessAccent }]}>
                       {item.name}
                     </Text>
                   </TouchableOpacity>
@@ -475,6 +736,257 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
                   <Text style={[styles.kpiValue, { color: kpi.tone }]}>{kpi.value}</Text>
                 </View>
               ))}
+            </View>
+
+            {eventAnalytics ? (
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>{isFrench ? 'Activité GoOn · 90 jours' : 'GoOn activity · 90 days'}</Text>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metricLabel}>{isFrench ? 'Événements suivis' : 'Events tracked'}</Text>
+                  <Text style={styles.metricValue}>{eventAnalytics.total || 0}</Text>
+                </View>
+                {(eventAnalytics.byType || []).slice(0, 8).map((item) => (
+                  <View key={item.eventType} style={styles.rowBetween}>
+                    <Text style={styles.metricLabel}>{eventTypeLabels[item.eventType] || item.eventType}</Text>
+                    <Text style={styles.metricValue}>{item.count}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {Array.isArray(productAnalytics?.data) && productAnalytics.data.length ? (
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>{isFrench ? 'Produits · vues et ventes' : 'Products · views and sales'}</Text>
+                {productAnalytics.data.slice(0, 8).map((item) => (
+                  <View key={item.productId} style={styles.rowBetween}>
+                    <Text style={[styles.metricLabel, { flex: 1 }]} numberOfLines={1}>{item.name || item.productId}</Text>
+                    <Text style={styles.metricValue}>
+                      {item.views || 0}{isFrench ? ' vues' : ' views'}
+                      {Number.isFinite(item.unitsSold) ? ` · ${item.unitsSold}${isFrench ? ' vendus' : ' sold'}` : ''}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {Array.isArray(serviceAnalytics?.data) && serviceAnalytics.data.length ? (
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>{isFrench ? 'Services · consultations' : 'Services · views'}</Text>
+                {serviceAnalytics.data.slice(0, 8).map((item) => (
+                  <View key={item.serviceId} style={styles.rowBetween}>
+                    <Text style={[styles.metricLabel, { flex: 1 }]} numberOfLines={1}>{item.name || item.serviceId}</Text>
+                    <Text style={styles.metricValue}>{item.views || 0}{isFrench ? ' vues' : ' views'}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {notificationAnalytics?.totals ? (
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>{isFrench ? 'Notifications · 30 jours' : 'Notifications · 30 days'}</Text>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metricLabel}>{isFrench ? 'Créées' : 'Created'}</Text>
+                  <Text style={styles.metricValue}>{notificationAnalytics.totals.created || 0}</Text>
+                </View>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metricLabel}>{isFrench ? 'Envoyées' : 'Sent'}</Text>
+                  <Text style={styles.metricValue}>{notificationAnalytics.totals.sent || 0}</Text>
+                </View>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metricLabel}>{isFrench ? 'Ouvertes' : 'Opened'}</Text>
+                  <Text style={styles.metricValue}>{notificationAnalytics.totals.opened || 0}</Text>
+                </View>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metricLabel}>{isFrench ? 'Masquées' : 'Dismissed'}</Text>
+                  <Text style={styles.metricValue}>{notificationAnalytics.totals.dismissed || 0}</Text>
+                </View>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metricLabel}>{isFrench ? 'Destinations demandées' : 'Destination requests'}</Text>
+                  <Text style={styles.metricValue}>{notificationAnalytics.totals.destinationRequested || 0}</Text>
+                </View>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metricLabel}>{isFrench ? 'Actions attribuées' : 'Attributed actions'}</Text>
+                  <Text style={styles.metricValue}>{notificationAnalytics.totals.actionCompleted || 0}</Text>
+                </View>
+                {Object.entries(notificationAnalytics.actions || {}).map(([actionType, count]) => (
+                  <View key={actionType} style={styles.rowBetween}>
+                    <Text style={[styles.metricLabel, { paddingLeft: 12 }]}>{isFrench
+                      ? ({ follow: 'Suivis', favorite: 'Favoris', booking: 'Réservations', order: 'Commandes', order_completed: 'Commandes terminées', message: 'Messages' }[actionType] || actionType)
+                      : ({ follow: 'Follows', favorite: 'Favorites', booking: 'Bookings', order: 'Orders', order_completed: 'Completed orders', message: 'Messages' }[actionType] || actionType)}</Text>
+                    <Text style={styles.metricValue}>{count}</Text>
+                  </View>
+                ))}
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metricLabel}>{isFrench ? 'Échecs push' : 'Push failures'}</Text>
+                  <Text style={styles.metricValue}>{notificationAnalytics.totals.failed || 0}</Text>
+                </View>
+              </View>
+            ) : null}
+
+            <View style={styles.insightsCard}>
+              {businessInsights.length > 0 ? (
+                <>
+                <View style={styles.insightsHeader}>
+                  <View style={[styles.insightsIcon, { backgroundColor: businessAccentSoft }]}><Sparkles size={17} color={businessAccent} /></View>
+                  <View style={styles.insightsHeading}>
+                    <Text style={styles.insightsTitle}>{isFrench ? 'Assistant GoOn' : 'GoOn Assistant'}</Text>
+                    <Text style={styles.insightsSubtitle}>
+                      {isFrench ? 'Pistes basées sur vos rendez-vous et avis' : 'Suggestions based on your bookings and reviews'}
+                    </Text>
+                  </View>
+                </View>
+                {businessInsights.map((insight) => (
+                  <View key={insight.key} style={styles.insightRow}>
+                    <View style={[styles.insightDot, { backgroundColor: insight.tone }]} />
+                    <View style={styles.insightCopy}>
+                      <Text style={styles.insightTitle}>{insight.title}</Text>
+                      <Text style={styles.insightBody}>{insight.body}</Text>
+                      {insight.sourceLabel ? <Text style={styles.insightSource}>Source : {insight.sourceLabel}</Text> : null}
+                    </View>
+                    <TouchableOpacity
+                      style={styles.insightAction}
+                      onPress={() => openInsightDestination(insight.action)}
+                      accessibilityRole="button"
+                    >
+                      <Text style={[styles.insightActionText, { color: insight.tone }]}>{insight.actionLabel}</Text>
+                      <ArrowUpRight size={14} color={insight.tone} />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+                </>
+              ) : null}
+                {insightLoadError ? <Text style={styles.insightLoadError}>{insightLoadError}</Text> : null}
+                <View style={styles.assistantChat}>
+                  <View style={styles.assistantHistoryRow}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.assistantHistoryList}>
+                      {assistantConversations.map((conversation) => (
+                        <TouchableOpacity
+                          key={String(conversation._id)}
+                          style={[styles.assistantHistoryChip, String(conversation._id) === assistantConversationId && { borderColor: businessAccent, backgroundColor: businessAccentSoft }]}
+                          onPress={() => openAssistantConversation(String(conversation._id))}
+                          disabled={assistantLoading}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.assistantHistoryText} numberOfLines={1}>{conversation.title}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                    <TouchableOpacity style={styles.assistantHistoryAction} onPress={startAssistantConversation} disabled={assistantLoading} accessibilityRole="button" accessibilityLabel={isFrench ? 'Nouvelle conversation' : 'New conversation'}>
+                      <Plus size={16} color={businessAccent} />
+                    </TouchableOpacity>
+                    {assistantConversationId ? (
+                      <TouchableOpacity style={styles.assistantHistoryAction} onPress={removeAssistantConversation} disabled={assistantLoading} accessibilityRole="button" accessibilityLabel={isFrench ? 'Supprimer la conversation' : 'Delete conversation'}>
+                        <Trash2 size={15} color={COLORS.danger} />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                  {assistantMessages.length === 0 ? (
+                    <Text style={styles.assistantPrompt}>
+                      {isFrench
+                        ? 'Demande un conseil sur tes rendez-vous, tes avis ou tes services.'
+                        : 'Ask about your bookings, reviews, or services.'}
+                    </Text>
+                  ) : (
+                    <View style={styles.assistantTranscript}>
+                      {assistantMessages.map((message, index) => (
+                        <View
+                          key={`${message.role}-${index}`}
+                          style={[
+                            styles.assistantBubble,
+                            message.role === 'user'
+                              ? [styles.assistantUserBubble, { backgroundColor: businessAccentSoft }]
+                              : styles.assistantReplyBubble,
+                          ]}
+                        >
+                          <Text style={styles.assistantBubbleText}>{message.content}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                  {assistantError ? <Text style={styles.assistantError}>{assistantError}</Text> : null}
+                  <View style={styles.assistantComposer}>
+                    <TextInput
+                      value={assistantInput}
+                      onChangeText={setAssistantInput}
+                      onSubmitEditing={sendAssistantMessage}
+                      placeholder={isFrench ? 'Pose une question sur ton activité' : 'Ask a question about your business'}
+                      placeholderTextColor={COLORS.muted}
+                      style={styles.assistantInput}
+                      accessibilityLabel={isFrench ? 'Question à l’assistant GoOn' : 'Question for GoOn Assistant'}
+                      returnKeyType="send"
+                      maxLength={1000}
+                    />
+                    <TouchableOpacity
+                      style={[styles.assistantSend, { backgroundColor: businessAccent }, assistantLoading && styles.assistantSendDisabled]}
+                      onPress={sendAssistantMessage}
+                      disabled={assistantLoading || !assistantInput.trim()}
+                      accessibilityRole="button"
+                      accessibilityLabel={isFrench ? 'Envoyer la question' : 'Send question'}
+                    >
+                      {assistantLoading
+                        ? <ActivityIndicator size="small" color="#FFFFFF" />
+                        : <Send size={15} color="#FFFFFF" />}
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.actionProposalSection}>
+                    <Text style={styles.proposalTitle}>{isFrench ? 'Préparer une description' : 'Prepare a description'}</Text>
+                    {assistantMessages.some((message) => message.role === 'assistant') ? (
+                      <TouchableOpacity style={styles.proposalSeedButton} onPress={useLatestAssistantReply} accessibilityRole="button">
+                        <Sparkles size={13} color={businessAccent} />
+                        <Text style={[styles.proposalSeedText, { color: businessAccent }]}>{isFrench ? 'Utiliser la dernière réponse' : 'Use the latest answer'}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    <TextInput
+                      value={proposalDescription}
+                      onChangeText={setProposalDescription}
+                      placeholder={isFrench ? 'Nouvelle description (180 caractères max.)' : 'New description (180 characters max.)'}
+                      placeholderTextColor={COLORS.muted}
+                      style={styles.proposalInput}
+                      accessibilityLabel={isFrench ? 'Nouvelle description proposée' : 'Proposed new description'}
+                      maxLength={180}
+                      multiline
+                    />
+                    <TouchableOpacity
+                      style={[styles.proposalCreateButton, { backgroundColor: businessAccent }, proposalBusyId && styles.assistantSendDisabled]}
+                      onPress={createDescriptionProposal}
+                      disabled={Boolean(proposalBusyId) || !proposalDescription.trim()}
+                      accessibilityRole="button"
+                    >
+                      {proposalBusyId === 'create' ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.proposalCreateText}>{isFrench ? 'Soumettre à validation' : 'Submit for approval'}</Text>}
+                    </TouchableOpacity>
+                    {proposalError ? <Text style={styles.assistantError}>{proposalError}</Text> : null}
+                    {actionProposals.filter((item) => item.status === 'pending').map((proposal) => (
+                      <View key={String(proposal._id)} style={styles.proposalItem}>
+                        <Text style={styles.proposalLabel}>{isFrench ? 'Description actuelle' : 'Current description'}</Text>
+                        <Text style={styles.proposalCopy}>{proposal.baseDescription || (isFrench ? 'Vide' : 'Empty')}</Text>
+                        <Text style={styles.proposalLabel}>{isFrench ? 'Proposition' : 'Proposed'}</Text>
+                        <Text style={styles.proposalCopy}>{proposal.payload?.description}</Text>
+                        <View style={styles.proposalActions}>
+                          <TouchableOpacity
+                            style={[styles.proposalDecision, { borderColor: '#2F7A4F' }]}
+                            onPress={() => decideDescriptionProposal(proposal, 'approve')}
+                            disabled={Boolean(proposalBusyId)}
+                            accessibilityRole="button"
+                            accessibilityLabel={isFrench ? 'Approuver la description' : 'Approve description'}
+                          >
+                            {proposalBusyId === String(proposal._id) ? <ActivityIndicator size="small" color="#2F7A4F" /> : <Check size={15} color="#2F7A4F" />}
+                            <Text style={[styles.proposalDecisionText, { color: '#2F7A4F' }]}>{isFrench ? 'Approuver' : 'Approve'}</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.proposalDecision, { borderColor: COLORS.border }]}
+                            onPress={() => decideDescriptionProposal(proposal, 'reject')}
+                            disabled={Boolean(proposalBusyId)}
+                            accessibilityRole="button"
+                            accessibilityLabel={isFrench ? 'Refuser la description' : 'Reject description'}
+                          >
+                            <X size={15} color={COLORS.muted} />
+                            <Text style={styles.proposalDecisionText}>{isFrench ? 'Refuser' : 'Reject'}</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                </View>
             </View>
 
             <View style={styles.card}>
@@ -539,8 +1051,8 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
                       stroke="#D7E0EC"
                       strokeWidth={1}
                     />
-                    <Path d={trendChart.areaPath} fill="rgba(124, 58, 237, 0.12)" />
-                    <Path d={trendChart.linePath} fill="none" stroke={COLORS.violet} strokeWidth={3} />
+                    <Path d={trendChart.areaPath} fill={companyVisual?.shape || 'rgba(124, 58, 237, 0.12)'} fillOpacity={0.62} />
+                    <Path d={trendChart.linePath} fill="none" stroke={businessAccent} strokeWidth={3} />
 
                     {trendChart.points.map((point) => (
                       <Circle
@@ -549,7 +1061,7 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
                         cy={point.y}
                         r={3.5}
                         fill="#FFFFFF"
-                        stroke={COLORS.violet}
+                        stroke={businessAccent}
                         strokeWidth={2}
                       />
                     ))}
@@ -724,6 +1236,57 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     padding: 14,
   },
+  insightsCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#C9DDED',
+    padding: 14,
+  },
+  insightsHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  insightsIcon: { width: 34, height: 34, borderRadius: 9, backgroundColor: '#E8F3F6', alignItems: 'center', justifyContent: 'center' },
+  insightsHeading: { flex: 1 },
+  insightsTitle: { color: COLORS.title, fontSize: 15, fontWeight: '800' },
+  insightsSubtitle: { color: COLORS.muted, fontSize: 11, marginTop: 2 },
+  insightRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 11, borderTopWidth: 1, borderTopColor: '#EEF2F6' },
+  insightDot: { width: 8, height: 8, borderRadius: 4, alignSelf: 'flex-start', marginTop: 5 },
+  insightCopy: { flex: 1 },
+  insightTitle: { color: COLORS.title, fontSize: 12, fontWeight: '800' },
+  insightBody: { color: COLORS.body, fontSize: 11, lineHeight: 16, marginTop: 3 },
+  insightSource: { color: COLORS.slate, fontSize: 9, lineHeight: 13, marginTop: 4 },
+  insightLoadError: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 4 },
+  insightAction: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 8 },
+  insightActionText: { fontSize: 10, fontWeight: '800' },
+  assistantChat: { marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEF2F6' },
+  assistantHistoryRow: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
+  assistantHistoryList: { alignItems: 'center', gap: 6 },
+  assistantHistoryChip: { maxWidth: 150, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF' },
+  assistantHistoryText: { color: COLORS.body, fontSize: 10 },
+  assistantHistoryAction: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF' },
+  assistantPrompt: { color: COLORS.muted, fontSize: 11, lineHeight: 16, marginBottom: 8 },
+  assistantTranscript: { gap: 7, marginBottom: 10 },
+  assistantBubble: { maxWidth: '90%', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10 },
+  assistantUserBubble: { alignSelf: 'flex-end' },
+  assistantReplyBubble: { alignSelf: 'flex-start', backgroundColor: '#F3F6F8' },
+  assistantBubbleText: { color: COLORS.title, fontSize: 11, lineHeight: 16 },
+  assistantError: { color: COLORS.danger, fontSize: 11, marginBottom: 8 },
+  assistantComposer: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  assistantInput: { flex: 1, minHeight: 42, borderRadius: 9, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF', color: COLORS.title, fontSize: 12, paddingHorizontal: 11, paddingVertical: 8 },
+  assistantSend: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 9 },
+  assistantSendDisabled: { opacity: 0.55 },
+  actionProposalSection: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEF2F6' },
+  proposalTitle: { color: COLORS.title, fontSize: 12, fontWeight: '800', marginBottom: 7 },
+  proposalSeedButton: { minHeight: 34, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginBottom: 7 },
+  proposalSeedText: { fontSize: 10, fontWeight: '800' },
+  proposalInput: { minHeight: 68, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF', color: COLORS.title, fontSize: 12, lineHeight: 17, paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top' },
+  proposalCreateButton: { minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 8, marginTop: 8, paddingHorizontal: 12 },
+  proposalCreateText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  proposalItem: { marginTop: 10, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF' },
+  proposalLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '800', textTransform: 'uppercase', marginTop: 4 },
+  proposalCopy: { color: COLORS.title, fontSize: 11, lineHeight: 16, marginTop: 3 },
+  proposalActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  proposalDecision: { minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderWidth: 1, borderRadius: 8, paddingHorizontal: 9 },
+  proposalDecisionText: { color: COLORS.body, fontSize: 10, fontWeight: '800' },
   kpiLabel: {
     color: COLORS.muted,
     fontSize: 12,

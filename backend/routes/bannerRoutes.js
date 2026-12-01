@@ -3,6 +3,8 @@ const router = express.Router();
 
 const Banner = require('../models/Banner');
 const User = require('../models/User');
+const PublicationView = require('../models/PublicationView');
+const mongoose = require('mongoose');
 const authMiddleware = require('../middleware/authMiddleware');
 const { mediaUpload } = require('../middleware/upload');
 const { storeUploadedFile } = require('../services/mediaStorage');
@@ -37,6 +39,44 @@ async function getCurrentMongoUser(req) {
   if (!req.user?.uid) return null;
   return User.findOne({ firebaseUid: req.user.uid });
 }
+
+router.post('/:id/view', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Identifiant de publicité invalide.' });
+    const [user, banner] = await Promise.all([
+      getCurrentMongoUser(req),
+      Banner.findOne({ _id: req.params.id, isActive: true }).select('_id ownerId').lean(),
+    ]);
+    if (!user || !banner) return res.status(404).json({ error: 'Publicité introuvable.' });
+    if (String(banner.ownerId) === String(user._id)) return res.json({ success: true, counted: false });
+    try {
+      const result = await PublicationView.updateOne({ kind: 'banner', publicationId: banner._id, userId: user._id }, { $setOnInsert: { kind: 'banner', publicationId: banner._id, ownerId: banner.ownerId, userId: user._id } }, { upsert: true });
+      return res.json({ success: true, counted: Boolean(result.upsertedCount) });
+    } catch (error) {
+      if (error?.code === 11000) return res.json({ success: true, counted: false });
+      throw error;
+    }
+  } catch (_) {
+    return res.status(500).json({ error: 'Impossible d’enregistrer la consultation.' });
+  }
+});
+
+router.get('/mine/view-counts', authMiddleware, async (req, res) => {
+  try {
+    const user = await getCurrentMongoUser(req);
+    if (!user) return res.status(401).json({ error: 'Utilisateur authentifié introuvable.' });
+    const banners = await Banner.find({ ownerId: user._id }).select('_id').lean();
+    const ids = banners.map((banner) => banner._id);
+    const rows = ids.length ? await PublicationView.aggregate([
+      { $match: { kind: 'banner', ownerId: user._id, publicationId: { $in: ids } } },
+      { $group: { _id: '$publicationId', count: { $sum: 1 } } },
+    ]) : [];
+    const counts = new Map(rows.map((row) => [String(row._id), Number(row.count) || 0]));
+    return res.json({ success: true, data: banners.map((banner) => ({ id: String(banner._id), viewCount: counts.get(String(banner._id)) || 0 })) });
+  } catch (_) {
+    return res.status(500).json({ error: 'Impossible de charger les consultations.' });
+  }
+});
 
 router.post('/upload-media', authMiddleware, mediaUpload.single('media'), async (req, res) => {
   try {
@@ -172,6 +212,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
       return res.status(403).json({ error: 'Forbidden: you can delete only your banners' });
     }
 
+    await PublicationView.deleteMany({ kind: 'banner', publicationId: banner._id });
     await Banner.deleteOne({ _id: banner._id });
     return res.json({ success: true, deletedId: String(banner._id) });
   } catch (err) {

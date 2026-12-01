@@ -68,6 +68,20 @@ export function navigateToMyOrders() {
   });
 }
 
+export function navigateToCompany(companyId, params = {}) {
+  if (!companyId) return;
+  runOrQueue(() => {
+    navigationRef.navigate('MainTabs', {
+      screen: 'CompanyHome',
+      params: {
+        screen: 'CompanyOverview',
+        params: { companyId: String(companyId), ...params },
+        companyId: String(companyId),
+      },
+    });
+  });
+}
+
 export function navigateToMessages(companyId, params = {}) {
   runOrQueue(() => {
     navigationRef.navigate('MainTabs', {

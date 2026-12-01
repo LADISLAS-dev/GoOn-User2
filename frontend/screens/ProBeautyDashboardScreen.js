@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Modal, Platform, RefreshControl, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { ArrowUpRight, CalendarDays, CreditCard, ImagePlus, Pencil, Plus, Scissors, Sparkles, Store, Tags, Trash2, X } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
@@ -407,6 +408,11 @@ export default function ProBeautyDashboardScreen({ companyId, moduleConfigs = []
 
         <View style={styles.sectionHeading}><Text style={styles.sectionTitle}>{copy.operations}</Text></View>
         <View style={styles.operationsGrid}>
+          <TouchableOpacity style={styles.operation} onPress={() => navigation.navigate('CompanyOverview', { companyId, editInfo: true })} accessibilityRole="button">
+            <View style={[styles.operationIcon, styles.operationIconGreen]}><Pencil size={18} color={COLORS.green} /></View>
+            <Text style={styles.operationLabel}>{isFrench ? 'Informations de l’entreprise' : 'Business information'}</Text>
+            <ArrowUpRight size={15} color={COLORS.muted} />
+          </TouchableOpacity>
           <TouchableOpacity style={styles.operation} onPress={() => openManager('services')} accessibilityRole="button">
             <View style={styles.operationIcon}><Scissors size={18} color={COLORS.accent} /></View>
             <Text style={styles.operationLabel}>{copy.servicesAction}</Text>

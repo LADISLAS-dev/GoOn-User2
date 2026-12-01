@@ -492,8 +492,8 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
 
           setUpdating(true);
           try {
-            await updateAppointmentStatus(id, status);
-            setData(prev => ({ ...prev, status }));
+            const updatedAppointment = await updateAppointmentStatus(id, status);
+            setData(prev => ({ ...prev, ...(updatedAppointment || {}), status }));
                 if (status === 'completed') {
                   await loadAppreciations(id);
                 }
@@ -565,6 +565,8 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
   const isRejected  = data.status === 'rejected';
   const isCompleted = data.status === 'completed';
   const isCancelled = data.status === 'cancelled';
+  const hasOnlinePayment = ['stripe', 'paypal'].includes(data.paymentMethod);
+  const paymentNeedsAuthorization = hasOnlinePayment && !['authorized', 'paid'].includes(data.paymentStatus);
 
   // Bouton annuler visible si pending ou accepted (pas encore terminé)
   const canCancel = isPending || isAccepted;
@@ -774,6 +776,46 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                     {data.serviceSelection.selectedImage ? <Text style={styles.serviceSelectionMeta}>{t('selectedServicePhoto', 'Photo choisie par le client')}</Text> : null}
                   </View>
                 </View>
+                {hasOnlinePayment ? (
+                  <View style={[styles.paymentStatusNotice, paymentNeedsAuthorization && styles.paymentStatusNoticePending]}>
+                    <Text style={styles.paymentStatusNoticeText}>
+                      {paymentNeedsAuthorization
+                        ? tr('appointmentPaymentAwaiting', { fr: 'Le client doit terminer l’autorisation du paiement avant confirmation.', en: 'The client must finish authorizing payment before confirmation.' })
+                        : data.paymentStatus === 'paid'
+                          ? tr('appointmentPaymentCaptured', { fr: 'Paiement prélevé après confirmation.', en: 'Payment captured after confirmation.' })
+                          : tr('appointmentPaymentAuthorized', { fr: 'Paiement autorisé; il sera prélevé à la confirmation.', en: 'Payment authorized; it will be captured when you confirm.' })}
+                    </Text>
+                  </View>
+                ) : null}
+              </Card>
+            </>
+          ) : null}
+
+          {data.rentalDetails?.pickupAt ? (
+            <>
+              <SectionLabel text={tr('vehicleRentalDetails', { fr: 'Détails de location', en: 'Rental details' })} />
+              <Card>
+                <View style={styles.messageBlock}>
+                  <Text style={styles.messageBlockLabel}>{tr('pickupLabel', { fr: 'Prise en charge', en: 'Pick-up' })}</Text>
+                  <Text style={styles.messageText}>{formatDisplayDate(data.rentalDetails.pickupAt, activeLanguage)} · {formatDisplayTime(data.rentalDetails.pickupAt, '', activeLanguage)}</Text>
+                </View>
+                <RowSeparator />
+                <View style={styles.messageBlock}>
+                  <Text style={styles.messageBlockLabel}>{tr('returnLabel', { fr: 'Retour du véhicule', en: 'Vehicle return' })}</Text>
+                  <Text style={styles.messageText}>{formatDisplayDate(data.rentalDetails.returnAt, activeLanguage)} · {formatDisplayTime(data.rentalDetails.returnAt, '', activeLanguage)}</Text>
+                </View>
+                {data.rentalDetails.pickupLocation ? (
+                  <>
+                    <RowSeparator />
+                    <View style={styles.messageBlock}>
+                      <Text style={styles.messageBlockLabel}>{tr('pickupLocationLabel', { fr: 'Lieu de prise en charge', en: 'Pick-up location' })}</Text>
+                      <Text style={styles.messageText}>{data.rentalDetails.pickupLocation}</Text>
+                    </View>
+                  </>
+                ) : null}
+                {data.rentalDetails.rentalDays ? (
+                  <Text style={styles.serviceSelectionMeta}>{data.rentalDetails.rentalDays} {tr('rentalDaysLabel', { fr: 'jour(s)', en: 'day(s)' })}{data.totalMinor > 0 ? ` · ${(data.totalMinor / 100).toFixed(2)} ${data.currency || 'USD'}` : ''}</Text>
+                ) : null}
               </Card>
             </>
           ) : null}
@@ -1018,9 +1060,9 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
               <SectionLabel text={t('replySection', 'Reply')} />
               <View style={styles.actionsRow}>
                 <TouchableOpacity
-                  style={[styles.actionBtn, styles.actionAccept, updating && styles.actionDisabled]}
+                  style={[styles.actionBtn, styles.actionAccept, (updating || paymentNeedsAuthorization) && styles.actionDisabled]}
                   onPress={() => updateStatus('accepted')}
-                  disabled={updating}
+                  disabled={updating || paymentNeedsAuthorization}
                   activeOpacity={0.75}
                 >
                   {updating
@@ -1143,6 +1185,9 @@ const styles = StyleSheet.create({
   serviceSelectionName: { color: C.textPrimary, fontSize: 15, fontWeight: '700' },
   serviceSelectionMeta: { color: C.textSecondary, fontSize: 12 },
   serviceSelectionPrice: { color: C.primary, fontSize: 13, fontWeight: '700' },
+  paymentStatusNotice: { marginTop: 12, padding: 10, borderRadius: 9, backgroundColor: C.successLight },
+  paymentStatusNoticePending: { backgroundColor: C.warningLight },
+  paymentStatusNoticeText: { color: C.textPrimary, fontSize: 12, lineHeight: 17, fontWeight: '600' },
 
   // Completed banner
   completedBanner: {

@@ -14,31 +14,38 @@ import {
   Switch,
   Image,
 } from 'react-native';
+import { Sparkles } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { createCompany, getBusinessTypes } from '../services/api';
+import { createCompany, generateBusinessDraft, getBusinessTypes } from '../services/api';
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useLazyImagePicker } from '../hooks/useLazyImagePicker';
 import * as Location from 'expo-location';
+import { confirmCompanyAddress } from '../utils/companyAddress';
 import { API_URL } from '../env';
 import { auth } from '../services/firebase';
 import { isLocalAssetUri } from '../utils/profileUtils';
 import { getCategoryLabel } from '../utils/categoryLabels';
 import { getBusinessModuleLabel, getBusinessModulePreviewKeys } from '../utils/businessTypes';
+import { recommendBusinessDesignPresetId } from '../utils/businessDesignPresets';
+import CompanyDesignPicker from '../components/CompanyDesignPicker';
+import { getCompanyCategoryVisual } from '../components/CompanyCategoryVisual';
+import BusinessExperiencePicker from '../components/BusinessExperiencePicker';
+import { createBusinessExperience, recommendBusinessLayout } from '../utils/businessExperienceLayouts';
 
 const C = {
   purple:       '#8B2FC9',
   purpleLight:  '#F3E8FF',
   purpleDark:   '#6A1FA0',
   white:        '#FFFFFF',
-  bg:           '#F8F0FF',
+  bg:           '#F6F5F7',
   card:         '#FFFFFF',
-  separator:    '#EDE0F7',
+  separator:    '#E3E0E7',
   success:      '#27AE60',
   danger:       '#E74C3C',
   textPrimary:  '#1A1A2E',
-  textSecondary:'#6B6B8A',
+  textSecondary:'#68636F',
   textTertiary: '#AEAEB2',
 };
 
@@ -85,6 +92,13 @@ const CATEGORIES = [
   { id: '40', icon: '📝' },
 ];
 
+const PLATFORM_TEMPLATE_LABELS = {
+  commerce: { fr: 'Commerce', en: 'Commerce' },
+  services: { fr: 'Services', en: 'Services' },
+  marketplace: { fr: 'Marketplace', en: 'Marketplace' },
+  back_office: { fr: 'Back-office', en: 'Back office' },
+};
+
 const getCategorySubtitle = (id, t) => {
   const categoryId = String(id);
   if (['1', '21', '37', '39'].includes(categoryId)) return t('categorySubtitleDigital', 'Digital');
@@ -124,7 +138,7 @@ function FieldCard({ children }) {
   return <View style={styles.fieldCard}>{children}</View>;
 }
 
-function Field({ icon, label, placeholder, value, onChangeText, multiline, keyboardType, maxLength }) {
+function Field({ icon, label, placeholder, value, onChangeText, multiline, keyboardType, maxLength, editable = true }) {
   return (
     <View style={styles.field}>
       <View style={styles.fieldHeader}>
@@ -136,6 +150,7 @@ function Field({ icon, label, placeholder, value, onChangeText, multiline, keybo
         placeholder={placeholder}
         placeholderTextColor={C.textTertiary}
         value={value}
+        editable={editable}
         onChangeText={onChangeText}
         multiline={multiline}
         keyboardType={keyboardType || 'default'}
@@ -162,7 +177,7 @@ export default function CreateCompanyScreen() {
   const imagePicker = useLazyImagePicker();
   const [businessTypes, setBusinessTypes] = useState(CATEGORIES);
 
-  const { defaultCategoryId = '1', defaultCategoryName = '' } = route.params || {};
+  const { defaultCategoryId = '', defaultCategoryName = '' } = route.params || {};
 
   // Formulaire
   const [name, setName] = useState('');
@@ -175,9 +190,19 @@ export default function CreateCompanyScreen() {
   const [categorySearch, setCategorySearch] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
-  const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => defaultCategoryId ? [defaultCategoryId] : ['1']);
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => defaultCategoryId ? [String(defaultCategoryId)] : []);
+  const [designPresetId, setDesignPresetId] = useState(() => recommendBusinessDesignPresetId(defaultCategoryId));
+  const [businessExperience, setBusinessExperience] = useState(() => (
+    createBusinessExperience(recommendBusinessLayout(defaultCategoryId), activeLanguage)
+  ));
   const [isVerified, setIsVerified] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [aiBrief, setAiBrief] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiDraft, setAiDraft] = useState(null);
+  const [selectedAiServiceIndexes, setSelectedAiServiceIndexes] = useState([]);
+  const [selectedAiProductIndexes, setSelectedAiProductIndexes] = useState([]);
+  const [useStarterTemplate, setUseStarterTemplate] = useState(true);
   const [logo, setLogo] = useState(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -213,7 +238,7 @@ export default function CreateCompanyScreen() {
     })),
     [businessTypes, activeLanguage]
   );
-  const selectedCategory = localizedCategories.find(c => c.id === selectedCategoryIds[0]) || localizedCategories[0];
+  const selectedCategory = localizedCategories.find(c => c.id === selectedCategoryIds[0]) || null;
   const orderedCategories = [...localizedCategories].sort((a, b) => {
     const aSelected = selectedCategoryIds.includes(a.id);
     const bSelected = selectedCategoryIds.includes(b.id);
@@ -224,14 +249,31 @@ export default function CreateCompanyScreen() {
   const filteredCategories = orderedCategories.filter((category) => (
     category.label.toLowerCase().includes(categorySearch.trim().toLowerCase())
   ));
-  const previewModuleKeys = getBusinessModulePreviewKeys(localizedCategories, selectedCategoryIds);
+  const previewModuleKeys = aiDraft?.platformConfig?.modules
+    ? [...new Set([
+      ...(aiDraft.platformConfig.modules.required || []),
+      ...(aiDraft.platformConfig.modules.optional || []),
+    ])]
+    : getBusinessModulePreviewKeys(localizedCategories, selectedCategoryIds);
   const isValid = name.trim().length >= 2 && selectedCategoryIds.length > 0;
   const { user } = useUser();
 
   const toggleCategory = (id) => {
-    setSelectedCategoryIds((prev) => (
-      prev.includes(id) ? prev.filter((catId) => catId !== id) : [...prev, id]
-    ));
+    const previousPrimary = selectedCategoryIds[0] || defaultCategoryId || '';
+    const next = selectedCategoryIds.includes(id)
+      ? selectedCategoryIds.filter((categoryId) => categoryId !== id)
+      : [...selectedCategoryIds, id];
+    setSelectedCategoryIds(next);
+    const nextPrimary = next[0] || defaultCategoryId || '';
+    if (nextPrimary !== previousPrimary) {
+      if (aiDraft) {
+        setAiDraft(null);
+        setSelectedAiServiceIndexes([]);
+        setSelectedAiProductIndexes([]);
+      }
+      setDesignPresetId(recommendBusinessDesignPresetId(nextPrimary));
+      setBusinessExperience(createBusinessExperience(recommendBusinessLayout(nextPrimary), activeLanguage));
+    }
   };
 
   // Fonction pour choisir une image
@@ -284,6 +326,56 @@ export default function CreateCompanyScreen() {
     setBackgroundImage(null);
   };
 
+  const handleGenerateBusinessDraft = async () => {
+    const brief = aiBrief.trim();
+    if (brief.length < 10) {
+      Alert.alert(t('error'), tr('aiBusinessBriefRequired', 'Décrivez votre activité en au moins 10 caractères.'));
+      return;
+    }
+
+    setAiLoading(true);
+    try {
+      const draft = await generateBusinessDraft({ brief, language: activeLanguage });
+      setAiDraft(draft);
+      setSelectedAiServiceIndexes((draft.services || []).map((_, index) => index));
+      setSelectedAiProductIndexes((draft.contentDraft?.suggestedProducts || []).map((_, index) => index));
+      setName((current) => current.trim() ? current : draft.companyName || '');
+      setDescription((current) => current.trim() ? current : draft.description || '');
+      setLocation((current) => current.trim() ? current : draft.location || '');
+      if (draft.businessTypeKey && localizedCategories.some((category) => category.id === draft.businessTypeKey)) {
+        setSelectedCategoryIds([draft.businessTypeKey]);
+        setDesignPresetId(draft.designPresetId || recommendBusinessDesignPresetId(draft.businessTypeKey));
+        setBusinessExperience(draft.businessExperience || createBusinessExperience(recommendBusinessLayout(draft.businessTypeKey), activeLanguage));
+      }
+    } catch (error) {
+      Alert.alert(
+        t('error'),
+        error.response?.data?.error || tr('aiBusinessDraftFailed', 'Impossible de générer la proposition. Vérifiez la configuration IA du backend.'),
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const locateAddress = async () => {
+    if (locating) return;
+    setLocating(true);
+    try {
+      const result = await confirmCompanyAddress(location, activeLanguage === 'fr');
+      if (result) {
+        setLocation(result.address);
+        setLatitude(String(result.latitude));
+        setLongitude(String(result.longitude));
+        setLocationAccuracy(null);
+        setLocationUpdatedAt(new Date());
+      }
+    } catch (error) {
+      Alert.alert(t('error'), error.message);
+    } finally {
+      setLocating(false);
+    }
+  };
+
   // Obtenir la localisation actuelle
   const getMyLocation = async () => {
     if (locating) return;
@@ -296,24 +388,9 @@ export default function CreateCompanyScreen() {
         return;
       }
 
-      // Try last known location first for fast UX, then fallback to a fresh GPS fix.
-      const lastKnown = await Location.getLastKnownPositionAsync({
-        maxAge: 120000,
-        requiredAccuracy: 250,
-      });
-
-      const loc = lastKnown || await Location.getCurrentPositionAsync({
+      const loc = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
       });
-
-      setLatitude(loc.coords.latitude.toString());
-      setLongitude(loc.coords.longitude.toString());
-      setLocationAccuracy(
-        Number.isFinite(loc.coords.accuracy) ? Math.round(loc.coords.accuracy) : null
-      );
-      setLocationUpdatedAt(new Date());
-
-      try {
         const geocoded = await Location.reverseGeocodeAsync({
           latitude: loc.coords.latitude,
           longitude: loc.coords.longitude,
@@ -326,6 +403,7 @@ export default function CreateCompanyScreen() {
             item.street,
             item.city,
             item.region,
+            item.postalCode,
             item.country,
           ]
             .map((part) => String(part || '').trim())
@@ -334,11 +412,16 @@ export default function CreateCompanyScreen() {
 
           if (detectedAddress) {
             setLocation(detectedAddress);
+            setLatitude(loc.coords.latitude.toString());
+            setLongitude(loc.coords.longitude.toString());
+            setLocationAccuracy(Number.isFinite(loc.coords.accuracy) ? Math.round(loc.coords.accuracy) : null);
+            setLocationUpdatedAt(new Date());
+          } else {
+            throw new Error('Address not found');
           }
+        } else {
+          throw new Error('Address not found');
         }
-      } catch (geoError) {
-        // Keep coords even if reverse geocoding is unavailable.
-      }
 
       Alert.alert(ui.locationDetectedTitle, ui.locationUpdatedBody);
     } catch (error) {
@@ -349,7 +432,7 @@ export default function CreateCompanyScreen() {
   };
 
   const handleCreate = async () => {
-    if (!isValid || loading) return;
+    if (!isValid || loading || locating) return;
 
     if (!user?._id) {
       Alert.alert(t('error'), ui.userNotConnected);
@@ -432,8 +515,28 @@ export default function CreateCompanyScreen() {
       const primaryCategoryId = selectedCategoryIds[0] || defaultCategoryId || '1';
       formData.append('categoryId', primaryCategoryId);
       formData.append('businessTypeId', primaryCategoryId);
+      formData.append('designPresetId', designPresetId);
+      formData.append('businessExperience', JSON.stringify(businessExperience));
+      if (aiDraft?.platformConfig) {
+        formData.append('platformConfig', JSON.stringify(aiDraft.platformConfig));
+      }
+      if (aiDraft?.contentDraft) {
+        formData.append('aiContentDraft', JSON.stringify({
+          ...aiDraft.contentDraft,
+          suggestedProducts: aiDraft.contentDraft.suggestedProducts
+            .filter((_, index) => selectedAiProductIndexes.includes(index)),
+        }));
+      }
       formData.append('categoryIds', JSON.stringify(selectedCategoryIds));
       formData.append('isVerified', String(isVerified));
+      formData.append('useStarterTemplate', String(useStarterTemplate));
+      formData.append('language', activeLanguage);
+      const selectedServices = (aiDraft?.services || [])
+        .filter((_, index) => selectedAiServiceIndexes.includes(index))
+        .map((service) => ({ name: service.name, description: service.description || '', category: service.category || '' }));
+      if (selectedServices.length) {
+        formData.append('services', JSON.stringify(selectedServices));
+      }
       // Compatibility fallback for backends expecting owner id in payload.
       formData.append('ownerId', String(user._id));
       formData.append('ownerid', String(user._id));
@@ -513,7 +616,7 @@ export default function CreateCompanyScreen() {
             <Text style={styles.navTitle}>{t('newCompany', 'Nouvelle entreprise')}</Text>
             <TouchableOpacity
               onPress={handleCreate}
-              disabled={!isValid || loading || uploadingImage}
+              disabled={!isValid || loading || uploadingImage || locating}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             >
               {loading || uploadingImage ? (
@@ -558,6 +661,148 @@ export default function CreateCompanyScreen() {
             )}
           </View>
 
+          <View style={styles.aiCard}>
+            <View style={styles.aiHeading}>
+              <View style={styles.aiIcon}><Sparkles size={18} color="#176B55" /></View>
+              <View style={styles.aiHeadingText}>
+                <Text style={styles.aiTitle}>{tr('createBusinessWithAI', 'Créer mon business avec IA')}</Text>
+                <Text style={styles.aiSubtitle}>{tr('aiBusinessPromptHint', 'Décrivez votre activité, votre ville et vos clients.')}</Text>
+              </View>
+            </View>
+            <TextInput
+              value={aiBrief}
+              onChangeText={setAiBrief}
+              placeholder={tr('aiBusinessPromptPlaceholder', 'Ex. Restaurant africain à Dallas, cuisine familiale et événements privés')}
+              placeholderTextColor={C.textSecondary}
+              selectionColor="#176B55"
+              style={[styles.aiPromptInput, { color: '#1A1A2E', backgroundColor: '#F7FAF8' }]}
+              multiline
+              maxLength={1000}
+              accessibilityLabel={tr('createBusinessWithAI', 'Créer mon business avec IA')}
+            />
+            <TouchableOpacity
+              style={[styles.aiGenerateButton, aiLoading && styles.aiGenerateButtonDisabled]}
+              onPress={handleGenerateBusinessDraft}
+              disabled={aiLoading || loading}
+              activeOpacity={0.8}
+            >
+              {aiLoading ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Sparkles size={16} color="#FFFFFF" />}
+              <Text style={styles.aiGenerateButtonText}>{aiLoading ? tr('aiGenerating', 'Préparation...') : tr('generateDraft', 'Générer une proposition')}</Text>
+            </TouchableOpacity>
+            {aiDraft && (
+              <View style={styles.aiResult}>
+                <Text style={styles.aiResultTitle}>{tr('aiDraftReview', 'Proposition à vérifier')}</Text>
+                {!!aiDraft.slogan && <Text style={styles.aiSlogan}>{aiDraft.slogan}</Text>}
+                {!!aiDraft.customerIntro && <Text style={styles.aiResultText}>{aiDraft.customerIntro}</Text>}
+                {!!aiDraft.platformConfig && (
+                  <Text style={styles.aiResultText}>
+                    {activeLanguage === 'fr' ? 'Modèle' : 'Template'} · {PLATFORM_TEMPLATE_LABELS[aiDraft.platformConfig.family]?.[activeLanguage] || aiDraft.platformConfig.family}
+                    {!!aiDraft.platformConfig.navigation?.length && ` · ${aiDraft.platformConfig.navigation.map((item) => item.label).join(' · ')}`}
+                  </Text>
+                )}
+                {!!aiDraft.recommendedModules?.length && (
+                  <>
+                    <Text style={styles.aiResultLabel}>{tr('aiSuggestedModules', 'Modules suggérés')}</Text>
+                    <View style={styles.aiModuleList}>
+                      {aiDraft.recommendedModules.map((module) => (
+                        <Text key={module.key} style={styles.aiModule}>{module.label}</Text>
+                      ))}
+                    </View>
+                  </>
+                )}
+                {!!aiDraft.contentDraft && (
+                  <>
+                    <Text style={styles.aiResultLabel}>{activeLanguage === 'fr' ? 'Contenus proposés par l’IA' : 'AI content suggestions'}</Text>
+                    <Text style={styles.aiDisclaimer}>{activeLanguage === 'fr' ? 'Tout reste en brouillon. Les produits ne sont ni publiés ni ajoutés au stock.' : 'Everything remains a draft. Products are not published or added to inventory.'}</Text>
+                    {!!aiDraft.contentDraft.businessHighlights?.length && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Atouts proposés (à vérifier)' : 'Suggested strengths (review first)'} · {aiDraft.contentDraft.businessHighlights.join(' · ')}</Text>}
+                    {!!aiDraft.contentDraft.suggestedCategories?.length && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Catégories' : 'Categories'} · {aiDraft.contentDraft.suggestedCategories.join(' · ')}</Text>}
+                    {!!aiDraft.contentDraft.businessTags?.length && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Tags' : 'Tags'} · {aiDraft.contentDraft.businessTags.join(' · ')}</Text>}
+                    {!!aiDraft.contentDraft.welcomeMessage && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Accueil' : 'Welcome'} · {aiDraft.contentDraft.welcomeMessage}</Text>}
+                    {!!aiDraft.contentDraft.suggestedProducts?.length && (
+                      <>
+                        <Text style={styles.aiResultLabel}>{activeLanguage === 'fr' ? 'Idées de produits' : 'Product ideas'} · {selectedAiProductIndexes.length}/{aiDraft.contentDraft.suggestedProducts.length}</Text>
+                        {aiDraft.contentDraft.suggestedProducts.map((product, index) => (
+                          <View key={`${product.name}-${index}`} style={styles.aiServiceRow}>
+                            <View style={styles.aiServiceCopy}>
+                              <Text style={styles.aiServiceName}>{product.name}</Text>
+                              {!!product.category && <Text style={styles.aiResultText}>{product.category}</Text>}
+                              {!!product.description && <Text style={styles.aiResultText}>{product.description}</Text>}
+                            </View>
+                            <Text style={styles.aiServiceMeta}>{product.suggestedPrice == null ? '' : `${product.suggestedPrice}${product.currency ? ` ${product.currency}` : ''}`}</Text>
+                            <Switch
+                              value={selectedAiProductIndexes.includes(index)}
+                              onValueChange={(enabled) => setSelectedAiProductIndexes((current) => (
+                                enabled
+                                  ? [...new Set([...current, index])].sort((left, right) => left - right)
+                                  : current.filter((selectedIndex) => selectedIndex !== index)
+                              ))}
+                              trackColor={{ false: '#D6D3DC', true: '#176B55' }}
+                              thumbColor="#FFFFFF"
+                              accessibilityLabel={`${activeLanguage === 'fr' ? 'Inclure l’idée' : 'Include idea'} ${product.name}`}
+                            />
+                          </View>
+                        ))}
+                      </>
+                    )}
+                    {!!aiDraft.contentDraft.logoIdeas?.length && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Pistes de logo' : 'Logo concepts'} · {aiDraft.contentDraft.logoIdeas.join(' · ')}</Text>}
+                    {!!aiDraft.contentDraft.coverImageIdeas?.length && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Pistes de couverture' : 'Cover concepts'} · {aiDraft.contentDraft.coverImageIdeas.join(' · ')}</Text>}
+                    {!!aiDraft.contentDraft.defaultNotifications?.length && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Notifications suggérées' : 'Suggested notifications'} · {aiDraft.contentDraft.defaultNotifications.map((item) => item.title).join(' · ')}</Text>}
+                    {!!aiDraft.contentDraft.policies?.length && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Politiques (brouillons)' : 'Policy drafts'} · {aiDraft.contentDraft.policies.map((item) => item.title).join(' · ')}</Text>}
+                    {!!aiDraft.contentDraft.faqs?.length && <Text style={styles.aiResultText}>FAQ · {aiDraft.contentDraft.faqs.map((item) => item.question).join(' · ')}</Text>}
+                    {!!aiDraft.contentDraft.termsOfService && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Conditions d’utilisation proposées' : 'Suggested terms'} · {aiDraft.contentDraft.termsOfService}</Text>}
+                    {!!aiDraft.contentDraft.privacyPolicy && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Confidentialité proposée' : 'Suggested privacy policy'} · {aiDraft.contentDraft.privacyPolicy}</Text>}
+                  </>
+                )}
+                {!!aiDraft.services?.length && (
+                  <>
+                    <Text style={styles.aiResultLabel}>
+                      {activeLanguage === 'fr' ? 'Services à inclure à la création' : 'Services to include at launch'}
+                      {' · '}{selectedAiServiceIndexes.length}/{aiDraft.services.length}
+                    </Text>
+                    {!!aiDraft.serviceCategories?.length && (
+                      <Text style={styles.aiResultText}>
+                        {activeLanguage === 'fr' ? `Catégories de services (${aiDraft.serviceCategories.length})` : `Service categories (${aiDraft.serviceCategories.length})`}
+                        {' · '}{aiDraft.serviceCategories.join(' · ')}
+                      </Text>
+                    )}
+                    <Text style={styles.aiDisclaimer}>
+                      {activeLanguage === 'fr'
+                        ? 'Les noms et descriptions cochés seront ajoutés comme brouillons. Les prix et durées restent à configurer.'
+                        : 'Selected names and descriptions will be added as drafts. Prices and durations still need to be set.'}
+                    </Text>
+                    {aiDraft.services.map((service, index) => (
+                      <View key={`${service.name}-${index}`} style={styles.aiServiceRow}>
+                        <View style={styles.aiServiceCopy}>
+                          <Text style={styles.aiServiceName}>{service.name}</Text>
+                          {!!service.description && <Text style={styles.aiResultText}>{service.description}</Text>}
+                          {!!service.category && <Text style={styles.aiResultText}>{activeLanguage === 'fr' ? 'Catégorie' : 'Category'} · {service.category}</Text>}
+                        </View>
+                        <Text style={styles.aiServiceMeta}>
+                          {service.suggestedPrice === null ? '' : `${service.suggestedPrice}${service.currency ? ` ${service.currency}` : ''}`}
+                          {service.durationMinutes ? ` · ${service.durationMinutes} min` : ''}
+                        </Text>
+                        <Switch
+                          value={selectedAiServiceIndexes.includes(index)}
+                          onValueChange={(enabled) => setSelectedAiServiceIndexes((current) => (
+                            enabled
+                              ? [...new Set([...current, index])].sort((a, b) => a - b)
+                              : current.filter((selectedIndex) => selectedIndex !== index)
+                          ))}
+                          trackColor={{ false: '#D6D3DC', true: '#176B55' }}
+                          thumbColor="#FFFFFF"
+                          accessibilityLabel={`${activeLanguage === 'fr' ? 'Inclure' : 'Include'} ${service.name}`}
+                        />
+                      </View>
+                    ))}
+                  </>
+                )}
+                {!!aiDraft.seoKeywords?.length && (
+                  <Text style={styles.aiKeywords}>{tr('aiKeywords', 'Mots-clés')}: {aiDraft.seoKeywords.join(' · ')}</Text>
+                )}
+              </View>
+            )}
+          </View>
+
           {/* Infos principales */}
           <SectionLabel text={ui.sectionMainInfo} />
           <FieldCard>
@@ -584,10 +829,17 @@ export default function CreateCompanyScreen() {
           {/* Catégorie */}
           <SectionLabel text={ui.sectionCategories} />
           <Text style={styles.categoryHelperText}>
-            {tr('primaryBusinessTypeHint', 'Le premier secteur sélectionné définit le domaine principal. Vous pouvez ajouter des secteurs complémentaires.')}
+            {tr(
+              'primaryBusinessTypeHint',
+              activeLanguage === 'fr'
+                ? 'Choisis d’abord le domaine principal. Tu peux ensuite ajouter des secteurs complémentaires.'
+                : 'Choose the main business type first. You can add complementary sectors afterward.',
+            )}
           </Text>
           <Text style={styles.primaryTypeText}>
-            {tr('primaryBusinessType', 'Domaine principal')}: {selectedCategory?.label || tr('chooseBusinessType', 'Sélectionnez un domaine')}
+            {selectedCategory
+              ? `${tr('primaryBusinessType', activeLanguage === 'fr' ? 'Domaine principal' : 'Main business type')}: ${selectedCategory.label}`
+              : tr('chooseBusinessType', activeLanguage === 'fr' ? 'Sélectionne un domaine principal' : 'Select a main business type')}
           </Text>
           <TextInput
             value={categorySearch}
@@ -598,23 +850,41 @@ export default function CreateCompanyScreen() {
             accessibilityLabel={tr('searchBusinessTypes', 'Rechercher un domaine')}
           />
           <View style={styles.categoryGrid}>
-            {filteredCategories.map(cat => (
-              <TouchableOpacity
-                key={cat.id}
-                style={[styles.catChip, selectedCategoryIds.includes(cat.id) && styles.catChipSelected]}
-                onPress={() => toggleCategory(cat.id)}
-                activeOpacity={0.75}
-              >
-                <Text style={styles.catChipIcon}>{cat.icon}</Text>
-                <Text style={[styles.catChipLabel, selectedCategoryIds.includes(cat.id) && styles.catChipLabelSelected]}>
-                  {cat.label}
-                </Text>
-                <Text style={[styles.catChipSubLabel, selectedCategoryIds.includes(cat.id) && styles.catChipSubLabelSelected]}>
-                  {getCategorySubtitle(cat.id, t)}
-                </Text>
-                {selectedCategoryIds.includes(cat.id) && <Text style={styles.catChipCheck}>✓</Text>}
-              </TouchableOpacity>
-            ))}
+            {filteredCategories.map((cat) => {
+              const selectionIndex = selectedCategoryIds.indexOf(cat.id);
+              const isSelected = selectionIndex >= 0;
+              const isPrimary = selectionIndex === 0;
+              return (
+                <TouchableOpacity
+                  key={cat.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                  accessibilityLabel={`${cat.label}${isPrimary ? (activeLanguage === 'fr' ? ', domaine principal' : ', main business type') : isSelected ? (activeLanguage === 'fr' ? ', secteur complémentaire' : ', complementary sector') : ''}`}
+                  style={[
+                    styles.catChip,
+                    isSelected && styles.catChipSelected,
+                    isPrimary && styles.catChipPrimary,
+                  ]}
+                  onPress={() => toggleCategory(cat.id)}
+                  activeOpacity={0.78}
+                >
+                  <Text style={styles.catChipIcon}>{cat.icon}</Text>
+                  <Text style={[styles.catChipLabel, isSelected && styles.catChipLabelSelected]}>
+                    {cat.label}
+                  </Text>
+                  <Text style={[styles.catChipSubLabel, isSelected && styles.catChipSubLabelSelected]}>
+                    {getCategorySubtitle(cat.id, t)}
+                  </Text>
+                  {isSelected && (
+                    <View style={[styles.catChipRank, isPrimary && styles.catChipRankPrimary]}>
+                      <Text style={[styles.catChipRankText, isPrimary && styles.catChipRankTextPrimary]}>
+                        {selectionIndex + 1}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
           </View>
           {!!previewModuleKeys.length && (
             <View style={styles.modulePreview}>
@@ -628,6 +898,67 @@ export default function CreateCompanyScreen() {
               </View>
             </View>
           )}
+
+          <SectionLabel text={tr(
+            'businessDesignStyle',
+            activeLanguage === 'fr' ? 'Style de votre vitrine' : 'Storefront design',
+          )} />
+          <Text style={styles.categoryHelperText}>
+            {tr(
+              'businessDesignHint',
+              activeLanguage === 'fr'
+                ? 'Choisissez une direction visuelle. Elle sera appliquée à la vitrine de votre entreprise.'
+                : 'Choose a visual direction. It will be applied to your business storefront.',
+            )}
+          </Text>
+          <CompanyDesignPicker
+            selectedId={designPresetId}
+            recommendedId={recommendBusinessDesignPresetId(selectedCategoryIds[0] || defaultCategoryId)}
+            onSelect={setDesignPresetId}
+            language={activeLanguage}
+            companyName={name}
+            description={description}
+            location={location}
+            categoryIcon={selectedCategory?.icon}
+            categoryVisual={getCompanyCategoryVisual(
+              selectedCategoryIds[0],
+              localizedCategories,
+              tr('sectorsLabel', 'Business'),
+              'signature',
+            )}
+          />
+
+          <SectionLabel text={activeLanguage === 'fr' ? 'Structure de la vitrine' : 'Storefront structure'} />
+          <Text style={styles.categoryHelperText}>
+            {activeLanguage === 'fr'
+              ? 'Choisis une organisation adaptée au métier, puis active les sections utiles.'
+              : 'Choose a business layout, then enable the sections you need.'}
+          </Text>
+          <BusinessExperiencePicker
+            value={businessExperience}
+            onChange={setBusinessExperience}
+            language={activeLanguage}
+          />
+
+          <View style={styles.templateOption}>
+            <View style={styles.templateOptionCopy}>
+              <Text style={styles.templateOptionTitle}>
+                {activeLanguage === 'fr' ? 'Modèle prêt à personnaliser' : 'Starter workspace template'}
+              </Text>
+              <Text style={styles.templateOptionSubtitle}>
+                {activeLanguage === 'fr'
+                  ? 'Ajoute une couverture, une galerie et des services exemples modifiables.'
+                  : 'Adds a cover, gallery, and editable example services.'}
+              </Text>
+            </View>
+            <Switch
+              value={useStarterTemplate}
+              onValueChange={setUseStarterTemplate}
+              trackColor={{ false: '#D8D5DD', true: '#8BC7AE' }}
+              thumbColor="#FFFFFF"
+              accessibilityLabel={activeLanguage === 'fr' ? 'Créer avec un modèle de départ' : 'Create with a starter template'}
+            />
+          </View>
 
           {/* Contact */}
           <SectionLabel text={ui.sectionContact} />
@@ -668,8 +999,22 @@ export default function CreateCompanyScreen() {
               label={ui.addressCity}
               placeholder={t('locationPlaceholderEx', 'Ex : Dakar, Sénégal')}
               value={location}
-              onChangeText={setLocation}
+              editable={!locating}
+              onChangeText={(value) => {
+                setLocation(value);
+                setLatitude('');
+                setLongitude('');
+                setLocationAccuracy(null);
+                setLocationUpdatedAt(null);
+              }}
             />
+            <View style={styles.fieldDivider} />
+            <TouchableOpacity style={[styles.geoBtn, locating && styles.geoBtnDisabled]} onPress={locateAddress} disabled={locating}>
+              <Text style={styles.geoBtnText}>{activeLanguage === 'fr' ? 'Rechercher cette adresse' : 'Find this address'}</Text>
+            </TouchableOpacity>
+            {!!location && !latitude && !longitude && (
+              <Text style={styles.coordMeta}>{activeLanguage === 'fr' ? 'Adresse non localisee : les alertes de proximite ne seront pas disponibles.' : 'Address not located: nearby alerts will not be available.'}</Text>
+            )}
             <View style={styles.fieldDivider} />
             <TouchableOpacity
               style={[styles.geoBtn, locating && styles.geoBtnDisabled]}
@@ -754,9 +1099,9 @@ export default function CreateCompanyScreen() {
           )}
 
           <TouchableOpacity
-            style={[styles.createBtn, (!isValid || loading || uploadingImage) && styles.createBtnDisabled]}
+            style={[styles.createBtn, (!isValid || loading || uploadingImage || locating) && styles.createBtnDisabled]}
             onPress={handleCreate}
-            disabled={!isValid || loading || uploadingImage}
+            disabled={!isValid || loading || uploadingImage || locating}
             activeOpacity={0.85}
           >
             {loading || uploadingImage ? (
@@ -782,8 +1127,8 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   scrollContent: { paddingBottom: 20 },
 
-  header: { backgroundColor: C.purple },
-  navRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 14 },
+  header: { flex: 0, flexGrow: 0, flexShrink: 0, backgroundColor: C.purple },
+  navRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 8 },
   navCancel: { fontSize: 16, color: 'rgba(255,255,255,0.8)' },
   navTitle: { fontSize: 17, fontWeight: '700', color: C.white },
   navCreate: { fontSize: 16, fontWeight: '700', color: C.white },
@@ -791,23 +1136,23 @@ const styles = StyleSheet.create({
 
   sectionLabel: {
     fontSize: 11, fontWeight: '700', color: C.textSecondary,
-    letterSpacing: 0.7, marginTop: 24, marginBottom: 10, marginHorizontal: 20,
+    letterSpacing: 0.7, marginTop: 20, marginBottom: 10, marginHorizontal: 20,
   },
 
-  logoSection: { alignItems: 'center', marginHorizontal: 16, marginBottom: 16, position: 'relative' },
-  logoPicker: { alignItems: 'center', justifyContent: 'center', width: 120, height: 120, borderRadius: 60, overflow: 'hidden' },
-  logoPreviewContainer: { width: 120, height: 120, borderRadius: 60, position: 'relative' },
-  logoPreview: { width: 120, height: 120, borderRadius: 60, resizeMode: 'cover' },
+  logoSection: { alignItems: 'center', marginHorizontal: 16, marginBottom: 12, position: 'relative' },
+  logoPicker: { alignItems: 'center', justifyContent: 'center', width: 104, height: 104, borderRadius: 52, overflow: 'hidden' },
+  logoPreviewContainer: { width: 104, height: 104, borderRadius: 52, position: 'relative' },
+  logoPreview: { width: 104, height: 104, borderRadius: 52, resizeMode: 'cover' },
   removeLogoBtn: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 12, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
   removeLogoText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
-  logoPlaceholder: { width: 120, height: 120, borderRadius: 60, backgroundColor: C.purpleLight, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: C.purple, borderStyle: 'dashed' },
+  logoPlaceholder: { width: 104, height: 104, borderRadius: 52, backgroundColor: C.purpleLight, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: C.purple, borderStyle: 'dashed' },
   logoPlaceholderIcon: { fontSize: 32, marginBottom: 6 },
   logoPlaceholderText: { fontSize: 12, color: C.purple, fontWeight: '600' },
   logoPlaceholderSub: { textAlign: 'center', fontSize: 9, color: C.textSecondary, marginTop: 2 },
   uploadingOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.8)', borderRadius: 60, alignItems: 'center', justifyContent: 'center' },
   uploadingText: { fontSize: 11, color: C.purple, marginTop: 8 },
 
-  fieldCard: { backgroundColor: C.card, borderRadius: 16, marginHorizontal: 16, overflow: 'hidden', shadowColor: '#8B2FC9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 },
+  fieldCard: { backgroundColor: C.card, borderRadius: 12, marginHorizontal: 16, overflow: 'hidden', shadowColor: '#19171D', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.035, shadowRadius: 5, elevation: 1 },
   field: { padding: 16 },
   fieldHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   fieldIcon: { fontSize: 18 },
@@ -817,38 +1162,70 @@ const styles = StyleSheet.create({
   fieldDivider: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator, marginHorizontal: 16 },
   charCount: { fontSize: 11, color: C.textTertiary, textAlign: 'right', marginTop: 4 },
 
+  aiCard: { marginHorizontal: 16, marginTop: 16, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#C8DDD5', backgroundColor: '#F2F8F5' },
+  aiHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  aiIcon: { width: 34, height: 34, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DCEFE7' },
+  aiHeadingText: { flex: 1 },
+  aiTitle: { color: '#173F36', fontSize: 16, fontWeight: '800' },
+  aiSubtitle: { color: '#55736A', fontSize: 12, marginTop: 3 },
+  aiPromptInput: { minHeight: 76, marginTop: 14, padding: 11, borderWidth: 1, borderColor: '#C9E1D8', borderRadius: 8, backgroundColor: '#FFFFFF', color: C.textPrimary, textAlignVertical: 'top', fontSize: 14 },
+  aiGenerateButton: { minHeight: 44, marginTop: 10, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#176B55', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  aiGenerateButtonDisabled: { opacity: 0.65 },
+  aiGenerateButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  aiResult: { marginTop: 16, paddingTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#B9DED1' },
+  aiResultTitle: { color: '#173F36', fontSize: 14, fontWeight: '800', marginBottom: 8 },
+  aiSlogan: { color: '#176B55', fontSize: 14, fontWeight: '700', marginBottom: 6 },
+  aiResultText: { color: '#55736A', fontSize: 12, lineHeight: 18 },
+  aiResultLabel: { color: '#173F36', fontSize: 11, fontWeight: '800', marginTop: 12, marginBottom: 7 },
+  aiModuleList: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  aiModule: { overflow: 'hidden', borderRadius: 6, backgroundColor: '#DCEFE7', color: '#176B55', paddingHorizontal: 8, paddingVertical: 5, fontSize: 10, fontWeight: '700' },
+  aiServiceRow: { minHeight: 42, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#D5E9E1', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  aiServiceCopy: { flex: 1 },
+  aiServiceName: { color: '#173F36', fontSize: 12, fontWeight: '700' },
+  aiServiceMeta: { color: '#55736A', fontSize: 11, textAlign: 'right' },
+  aiDisclaimer: { color: '#55736A', fontSize: 10, lineHeight: 15, marginBottom: 6 },
+  aiKeywords: { color: '#55736A', fontSize: 11, marginTop: 12, lineHeight: 16 },
+  templateOption: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, marginTop: 14, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: C.separator, backgroundColor: '#FFFFFF' },
+  templateOptionCopy: { flex: 1 },
+  templateOptionTitle: { color: C.textPrimary, fontSize: 13, fontWeight: '800' },
+  templateOptionSubtitle: { color: C.textSecondary, fontSize: 11, lineHeight: 16, marginTop: 4 },
+
   categoryHelperText: { fontSize: 12, color: C.textSecondary, marginHorizontal: 20, marginBottom: 12 },
   primaryTypeText: { color: C.textPrimary, fontSize: 13, fontWeight: '700', marginHorizontal: 20, marginBottom: 8 },
   categorySearch: { minHeight: 42, marginHorizontal: 16, marginBottom: 10, paddingHorizontal: 12, borderWidth: 1, borderColor: C.separator, borderRadius: 10, backgroundColor: C.card, color: C.textPrimary },
-  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', paddingHorizontal: 16, rowGap: 10 },
+  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', paddingHorizontal: 16, rowGap: 10, columnGap: 8 },
   modulePreview: { marginHorizontal: 16, marginTop: 13, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.separator, backgroundColor: C.card },
   modulePreviewTitle: { color: C.textPrimary, fontSize: 12, fontWeight: '800', marginBottom: 8 },
   modulePreviewList: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   modulePreviewChip: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, backgroundColor: C.purpleLight },
   modulePreviewText: { color: C.purpleDark, fontSize: 10, fontWeight: '700' },
   catChip: {
-    width: '48.5%',
-    minHeight: 118,
-    borderRadius: 14,
-    borderWidth: 1.5,
+    width: '48%',
+    minHeight: 116,
+    borderRadius: 12,
+    borderWidth: 1,
     borderColor: C.separator,
     backgroundColor: C.card,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
     alignItems: 'center',
-    shadowColor: '#8B2FC9',
+    shadowColor: '#19171D',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.035,
+    shadowRadius: 4,
     elevation: 1,
   },
-  catChipSelected: { borderColor: C.purple, backgroundColor: C.purpleLight, shadowOpacity: 0.12 },
-  catChipIcon: { fontSize: 20, marginBottom: 8 },
-  catChipLabel: { fontSize: 12, color: C.textPrimary, fontWeight: '700', textAlign: 'center' },
+  catChipSelected: { borderColor: '#C8B8E8', backgroundColor: '#F8F5FC' },
+  catChipPrimary: { borderColor: C.purple, borderWidth: 2, backgroundColor: '#F2EAFB', shadowColor: C.purple, shadowOpacity: 0.09 },
+  catChipIcon: { fontSize: 21, marginBottom: 8 },
+  catChipLabel: { fontSize: 12, lineHeight: 16, color: C.textPrimary, fontWeight: '700', textAlign: 'center' },
   catChipLabelSelected: { color: C.purpleDark },
-  catChipSubLabel: { fontSize: 11, color: C.textSecondary, marginTop: 'auto', textAlign: 'center' },
-  catChipSubLabelSelected: { color: C.purple },
-  catChipCheck: { position: 'absolute', top: 8, right: 8, fontSize: 14, color: C.purple, fontWeight: '700' },
+  catChipSubLabel: { fontSize: 10, color: C.textSecondary, marginTop: 'auto', textAlign: 'center' },
+  catChipSubLabelSelected: { color: C.purpleDark },
+  catChipRank: { position: 'absolute', top: 7, right: 7, width: 21, height: 21, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#C8B8E8' },
+  catChipRankPrimary: { backgroundColor: C.purple, borderColor: C.purple },
+  catChipRankText: { color: C.purpleDark, fontSize: 10, fontWeight: '800' },
+  catChipRankTextPrimary: { color: '#FFFFFF' },
 
   optionCard: { backgroundColor: C.card, borderRadius: 16, marginHorizontal: 16, overflow: 'hidden', shadowColor: '#8B2FC9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 },
   optionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16 },
@@ -859,7 +1236,7 @@ const styles = StyleSheet.create({
 
   validationHint: { fontSize: 12, color: C.danger, textAlign: 'center', marginTop: 10 },
 
-  createBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: C.purple, marginHorizontal: 16, marginTop: 24, paddingVertical: 16, borderRadius: 16, shadowColor: C.purple, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.35, shadowRadius: 12, elevation: 8 },
+  createBtn: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: C.purple, marginHorizontal: 16, marginTop: 20, paddingVertical: 14, borderRadius: 12, shadowColor: C.purple, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.16, shadowRadius: 6, elevation: 3 },
   createBtnDisabled: { opacity: 0.45 },
   createBtnIcon: { fontSize: 20 },
   createBtnText: { fontSize: 17, fontWeight: '800', color: C.white },

@@ -8,6 +8,7 @@ const {
   normalizeSalesOrderInput,
   normalizeRestaurantCheckoutInput,
   calculateRestaurantOrderTotals,
+  salesOrderLineKey,
 } = require('../services/salesOrderService');
 
 test('sales order payment status follows the outstanding balance', () => {
@@ -77,6 +78,46 @@ test('Retail checkout requires an online payment and a valid delivery destinatio
   assert.throws(() => normalizeRetailCheckoutInput({ ...base, fulfillmentType: 'pickup', paymentMethod: 'pay_at_venue' }));
 });
 
+test('sales order lines preserve selected size and color options', () => {
+  const order = normalizeRetailCheckoutInput({
+    currency: 'USD',
+    customer: { name: 'Samira' },
+    paymentMethod: 'stripe',
+    fulfillmentType: 'pickup',
+    lines: [{ productId: 'p1', quantity: 1, size: 'M', color: 'Navy' }],
+  });
+  assert.deepEqual(order.lines[0], { productId: 'p1', quantity: 1, size: 'M', color: 'Navy', note: '' });
+  assert.throws(() => normalizeRetailCheckoutInput({
+    currency: 'USD', customer: { name: 'Samira' }, paymentMethod: 'stripe', fulfillmentType: 'pickup',
+    lines: [{ productId: 'p1', quantity: 1, size: 'L'.repeat(33) }],
+  }));
+});
+
+test('one product may appear with different variants but not duplicate the same variant', () => {
+  const base = {
+    currency: 'USD',
+    customer: { name: 'Samira' },
+    paymentMethod: 'stripe',
+    fulfillmentType: 'pickup',
+  };
+  const order = normalizeRetailCheckoutInput({
+    ...base,
+    lines: [
+      { productId: 'p1', quantity: 1, size: 'S', color: 'Navy' },
+      { productId: 'p1', quantity: 2, size: 'M', color: 'Navy' },
+    ],
+  });
+  assert.equal(order.lines.length, 2);
+  assert.notEqual(salesOrderLineKey(order.lines[0]), salesOrderLineKey(order.lines[1]));
+  assert.throws(() => normalizeRetailCheckoutInput({
+    ...base,
+    lines: [
+      { productId: 'p1', quantity: 1, size: 'M', color: 'Navy' },
+      { productId: 'p1', quantity: 1, size: 'm', color: 'navy' },
+    ],
+  }));
+});
+
 test('delivery zones require increasing distance limits and resolve the first matching band', () => {
   const { findDeliveryZone, normalizeDeliveryZones } = require('../services/deliveryService');
   const zones = normalizeDeliveryZones([
@@ -116,6 +157,28 @@ test('sales orders accept a saved customer id and ignore untrusted customer snap
   assert.equal(order.customerId, customerId);
   assert.throws(() => normalizeSalesOrderInput({
     customerId: 'not-an-object-id', currency: 'XOF', lines: [{ productId: 'p1', quantity: 1 }],
+  }));
+});
+
+test('checkout coupon codes are normalized and bounded', () => {
+  const order = normalizeSalesOrderInput({
+    currency: 'USD',
+    couponCode: ' spring-10 ',
+    lines: [{ productId: 'p1', quantity: 1 }],
+  });
+  assert.equal(order.couponCode, 'SPRING-10');
+  assert.throws(() => normalizeSalesOrderInput({
+    currency: 'USD', couponCode: 'bad code!', lines: [{ productId: 'p1', quantity: 1 }],
+  }));
+});
+
+test('checkout loyalty points are bounded integers', () => {
+  const order = normalizeSalesOrderInput({
+    currency: 'USD', loyaltyPointsToRedeem: '250', lines: [{ productId: 'p1', quantity: 1 }],
+  });
+  assert.equal(order.loyaltyPointsToRedeem, 250);
+  assert.throws(() => normalizeSalesOrderInput({
+    currency: 'USD', loyaltyPointsToRedeem: 1.5, lines: [{ productId: 'p1', quantity: 1 }],
   }));
 });
 

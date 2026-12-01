@@ -18,7 +18,12 @@ MONGODB_URI=your_mongodb_uri
 NODE_ENV=production
 JWT_SECRET=your_jwt_secret
 FIREBASE_SERVICE_ACCOUNT_PATH=./firebase-service.json
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
 ```
+
+Les candidatures aux offres d'emploi nécessitent le stockage Cloudinary privé configuré côté backend. Les CV PDF ou TXT sont conservés comme documents authentifiés ; seuls les propriétaires et membres disposant de `marketplace:manage` peuvent les consulter via un lien temporaire. Les candidatures et CV associés sont supprimés lors de la suppression du compte candidat ou de l'entreprise. Les changements de statut sont internes à l'entreprise et n'envoient pas de notification au candidat.
 
 ### 2. Frontend (eas.json - Production)
 

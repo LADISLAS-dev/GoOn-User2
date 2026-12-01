@@ -7,6 +7,18 @@ export const DEFAULT_NOTIFICATION_PREFERENCES = {
   allowMessages: true,
   allowBookings: true,
   allowGeneral: true,
+  allowNewProducts: true,
+  allowPromotions: true,
+  allowNewServices: true,
+  allowAddressChanges: true,
+  allowBusinessHours: true,
+  allowReviewResponses: true,
+  allowBusinessEvents: true,
+  allowBusinessPhotos: true,
+  allowDeliveryUpdates: true,
+  nearbyBusinessNotifications: true,
+  nearbyBackgroundNotifications: true,
+  nearbyRadiusKm: 1,
   bannerEnabled: true,
   soundEnabled: true,
   badgeEnabled: true,
@@ -50,6 +62,18 @@ export function sanitizeNotificationPreferences(raw = {}) {
     allowMessages: Boolean(merged.allowMessages),
     allowBookings: Boolean(merged.allowBookings),
     allowGeneral: Boolean(merged.allowGeneral),
+    allowNewProducts: Boolean(merged.allowNewProducts),
+    allowPromotions: Boolean(merged.allowPromotions),
+    allowNewServices: Boolean(merged.allowNewServices),
+    allowAddressChanges: Boolean(merged.allowAddressChanges),
+    allowBusinessHours: Boolean(merged.allowBusinessHours),
+    allowReviewResponses: Boolean(merged.allowReviewResponses),
+    allowBusinessEvents: Boolean(merged.allowBusinessEvents),
+    allowBusinessPhotos: Boolean(merged.allowBusinessPhotos),
+    allowDeliveryUpdates: Boolean(merged.allowDeliveryUpdates),
+    nearbyBusinessNotifications: Boolean(merged.nearbyBusinessNotifications),
+    nearbyBackgroundNotifications: Boolean(merged.nearbyBackgroundNotifications),
+    nearbyRadiusKm: Number(merged.nearbyRadiusKm) === 0.5 ? 0.5 : 1,
     bannerEnabled: Boolean(merged.bannerEnabled),
     soundEnabled: Boolean(merged.soundEnabled),
     badgeEnabled: Boolean(merged.badgeEnabled),
@@ -91,5 +115,16 @@ export function shouldAllowNotificationType(preferences, type) {
   const normalizedType = String(type || '').toLowerCase();
   if (normalizedType === 'message') return prefs.allowMessages;
   if (normalizedType === 'appointment' || normalizedType === 'booking') return prefs.allowBookings;
+  if (normalizedType === 'product_created' || normalizedType === 'product_restocked') {
+    return prefs.allowGeneral && prefs.allowNewProducts;
+  }
+  if (normalizedType === 'promotion_created' || normalizedType === 'business_promotion_created') return prefs.allowGeneral && prefs.allowPromotions;
+  if (normalizedType === 'service_created' || normalizedType === 'business_service_created') return prefs.allowGeneral && prefs.allowNewServices;
+  if (normalizedType === 'business_location_changed') return prefs.allowGeneral && prefs.allowAddressChanges;
+  if (normalizedType === 'business_hours_changed') return prefs.allowGeneral && prefs.allowBusinessHours;
+  if (normalizedType === 'review_responded') return prefs.allowGeneral && prefs.allowReviewResponses;
+  if (normalizedType === 'business_event_created') return prefs.allowGeneral && prefs.allowBusinessEvents;
+  if (normalizedType === 'business_media_updated') return prefs.allowGeneral && prefs.allowBusinessPhotos;
+  if (normalizedType === 'delivery_enabled') return prefs.allowGeneral && prefs.allowDeliveryUpdates;
   return prefs.allowGeneral;
 }

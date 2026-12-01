@@ -119,8 +119,14 @@ export const updateMyProfile = async (data) => {
     const res = await api.patch('/users/profile', data, config);
     return res.data;
   } catch (error) {
-    // Backward compatibility and resilience when PATCH endpoint is unavailable or temporarily failing.
-    if ([404, 405, 500, 502, 503].includes(error?.response?.status)) {
+    // Use the legacy route only when PATCH is unsupported and the full profile identity is available.
+    const status = error?.response?.status;
+    const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+    const hasBootstrapIdentity = isFormData
+      ? ['firebaseUid', 'name', 'email'].every((field) => String(data.get(field) || '').trim())
+      : ['firebaseUid', 'name', 'email'].every((field) => String(data?.[field] || '').trim());
+
+    if ([404, 405].includes(status) && hasBootstrapIdentity) {
       const fallback = await api.post('/users', data, config);
       return fallback.data;
     }
@@ -664,6 +670,90 @@ export const getAdminRestaurantPayments = async (params = {}) => {
   return res.data;
 };
 
+export const getSupportTickets = async (params = {}) => {
+  const res = await api.get('/support/tickets/mine', { params });
+  return res.data;
+};
+
+export const createSupportTicket = async (payload) => {
+  const res = await api.post('/support/tickets', payload);
+  return res.data?.data;
+};
+
+export const getSupportTicket = async (ticketId) => {
+  const res = await api.get(`/support/tickets/${encodeURIComponent(ticketId)}`);
+  return res.data?.data;
+};
+
+export const replyToSupportTicket = async (ticketId, body) => {
+  const res = await api.post(`/support/tickets/${encodeURIComponent(ticketId)}/messages`, { body });
+  return res.data;
+};
+
+const uploadSupportAttachment = async (url, file) => {
+  const formData = new FormData();
+  const uploadFile = Platform.OS === 'web' && file?.file
+    ? file.file
+    : { uri: file?.uri, name: file?.name || 'attachment', type: file?.mimeType || file?.type || 'application/octet-stream' };
+  formData.append('file', uploadFile);
+  const res = await api.post(url, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+  return res.data?.data;
+};
+
+export const uploadSupportTicketAttachment = async (ticketId, messageId, file) => (
+  uploadSupportAttachment(
+    `/support/tickets/${encodeURIComponent(ticketId)}/messages/${encodeURIComponent(messageId)}/attachments`,
+    file,
+  )
+);
+
+export const getSupportTicketAttachmentDownload = async (ticketId, messageId, attachmentId) => {
+  const res = await api.get(`/support/tickets/${encodeURIComponent(ticketId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/download`);
+  return res.data;
+};
+
+export const getAdminSupportSummary = async () => {
+  const res = await api.get('/admin/support/summary');
+  return res.data?.data;
+};
+
+export const getAdminSupportFilters = async () => {
+  const res = await api.get('/admin/support/filters');
+  return res.data?.data || { companies: [], agents: [] };
+};
+
+export const getAdminSupportTickets = async (params = {}) => {
+  const res = await api.get('/admin/support/tickets', { params });
+  return res.data;
+};
+
+export const getAdminSupportTicket = async (ticketId) => {
+  const res = await api.get(`/admin/support/tickets/${encodeURIComponent(ticketId)}`);
+  return res.data?.data;
+};
+
+export const updateAdminSupportTicket = async (ticketId, payload) => {
+  const res = await api.patch(`/admin/support/tickets/${encodeURIComponent(ticketId)}`, payload);
+  return res.data?.data;
+};
+
+export const replyToAdminSupportTicket = async (ticketId, body) => {
+  const res = await api.post(`/admin/support/tickets/${encodeURIComponent(ticketId)}/messages`, { body });
+  return res.data;
+};
+
+export const uploadAdminSupportAttachment = async (ticketId, messageId, file) => (
+  uploadSupportAttachment(
+    `/admin/support/tickets/${encodeURIComponent(ticketId)}/messages/${encodeURIComponent(messageId)}/attachments`,
+    file,
+  )
+);
+
+export const getAdminSupportAttachmentDownload = async (ticketId, messageId, attachmentId) => {
+  const res = await api.get(`/admin/support/tickets/${encodeURIComponent(ticketId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/download`);
+  return res.data;
+};
+
 export const getProducts = async (companyId, params = {}) => {
   const res = await api.get(`/products/company/${companyId}`, { params });
   return res.data;
@@ -957,6 +1047,60 @@ export const getMyBannerViewCounts = async () => {
 export const getMyCompany = async () => {
   const res = await api.get('/companies/me');
   return res.data?.data || res.data || null;
+};
+
+export const getMyProAccess = async () => {
+  let accountSubscription = null;
+  try {
+    accountSubscription = await getAccountSubscription();
+  } catch (_) {}
+  const accountStatus = String(accountSubscription?.status || '').toLowerCase();
+  if (accountStatus === 'active' || accountStatus === 'trialing') {
+    return { companyId: '', subscription: accountSubscription, hasActiveSubscription: true };
+  }
+
+  let company;
+  try {
+    company = await getMyCompany();
+  } catch (error) {
+    if (error?.response?.status === 404) {
+      return { companyId: '', subscription: null, hasActiveSubscription: false };
+    }
+    throw error;
+  }
+
+  const companyId = String(company?._id || company?.id || '').trim();
+  if (!companyId) {
+    return { companyId: '', subscription: null, hasActiveSubscription: false };
+  }
+
+  const subscription = await getCompanySubscription(companyId);
+  const status = String(subscription?.status || '').toLowerCase();
+  return {
+    companyId,
+    subscription,
+    hasActiveSubscription: status === 'active' || status === 'trialing',
+  };
+};
+
+export const getAccountSubscription = async () => {
+  const res = await api.get('/subscriptions/account/me');
+  return res.data?.data || null;
+};
+
+export const createAccountSubscriptionCheckout = async (payload) => {
+  const res = await api.post('/subscriptions/account/checkout', payload);
+  return res.data?.data;
+};
+
+export const cancelAccountSubscription = async () => {
+  const res = await api.post('/subscriptions/account/cancel');
+  return res.data?.data;
+};
+
+export const resumeAccountSubscription = async () => {
+  const res = await api.post('/subscriptions/account/resume');
+  return res.data?.data;
 };
 
 export default api;

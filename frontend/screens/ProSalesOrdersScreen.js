@@ -5,7 +5,6 @@ import {
   FlatList,
   Modal,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { useLanguage } from '../context/LanguageContext';
 import { createInvoiceFromSalesOrder, createSalesOrder, getCompanyById, getCustomers, getProducts, getSalesOrders, recordSalesOrderPayment, transitionSalesOrder, updateCompanyDeliveryZones } from '../services/api';
@@ -431,6 +431,7 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
                 <Text style={styles.lineName} numberOfLines={1}>{line.quantity} × {line.productName}</Text>
                 <Text style={styles.lineTotal}>{formatMoney(line.lineTotalMinor, item.currency, locale)}</Text>
               </View>
+              {line.size || line.color ? <Text style={styles.lineNote}>{[line.size && `${isFrench ? 'Taille' : 'Size'}: ${line.size}`, line.color && `${isFrench ? 'Couleur' : 'Color'}: ${line.color}`].filter(Boolean).join(' · ')}</Text> : null}
               {line.note ? <Text style={styles.lineNote}>✎ {line.note}</Text> : null}
             </View>
           ))}
@@ -513,13 +514,14 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
       )}
 
       <Modal visible={modalVisible} animationType="slide" onRequestClose={() => setModalVisible(false)}>
-        <SafeAreaView style={styles.modalSafe}>
-          <View style={styles.modalHeader}>
+        <SafeAreaProvider>
+        <SafeAreaView style={styles.modalSafe} edges={['bottom']}>
+          <SafeAreaView style={styles.modalHeader} edges={['top']}>
             <Text style={styles.modalTitle}>{copy.create}</Text>
             <TouchableOpacity accessibilityRole="button" onPress={() => setModalVisible(false)}>
               <Text style={styles.closeText}>{copy.cancel}</Text>
             </TouchableOpacity>
-          </View>
+          </SafeAreaView>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
             <Text style={styles.sectionTitle}>{copy.customer}</Text>
             {customers.length ? (
@@ -611,16 +613,18 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
             <ActionButton label={isSaving ? copy.loading : copy.save} onPress={submitOrder} disabled={isSaving || !lines.length} />
           </ScrollView>
         </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
 
       <Modal visible={deliveryZoneModalVisible} animationType="slide" onRequestClose={() => setDeliveryZoneModalVisible(false)}>
-        <SafeAreaView style={styles.modalSafe}>
-          <View style={styles.modalHeader}>
+        <SafeAreaProvider>
+        <SafeAreaView style={styles.modalSafe} edges={['bottom']}>
+          <SafeAreaView style={styles.modalHeader} edges={['top']}>
             <Text style={styles.modalTitle}>{copy.deliveryZones}</Text>
             <TouchableOpacity accessibilityRole="button" onPress={() => setDeliveryZoneModalVisible(false)}>
               <Text style={styles.closeText}>{copy.cancel}</Text>
             </TouchableOpacity>
-          </View>
+          </SafeAreaView>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
             <Text style={styles.secondaryText}>{copy.deliveryZonesHint}</Text>
             {!hasDeliveryLocation ? <Text style={styles.error}>{isFrench ? 'Configure la position de l’établissement dans les informations de l’entreprise.' : 'Set the store location in company information before enabling delivery.'}</Text> : null}
@@ -657,6 +661,7 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
             <ActionButton label={isSaving ? copy.loading : copy.saveZones} disabled={isSaving} onPress={saveDeliveryZones} />
           </ScrollView>
         </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
 
       <Modal visible={!!paymentOrder} transparent animationType="slide" onRequestClose={() => setPaymentOrder(null)}>

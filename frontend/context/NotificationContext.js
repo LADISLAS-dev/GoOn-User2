@@ -7,12 +7,15 @@ import React, {
   useState,
   useRef,
 } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import {
   getNotifications,
   getNotificationPreferencesApi,
   markNotificationAsRead,
+  markAllNotificationsAsRead,
+  deleteNotificationApi,
+  recordNotificationInteraction,
   updatePushToken,
 } from '../services/api';
 
@@ -32,7 +35,7 @@ import {
 } from '../services/notificationPreferences';
 
 import { useUser } from './UserContext';
-import { navigateToAppointmentDetails, navigateToMessages, navigateToMyOrders } from '../navigation/navigationRef';
+import { navigateToAppointmentDetails, navigateToCompany, navigateToMessages, navigateToMyOrders, navigate } from '../navigation/navigationRef';
 
 // ================= STATE =================
 const initialState = {
@@ -40,6 +43,9 @@ const initialState = {
   unreadCount: 0,
   total: 0,
   isLoading: false,
+  isLoadingMore: false,
+  hasMore: false,
+  nextCursor: null,
 };
 
 // ================= REDUCER =================
@@ -51,14 +57,34 @@ function reducer(state, action) {
         notifications: action.payload.notifications,
         unreadCount: action.payload.unreadCount,
         total: action.payload.total,
+        hasMore: Boolean(action.payload.hasMore),
+        nextCursor: action.payload.nextCursor || null,
         isLoading: false,
+        isLoadingMore: false,
       };
+
+    case 'APPEND': {
+      const existingIds = new Set(state.notifications.map((notification) => String(notification._id)));
+      const additions = action.payload.notifications.filter((notification) => !existingIds.has(String(notification._id)));
+      return {
+        ...state,
+        notifications: [...state.notifications, ...additions],
+        unreadCount: action.payload.unreadCount,
+        total: action.payload.total,
+        hasMore: Boolean(action.payload.hasMore),
+        nextCursor: action.payload.nextCursor || null,
+        isLoadingMore: false,
+      };
+    }
 
     case 'SET_LOADING':
       return {
         ...state,
         isLoading: action.payload,
       };
+
+    case 'SET_LOADING_MORE':
+      return { ...state, isLoadingMore: action.payload };
 
     default:
       return state;
@@ -139,7 +165,7 @@ export const NotificationProvider = ({ children }) => {
     dispatch({ type: 'SET_LOADING', payload: true });
 
     try {
-      const res = await getNotifications(user._id);
+      const res = await getNotifications(user._id, { limit: 30 });
       const notifications = res?.notifications || [];
 
       dispatch({
@@ -148,6 +174,8 @@ export const NotificationProvider = ({ children }) => {
           notifications,
           unreadCount: res?.unreadCount ?? notifications.filter(n => !n.read).length,
           total: res?.total ?? notifications.length,
+          hasMore: res?.hasMore,
+          nextCursor: res?.nextCursor,
         },
       });
     } catch (e) {
@@ -160,6 +188,27 @@ export const NotificationProvider = ({ children }) => {
     }
   }, [user?._id]);
 
+  const loadMoreNotifications = useCallback(async () => {
+    if (!user?._id || !state.hasMore || !state.nextCursor || state.isLoadingMore) return;
+    dispatch({ type: 'SET_LOADING_MORE', payload: true });
+    try {
+      const res = await getNotifications(user._id, { limit: 30, cursor: state.nextCursor });
+      dispatch({
+        type: 'APPEND',
+        payload: {
+          notifications: res?.notifications || [],
+          unreadCount: res?.unreadCount ?? state.unreadCount,
+          total: res?.total ?? state.total,
+          hasMore: res?.hasMore,
+          nextCursor: res?.nextCursor,
+        },
+      });
+    } catch (e) {
+      dispatch({ type: 'SET_LOADING_MORE', payload: false });
+      console.warn('loadMoreNotifications error:', e?.message || e);
+    }
+  }, [state.hasMore, state.isLoadingMore, state.nextCursor, state.total, state.unreadCount, user?._id]);
+
   const markOneAsRead = useCallback(async (notificationId) => {
     if (!notificationId) return;
     try {
@@ -170,12 +219,21 @@ export const NotificationProvider = ({ children }) => {
     }
   }, [fetchNotifications]);
 
+  const dismissNotification = useCallback(async (notificationId) => {
+    if (!notificationId) return;
+    try {
+      await deleteNotificationApi(notificationId);
+      await fetchNotifications();
+    } catch (e) {
+      console.warn('dismissNotification error:', e?.message || e);
+    }
+  }, [fetchNotifications]);
+
   const markAllRead = useCallback(async () => {
-    const unreadNotifications = (state.notifications || []).filter((notification) => !notification?.read);
-    if (!unreadNotifications.length) return;
+    if (!state.unreadCount) return;
 
     try {
-      await Promise.all(unreadNotifications.map((notification) => markNotificationAsRead(notification._id)));
+      await markAllNotificationsAsRead();
       await fetchNotifications();
     } catch (e) {
       console.warn('markAllRead error:', e?.message || e);
@@ -210,7 +268,7 @@ export const NotificationProvider = ({ children }) => {
     if (!targetSender) return;
 
     try {
-      const res = await getNotifications(user._id);
+      const res = await getNotifications(user._id, { limit: 50 });
       const notifications = res?.notifications || [];
 
       const unread = notifications.filter((n) => {
@@ -295,6 +353,7 @@ export const NotificationProvider = ({ children }) => {
   }, [isAuthenticated, user?._id, fetchNotifications]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
     const sub = addNotificationReceivedListener(async (notification) => {
       const data = notification?.request?.content?.data || {};
       const type = String(data?.type || '').toLowerCase();
@@ -318,33 +377,150 @@ export const NotificationProvider = ({ children }) => {
   }, [fetchNotifications, isMessageForActiveConversation, markConversationMessagesAsRead, notificationPrefs]);
 
   // ================= CLICK NOTIFICATION =================
-  const handleNotificationNavigation = useCallback((data) => {
+  const handleNotificationNavigation = useCallback((data, { source = 'push' } = {}) => {
     if (!data) return;
 
-    console.log('CLICK DATA:', data);
-
-    if (data?.type === 'order') {
-      navigateToMyOrders();
-      markOneAsRead(data?.notificationId);
+    const notificationType = String(data.type || data.metadata?.type || '').toLowerCase();
+    const nearbyBusinessId = normalizeEntityId(data.businessId || data.companyId || data.metadata?.businessId || data.metadata?.companyId);
+    if (notificationType === 'business_nearby' && nearbyBusinessId) {
+      const notificationId = normalizeEntityId(data.notificationId || data._id);
+      if (source === 'inbox' && notificationId) markOneAsRead(notificationId);
+      navigate('BusinessLocation', { companyId: nearbyBusinessId });
+      if (notificationId) recordNotificationInteraction(notificationId, 'opened', { source: source === 'inbox' ? 'center' : 'push' }).catch(() => {});
       return;
     }
 
-    if (data?.type === 'appointment' && data?.appointmentId) {
-      navigateToAppointmentDetails(data.appointmentId);
-      markOneAsRead(data?.notificationId);
+    if (data.localPreview) {
+      navigate('NotificationDetail', { notification: data });
       return;
     }
 
-    if (data?.type === 'message') {
-      navigateToMessages(data?.companyId, {
-        selectedUserId: data?.senderId,
-        selectedUserName: data?.senderName,
+    const notificationId = normalizeEntityId(data.notificationId || data._id);
+    const interactionSource = source === 'push' ? 'push' : source === 'deep_link' ? 'deep_link' : 'center';
+    if (notificationId) {
+      recordNotificationInteraction(notificationId, 'opened', { source: interactionSource }).catch(() => {});
+    }
+
+    if (notificationType === 'announcement' || data.metadata?.campaignId) {
+      if (notificationId) markOneAsRead(notificationId);
+      navigate('NotificationDetail', { notification: data });
+      return;
+    }
+
+    const rawTargetType = String(data.targetType || '').toUpperCase();
+    const supportTicketId = normalizeEntityId(data.targetId || data.supportTicketId || data.metadata?.supportTicketId);
+    const isSupportNotification = rawTargetType === 'SUPPORT' || notificationType === 'support_reply' || Boolean(supportTicketId);
+    if (isSupportNotification) {
+      if (source === 'inbox' && notificationId) markOneAsRead(notificationId);
+      navigate('SupportCenter', {
+        ...(supportTicketId ? { ticketId: supportTicketId } : {}),
+        audience: data.metadata?.requesterType === 'professional' ? 'professional' : 'client',
       });
-      markOneAsRead(data?.notificationId);
+      return;
     }
-  }, [markOneAsRead]);
+
+    if (source === 'inbox') {
+      if (notificationId) markOneAsRead(notificationId);
+      navigate('NotificationDetail', { notification: data });
+      return;
+    }
+    const eventType = String(data.metadata?.eventType || data.eventType || '').toUpperCase();
+    const publicEventId = normalizeEntityId(
+      data.metadata?.publicEventId
+      || data.metadata?.eventId
+      || data.publicEventId
+      || (['BUSINESS_EVENT_CREATED', 'BUSINESS_EVENT_CANCELLED'].includes(eventType) ? data.targetId : '')
+    );
+    const isBusinessEvent = ['BUSINESS_EVENT_CREATED', 'BUSINESS_EVENT_CANCELLED'].includes(eventType)
+      || rawTargetType === 'BUSINESS_EVENT';
+    const targetType = isBusinessEvent && publicEventId ? 'BUSINESS_EVENT' : rawTargetType;
+    const targetId = normalizeEntityId(data.targetId);
+    const businessId = normalizeEntityId(data.businessId || data.companyId);
+    const type = String(data.type || '').toLowerCase();
+    const resolvedTargetId = targetType === 'BUSINESS_EVENT' ? targetId || publicEventId : targetId;
+    let destinationRequested = false;
+
+    if (type === 'business_nearby' && businessId) {
+      navigate('BusinessLocation', { companyId: businessId });
+      destinationRequested = true;
+    } else if (type === 'job_application' && businessId && normalizeEntityId(data.metadata?.listingId || data.listingId)) {
+      navigate('JobApplications', { companyId: businessId, listingId: normalizeEntityId(data.metadata?.listingId || data.listingId) });
+      destinationRequested = true;
+    } else if (targetType === 'BUSINESS' && targetId) {
+      navigateToCompany(targetId);
+      destinationRequested = true;
+    } else if (targetType === 'BUSINESS_EVENT' && resolvedTargetId) {
+      navigate('BusinessEventDetail', {
+        eventId: resolvedTargetId,
+        targetId: resolvedTargetId,
+        businessId,
+        notificationId,
+        companyName: data.senderName || data.metadata?.senderName || '',
+        senderName: data.senderName || data.metadata?.senderName || '',
+        language: String(data.metadata?.language || data.language || '').startsWith('fr') ? 'fr' : 'en',
+        title: data.metadata?.eventTitle || data.eventTitle || data.title || '',
+        eventTitle: data.metadata?.eventTitle || data.eventTitle || data.title || '',
+        message: data.message || '',
+        description: data.description || data.metadata?.description || '',
+        venue: data.metadata?.eventVenue || data.eventVenue || '',
+        eventVenue: data.metadata?.eventVenue || data.eventVenue || '',
+        imageUrl: data.imageUrl || data.metadata?.imageUrl || '',
+        eventStartsAt: data.metadata?.eventStartsAt || data.eventStartsAt || null,
+        eventEndsAt: data.metadata?.eventEndsAt || data.eventEndsAt || null,
+      });
+      destinationRequested = true;
+    } else if (targetType === 'PRODUCT' && targetId && businessId) {
+      navigateToCompany(businessId, { targetType, targetId, notificationId });
+      destinationRequested = true;
+    } else if (targetType === 'PROMOTION' && businessId) {
+      navigate('PromotionDetail', { promotionId: targetId, notificationId });
+      destinationRequested = true;
+    } else if (targetType === 'APPOINTMENT' && targetId) {
+      navigateToAppointmentDetails(targetId);
+      destinationRequested = true;
+    } else if (targetType === 'ORDER') {
+      navigateToMyOrders();
+      destinationRequested = true;
+    } else if (targetType === 'CONVERSATION') {
+      navigateToMessages(businessId, {
+        selectedUserId: targetId || normalizeEntityId(data.senderId),
+        selectedUserName: data.senderName,
+      });
+      destinationRequested = true;
+    } else if (targetType === 'DISCOVERY') {
+      navigate('AllCompanies');
+      destinationRequested = true;
+    } else if (type === 'order') {
+      navigateToMyOrders();
+      destinationRequested = true;
+    } else if (type === 'business_created') {
+      const businessIds = Array.isArray(data.businessIds) ? data.businessIds.filter(Boolean) : [];
+      const singleBusinessId = businessId || (businessIds.length === 1 ? businessIds[0] : null);
+      if (singleBusinessId) navigateToCompany(singleBusinessId);
+      else navigate('AllCompanies');
+      destinationRequested = true;
+    } else if (type === 'appointment' && normalizeEntityId(data.appointmentId)) {
+      navigateToAppointmentDetails(normalizeEntityId(data.appointmentId));
+      destinationRequested = true;
+    } else if (type === 'message') {
+      navigateToMessages(businessId, {
+        selectedUserId: normalizeEntityId(data.senderId),
+        selectedUserName: data.senderName,
+      });
+      destinationRequested = true;
+    } else if (businessId) {
+      navigateToCompany(businessId);
+      destinationRequested = true;
+    }
+
+    if (notificationId && destinationRequested) {
+      recordNotificationInteraction(notificationId, 'destination_requested', { source: interactionSource }).catch(() => {});
+    }
+    if (notificationId) markOneAsRead(notificationId);
+  }, [markOneAsRead, normalizeEntityId]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
     let isMounted = true;
 
     const hydrateInitialResponse = async () => {
@@ -377,11 +553,14 @@ export const NotificationProvider = ({ children }) => {
       value={{
         ...state,
         fetchNotifications,
+        loadMoreNotifications,
         markOneAsRead,
+        dismissNotification,
         markAsRead: markOneAsRead,
         markAllRead,
         markMessageNotificationsBySender,
         setActiveMessageConversation,
+        handleNotificationNavigation,
       }}
     >
       {children}

@@ -1,22 +1,49 @@
 const Appointment = require('../models/Appointment');
-const Notification = require('../models/Notification');
+const Company = require('../models/company');
 const User = require('../models/User');
-const { sendExpoPushNotificationToUser } = require('../utils/expoPush');
 const { extractAllPushTokens } = require('../utils/pushTokenSelection');
+const { notificationEngine } = require('../services/notificationEngine');
+const { businessEventEngine } = require('../services/businessEventEngine');
+const { buildAppointmentCreatedEvent } = require('../services/businessEventPayloads');
 const {
   buildAppointmentCreatedTitle,
   getUserNotificationLanguage,
 } = require('../utils/notificationLocalization');
+const { normalizeAppointmentRentalDetails, normalizeAppointmentServiceSelections, priceAppointmentServiceSelections } = require('../services/appointmentSelectionService');
+const { assertOnlinePaymentReady, createPaypalOrder, createStripeCheckoutSession } = require('../services/onlinePaymentService');
 
 exports.createAppointment = async (req, res) => {
   try {
-    const { companyId, senderId, receiverId, message, date, serviceSelection } = req.body;
+    const { companyId, senderId, receiverId, message, date, serviceSelection, serviceSelections } = req.body;
 
     // ================= VALIDATION =================
     if (!companyId || !senderId || !receiverId || !message) {
       return res.status(400).json({
         error: 'companyId, senderId, receiverId, message required',
       });
+    }
+
+    let normalizedServiceSelections;
+    let rentalDetails = null;
+    let paymentMethod = String(req.body.paymentMethod || '').trim();
+    let paymentTotalMinor = 0;
+    let paymentCompany = null;
+    try {
+      normalizedServiceSelections = normalizeAppointmentServiceSelections(serviceSelections, serviceSelection);
+      rentalDetails = normalizeAppointmentRentalDetails(req.body.rentalDetails);
+      if (paymentMethod) {
+        if (!['stripe', 'paypal'].includes(paymentMethod)) {
+          return res.status(400).json({ error: 'Le mode de paiement en ligne est invalide.' });
+        }
+        paymentCompany = await Company.findById(companyId).select('services paymentAccounts');
+        if (!paymentCompany) return res.status(404).json({ error: 'Company not found' });
+        const priced = priceAppointmentServiceSelections(normalizedServiceSelections, paymentCompany.services || [], rentalDetails?.rentalDays || 1);
+        normalizedServiceSelections = priced.selections;
+        paymentTotalMinor = priced.totalMinor;
+        assertOnlinePaymentReady(paymentMethod, 'USD', paymentCompany);
+      }
+    } catch (error) {
+      return res.status(error.status || 400).json({ error: error.message });
     }
 
     // ================= USERS =================
@@ -44,77 +71,80 @@ exports.createAppointment = async (req, res) => {
       receiverId,
       message: message.trim(),
       date: date || null,
-      ...(serviceSelection ? { serviceSelection } : {}),
+      ...(req.body.marketplaceListingId ? { marketplaceListingId: req.body.marketplaceListingId } : {}),
+      ...(normalizedServiceSelections.length ? {
+        serviceSelection: normalizedServiceSelections[0],
+        serviceSelections: normalizedServiceSelections,
+      } : {}),
+      ...(rentalDetails ? { rentalDetails } : {}),
+      ...(paymentMethod ? {
+        paymentMethod,
+        paymentStatus: 'unpaid',
+        totalMinor: paymentTotalMinor,
+        currency: 'USD',
+      } : {}),
       status: 'pending',
       type: 'appointment', // 🔥 FIX IMPORTANT
     });
 
-    // ================= CREATE NOTIFICATION =================
-    const notification = await Notification.create({
-      companyId,
-      appointmentId: appointment._id,
-      senderId,
-      receiverId,
-      message: message.trim(),
-      title: sender.name,
-      type: 'appointment',
-      date: date || null,
-      read: false,
-      status: 'pending',
-    });
+    let checkoutUrl = '';
+    if (paymentMethod) {
+      try {
+        const checkout = paymentMethod === 'stripe'
+          ? await createStripeCheckoutSession(appointment, paymentCompany)
+          : await createPaypalOrder(appointment, paymentCompany);
+        if (paymentMethod === 'stripe') {
+          appointment.stripeCheckoutSessionId = checkout.stripeCheckoutSessionId;
+          appointment.stripePaymentIntentId = checkout.stripePaymentIntentId;
+        } else {
+          appointment.paypalOrderId = checkout.paypalOrderId;
+        }
+        checkoutUrl = checkout.url;
+        await appointment.save();
+      } catch (error) {
+        await Appointment.deleteOne({ _id: appointment._id });
+        return res.status(error.status || 502).json({ error: error.message || 'Impossible de préparer le paiement.' });
+      }
+    }
 
-    
-console.log("📦 Appointment created:", appointment._id);
+    try {
+      await businessEventEngine.publish(buildAppointmentCreatedEvent(appointment));
+    } catch (eventError) {
+      console.error('APPOINTMENT_CREATED event persistence failed:', eventError?.message || eventError);
+    }
 
-
-    // ================= PUSH NOTIFICATION =================
-    const receiverTokens = extractAllPushTokens(receiver);
-    let notificationStatus = 'failed';
-    let successCount = 0;
-
-    const pushResult = await sendExpoPushNotificationToUser(receiver, {
-      title: `📅 ${buildAppointmentCreatedTitle(getUserNotificationLanguage(receiver))}`,
-      body: message,
-      data: {
+    try {
+      await notificationEngine.notify({
+      receiver,
+      notification: {
+        companyId,
+        appointmentId: appointment._id,
+        senderId,
+        message: message.trim(),
+        title: sender.name,
         type: 'appointment',
+        date: date || null,
+        read: false,
+        status: 'pending',
+        idempotencyKey: `appointment:${appointment._id}:created`,
+      },
+      push: { title: `📅 ${buildAppointmentCreatedTitle(getUserNotificationLanguage(receiver))}`, body: message },
+      data: {
         appointmentId: appointment._id.toString(),
-        notificationId: notification._id.toString(),
         senderId: String(sender._id),
         receiverId: String(receiver._id),
       },
-    }, {
-      tokens: receiverTokens,
-    });
-
-    successCount = pushResult.successCount || 0;
-    if (pushResult.queuedForDigest) {
-      notificationStatus = 'pending';
-      console.log('[PUSH] Appointment notification queued for digest delivery');
-    } else if (successCount > 0) {
-      notificationStatus = 'sent';
-      console.log(`[PUSH] Successfully sent appointment notification to ${successCount}/${receiverTokens.length} tokens`);
-    } else {
-      console.log(`[PUSH] Failed to send appointment notification: ${pushResult.error || 'unknown error'}`);
+      pushOptions: { tokens: extractAllPushTokens(receiver) },
+      legacyDeliveryStatus: true,
+      });
+    } catch (notificationError) {
+      console.error('Appointment notification failed:', notificationError?.message || notificationError);
     }
-
-    // Update notification status after send attempt
-    await Notification.findByIdAndUpdate(
-      notification._id,
-      {
-        status: notificationStatus,
-        deliveryState: pushResult.queuedForDigest
-          ? 'digest_queued'
-          : notificationStatus === 'sent'
-            ? 'sent'
-            : 'failed',
-        ...(pushResult?.error ? { errorMessage: pushResult.error } : {}),
-      },
-      { new: true }
-    );
 
     return res.status(201).json({
       success: true,
       appointment,
+      ...(checkoutUrl ? { checkoutUrl } : {}),
     });
 
   } catch (error) {

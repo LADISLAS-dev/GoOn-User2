@@ -50,7 +50,7 @@ export default function MyOrdersScreen() {
         pickup: 'Retrait', delivery: 'Livraison', deliveryAddress: 'Adresse', deliveryFee: 'Frais de livraison',
         readyPickup: 'Ta commande est prête au retrait.', readyDelivery: 'Ta commande est en cours de livraison.',
         retailReadyStatus: 'En livraison', retailPickupStatus: 'Prête au retrait', retailFulfilled: 'Remise',
-        total: 'Total', payment: 'Paiement', paid: 'Payée', unpaid: 'À payer au restaurant', authorized: 'Autorisée',
+        total: 'Total', discount: 'Remise', coupon: 'Code', loyalty: 'Fidélité', pointsUsed: 'points utilisés', payment: 'Paiement', paid: 'Payée', unpaid: 'À payer au restaurant', authorized: 'Autorisée',
         retailUnpaid: 'Paiement en attente',
         invoice: 'Voir ma facture', invoiceError: 'Impossible de générer la facture.',
         invoiceServerOutdated: 'Facture indisponible : le serveur doit être redémarré avec la dernière version.',
@@ -64,7 +64,7 @@ export default function MyOrdersScreen() {
         pickup: 'Pickup', delivery: 'Delivery', deliveryAddress: 'Address', deliveryFee: 'Delivery fee',
         readyPickup: 'Your order is ready for pickup.', readyDelivery: 'Your order is out for delivery.',
         retailReadyStatus: 'Out for delivery', retailPickupStatus: 'Ready for pickup', retailFulfilled: 'Handed over',
-        total: 'Total', payment: 'Payment', paid: 'Paid', unpaid: 'Pay at the restaurant', authorized: 'Authorized',
+        total: 'Total', discount: 'Discount', coupon: 'Code', loyalty: 'Loyalty', pointsUsed: 'points used', payment: 'Payment', paid: 'Paid', unpaid: 'Pay at the restaurant', authorized: 'Authorized',
         retailUnpaid: 'Payment pending',
         invoice: 'View my invoice', invoiceError: 'Unable to generate the invoice.',
         invoiceServerOutdated: 'Invoice unavailable: the server must be restarted with the latest version.',
@@ -174,6 +174,7 @@ export default function MyOrdersScreen() {
                 <Text style={styles.lineName} numberOfLines={1}>{line.quantity} × {line.productName}</Text>
                 <Text style={styles.lineTotal}>{formatMoney(line.lineTotalMinor, item.currency, locale)}</Text>
               </View>
+              {line.size || line.color ? <Text style={styles.note}>{[line.size && `${isFrench ? 'Taille' : 'Size'}: ${line.size}`, line.color && `${isFrench ? 'Couleur' : 'Color'}: ${line.color}`].filter(Boolean).join(' · ')}</Text> : null}
               {line.note ? <Text style={styles.note} numberOfLines={2}>{line.note}</Text> : null}
             </View>
           ))}
@@ -183,6 +184,8 @@ export default function MyOrdersScreen() {
           <Text style={styles.muted}>{copy.payment}: {paymentLabel}</Text>
           <Text style={styles.total}>{copy.total} {formatMoney(item.totalMinor, item.currency, locale)}</Text>
         </View>
+        {item.discountMinor > 0 ? <Text style={styles.muted}>{copy.discount}: −{formatMoney(item.discountMinor, item.currency, locale)}{item.promotionCode ? ` · ${copy.coupon} ${item.promotionCode}` : ''}</Text> : null}
+        {item.loyaltyDiscountMinor > 0 ? <Text style={styles.muted}>{copy.loyalty}: −{formatMoney(item.loyaltyDiscountMinor, item.currency, locale)}{item.loyaltyPointsRedeemed > 0 ? ` · ${item.loyaltyPointsRedeemed} ${copy.pointsUsed}` : ''}</Text> : null}
         {item.estimatedMinutes > 0 && ['draft', 'confirmed'].includes(item.status) ? (
           <Text style={styles.muted}>{copy.eta}: {item.estimatedMinutes} {copy.minutes}</Text>
         ) : null}

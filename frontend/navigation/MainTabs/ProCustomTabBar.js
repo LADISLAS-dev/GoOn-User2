@@ -8,10 +8,30 @@ import { useUser } from "../../context/UserContext";
 import AuthPromptModal from "../../components/AuthPromptModal";
 
 const PURPLE = "#7C3AED";
+const PRIMARY_TABS = ['CompanyHome', 'MarketplaceListings', 'Booking', 'Messages', 'About'];
+
+export function orderProfessionalTabs(routes, moduleConfigs) {
+  const navigationOrder = new Map(
+    (moduleConfigs || []).map((module, index) => [module.screen, index])
+  );
+  return [...routes].sort((left, right) => {
+    const leftPrimary = PRIMARY_TABS.indexOf(left.name);
+    const rightPrimary = PRIMARY_TABS.indexOf(right.name);
+    if (leftPrimary !== -1 || rightPrimary !== -1) {
+      if (leftPrimary === -1) return 1;
+      if (rightPrimary === -1) return -1;
+      return leftPrimary - rightPrimary;
+    }
+    const leftOrder = navigationOrder.get(left.name) ?? Number.MAX_SAFE_INTEGER;
+    const rightOrder = navigationOrder.get(right.name) ?? Number.MAX_SAFE_INTEGER;
+    return leftOrder - rightOrder;
+  });
+}
 
 const TAB_CONFIG = {
   Home:     { icon: "🏠", label: "Home"     },
   CompanyHome: { icon: "🏢", label: "My company" },
+  MarketplaceListings: { icon: "📋", label: "Classifieds" },
   Booking:  { icon: "📅", label: "Booking"  },
   Messages: { icon: "💬", label: "Messages" },
   Analytics: { icon: "📊", label: "Analytics" },
@@ -22,6 +42,7 @@ const TAB_CONFIG = {
   Procurement: { icon: "🧾", label: "Purchasing" },
   Invoices: { icon: "📄", label: "Invoices" },
   SalesOrders: { icon: "🛍️", label: "Sales" },
+  BusinessEvents: { icon: "🎉", label: "Events" },
   About:    { icon: "👤", label: "About"    },
 };
 
@@ -71,25 +92,27 @@ export default function CustomTabBar({
     return String(n?.status || "").toLowerCase() === "pending";
   }).length;
 
+  const orderedRoutes = orderProfessionalTabs(state.routes, moduleConfigs);
+
   return (
     <>
-    <View style={[styles.wrapper, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+    <View style={[styles.wrapper, { paddingBottom: Math.max(insets.bottom, 6) }]}>
       <View style={styles.bar}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.tabsContent}
         >
-        {state.routes.map((route, index) => {
-          const isFocused = state.index === index;
+        {orderedRoutes.map((route) => {
+          const isFocused = state.routes[state.index]?.key === route.key;
           const baseCfg = TAB_CONFIG[route.name] || { icon: "●", label: route.name };
           const moduleConfig = moduleConfigs?.find(
             (module) => module.screen === route.name && module.enabled !== false
           );
           const cfg = {
             ...baseCfg,
-            icon: moduleConfig?.icon || baseCfg.icon,
-            label: moduleConfig?.labels?.[activeLanguage] ||
+            icon: route.name === 'MarketplaceListings' ? baseCfg.icon : moduleConfig?.icon || baseCfg.icon,
+            label: route.name === 'MarketplaceListings' ? (activeLanguage === 'fr' ? 'Annonces' : 'Classifieds') : moduleConfig?.navigationLabel || moduleConfig?.labels?.[activeLanguage] ||
               (route.name === "Home"
                 ? t('tabHome')
                 : route.name === "CompanyHome"
@@ -132,7 +155,7 @@ export default function CustomTabBar({
 
               if (companyId) {
                 navigation.navigate("CompanyHome", {
-                  screen: isRestaurantCompany ? "RestaurantDashboard" : isBeautyCompany ? "BeautyDashboard" : "CompanyOverview",
+                  screen: isRestaurantCompany ? "RestaurantDashboard" : isBeautyCompany ? "BeautyDashboard" : "BusinessDashboard",
                   params: {
                     companyId,
                     ...(currentUserId ? { currentUserId } : {}),
@@ -176,6 +199,8 @@ export default function CustomTabBar({
               onPress={onPress}
               style={styles.iconBtn}
               activeOpacity={0.6}
+              accessibilityRole="button"
+              accessibilityLabel={cfg.label}
             >
               {route.name === "Messages" && messageUnreadCount > 0 ? (
                 <View style={styles.badge}>
@@ -247,7 +272,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     gap: 7,
   },
-  activeIcon:  { fontSize: 16 },
+  activeIcon: { fontSize: 16 },
   activeLabel: { color: "#fff", fontSize: 14, fontWeight: "600" },
   iconBtn:     { flexShrink: 0, padding: 6, alignItems: "center", justifyContent: "center" },
   badge: {
@@ -270,4 +295,5 @@ const styles = StyleSheet.create({
     lineHeight: 12,
   },
   inactiveIcon: { fontSize: 22, opacity: 0.5 },
+  inactiveLabel: { color: '#FFFFFF', fontSize: 10, fontWeight: '600' },
 });

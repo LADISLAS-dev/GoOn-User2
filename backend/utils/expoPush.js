@@ -31,14 +31,24 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
   allowMessages: true,
   allowBookings: true,
   allowGeneral: true,
+  allowNewProducts: true,
+  allowPromotions: true,
+  allowNewServices: true,
+  allowAddressChanges: true,
+  allowBusinessHours: true,
+  allowReviewResponses: true,
+  allowBusinessEvents: true,
+  allowBusinessPhotos: true,
+  allowDeliveryUpdates: true,
   digestEnabled: false,
   digestIntervalHours: 4,
 };
 
 const resolveNotificationPreferences = (user = {}) => {
-  const raw = user?.notificationPreferences && typeof user.notificationPreferences === 'object'
+  const stored = user?.notificationPreferences && typeof user.notificationPreferences === 'object'
     ? user.notificationPreferences
     : {};
+  const raw = typeof stored.toObject === 'function' ? stored.toObject() : stored;
 
   return {
     ...DEFAULT_NOTIFICATION_PREFERENCES,
@@ -55,6 +65,33 @@ const isTypeAllowedByPreferences = (preferences, type) => {
   if (normalizedType === 'appointment' || normalizedType === 'booking') {
     return Boolean(preferences.allowBookings);
   }
+  if (normalizedType === 'product_created' || normalizedType === 'product_restocked') {
+    return Boolean(preferences.allowGeneral && preferences.allowNewProducts);
+  }
+  if (normalizedType === 'promotion_created' || normalizedType === 'business_promotion_created') {
+    return Boolean(preferences.allowGeneral && preferences.allowPromotions);
+  }
+  if (normalizedType === 'service_created' || normalizedType === 'business_service_created') {
+    return Boolean(preferences.allowGeneral && preferences.allowNewServices);
+  }
+  if (normalizedType === 'business_location_changed') {
+    return Boolean(preferences.allowGeneral && preferences.allowAddressChanges);
+  }
+  if (normalizedType === 'business_hours_changed') {
+    return Boolean(preferences.allowGeneral && preferences.allowBusinessHours);
+  }
+  if (normalizedType === 'review_responded') {
+    return Boolean(preferences.allowGeneral && preferences.allowReviewResponses);
+  }
+  if (normalizedType === 'business_event_created') {
+    return Boolean(preferences.allowGeneral && preferences.allowBusinessEvents);
+  }
+  if (normalizedType === 'business_media_updated') {
+    return Boolean(preferences.allowGeneral && preferences.allowBusinessPhotos);
+  }
+  if (normalizedType === 'delivery_enabled') {
+    return Boolean(preferences.allowGeneral && preferences.allowDeliveryUpdates);
+  }
 
   return Boolean(preferences.allowGeneral);
 };
@@ -67,15 +104,14 @@ const removeStaleToken = async (token) => {
   try {
     const User = require('../models/User');
     await User.updateMany(
-      {
-        $or: [{ expoPushToken: token }, { expoPushTokens: token }],
-      },
-      {
-        $unset: { expoPushToken: '' },
-        $pull: { expoPushTokens: token, expoPushRegistrations: { token } },
-      }
+      { expoPushToken: token },
+      { $unset: { expoPushToken: '' } }
     );
-    logger.warn(`[EXPO] Stale token removed from DB: ${token.substring(0, 30)}...`);
+    await User.updateMany(
+      { $or: [{ expoPushTokens: token }, { 'expoPushRegistrations.token': token }] },
+      { $pull: { expoPushTokens: token, expoPushRegistrations: { token } } }
+    );
+    logger.warn('[EXPO] Stale token removed from DB');
   } catch (e) {
     logger.warn(`[EXPO] Failed to remove stale token: ${e.message}`);
   }
@@ -92,8 +128,7 @@ const removeStaleToken = async (token) => {
  */
 const sendExpoPushNotification = async ({ to, title, body, data = {} }) => {
   if (!isValidExpoPushToken(to)) {
-    console.log('[EXPO] Invalid token:', to);
-    logger.warn(`Invalid Expo push token: ${to}`);
+    logger.warn('Invalid or missing Expo push token');
     return { success: false, error: 'Invalid or missing Expo push token' };
   }
 
@@ -154,18 +189,9 @@ const sendExpoPushNotification = async ({ to, title, body, data = {} }) => {
   };
 
   try {
-    console.log('[EXPO] Sending push to token:', to.substring(0, 30) + '...');
-    logger.info(`Sending push notification to token: ${to.substring(0, 30)}...`);
+    logger.info('Sending push notification to Expo');
 
-    let response;
-    try {
-      response = await attemptSend();
-    } catch (firstError) {
-      // One automatic retry after a brief delay on network/timeout errors.
-      console.log('[EXPO] First attempt failed, retrying once...', firstError.message);
-      await new Promise((r) => setTimeout(r, 1500));
-      response = await attemptSend();
-    }
+    const response = await attemptSend();
 
     console.log('[EXPO] Response status:', response.status);
 
@@ -173,7 +199,7 @@ const sendExpoPushNotification = async ({ to, title, body, data = {} }) => {
       const errText = await response.text();
       console.log('[EXPO] HTTP error response:', errText);
       logger.error(`Expo API HTTP error ${response.status}: ${errText}`);
-      return { success: false, error: `Expo API error: ${response.status}` };
+      return { success: false, error: `Expo API error: ${response.status}`, uncertain: response.status >= 500 };
     }
 
     const result = await response.json();
@@ -232,10 +258,10 @@ const sendExpoPushNotification = async ({ to, title, body, data = {} }) => {
     console.log('[EXPO] Exception:', error.message);
     if (error.type === 'request-timeout') {
       logger.error('Push notification request timed out');
-      return { success: false, error: 'Request timeout reaching Expo push server' };
+      return { success: false, error: 'Request timeout reaching Expo push server', uncertain: true };
     }
     logger.error(`sendExpoPushNotification exception: ${error.message}`);
-    return { success: false, error: error.message };
+    return { success: false, error: error.message, uncertain: true };
   }
 };
 
@@ -305,7 +331,7 @@ const sendExpoPushNotificationToUser = async (user, payload = {}, options = {}) 
 
   const notificationId = payload?.data?.notificationId ? String(payload.data.notificationId) : null;
   if (preferences.digestEnabled && !forceImmediate) {
-    if (notificationId) {
+    if (notificationId && options.manageDigestState !== false) {
       try {
         const Notification = require('../models/Notification');
         await Notification.findByIdAndUpdate(notificationId, {
@@ -343,6 +369,8 @@ module.exports = {
   sendExpoPushNotification,
   sendExpoPushNotifications,
   sendExpoPushNotificationToUser,
+  resolveNotificationPreferences,
+  isTypeAllowedByPreferences,
   isValidExpoPushToken,
   normalizePushTokens,
 };

@@ -932,6 +932,18 @@ export const UserProvider = ({ children }) => {
     return { success: true };
   }, [clearLocalSession]);
 
+  const resyncPushToken = useCallback(async () => {
+    if (!user?._id) return { success: false, reason: 'missing-user' };
+    const pushToken = await registerForPushNotifications();
+    if (!pushToken) return { success: false, reason: 'missing-token' };
+
+    await syncPushTokenSafely(user._id, pushToken, 'manual resync');
+    const readiness = await refreshPushReadiness();
+    setUser((current) => current ? normalizeUserForClient({ ...current, expoPushToken: pushToken }) : current);
+    await AsyncStorage.setItem('user', JSON.stringify(normalizeUserForClient({ ...user, expoPushToken: pushToken })));
+    return { success: readiness?.ready === true, token: pushToken, readiness };
+  }, [user, syncPushTokenSafely, refreshPushReadiness]);
+
   return (
     <UserContext.Provider
       value={{
@@ -950,6 +962,7 @@ export const UserProvider = ({ children }) => {
         refreshUserProfile,
         refreshPushReadiness,
         ensurePushReadyOrAlert,
+        resyncPushToken,
       }}
     >
       {children}

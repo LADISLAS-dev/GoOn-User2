@@ -42,13 +42,13 @@ async function toDataUri(uri) {
 const LABELS = {
   fr: {
     invoice: 'Facture', number: 'N\u00b0', date: 'Date', customer: 'Client', order: 'Commande', table: 'Table', takeaway: '\u00c0 emporter', dineIn: 'Sur place',
-    description: 'Article', quantity: 'Qt\u00e9', unitPrice: 'Prix unitaire', total: 'Total', subtotal: 'Sous-total', tip: 'Pourboire',
+    description: 'Article', quantity: 'Qt\u00e9', unitPrice: 'Prix unitaire', total: 'Total', subtotal: 'Sous-total', discount: 'Remise', coupon: 'Code', loyalty: 'Fid\u00e9lit\u00e9', tip: 'Pourboire',
     payment: 'Paiement', paid: 'Pay\u00e9e', unpaid: '\u00c0 r\u00e9gler au restaurant', authorized: 'Autoris\u00e9e', paidAmount: 'D\u00e9j\u00e0 pay\u00e9', balance: 'Reste \u00e0 payer',
     thanks: 'Merci pour ta commande !', poweredBy: 'Facture \u00e9mise via l\u2019application GoOn', note: 'Note',
   },
   en: {
     invoice: 'Invoice', number: 'No.', date: 'Date', customer: 'Customer', order: 'Order', table: 'Table', takeaway: 'Take away', dineIn: 'Eat in',
-    description: 'Item', quantity: 'Qty', unitPrice: 'Unit price', total: 'Total', subtotal: 'Subtotal', tip: 'Tip',
+    description: 'Item', quantity: 'Qty', unitPrice: 'Unit price', total: 'Total', subtotal: 'Subtotal', discount: 'Discount', coupon: 'Code', loyalty: 'Loyalty points', tip: 'Tip',
     payment: 'Payment', paid: 'Paid', unpaid: 'Pay at the restaurant', authorized: 'Authorized', paidAmount: 'Already paid', balance: 'Balance due',
     thanks: 'Thank you for your order!', poweredBy: 'Invoice issued through the GoOn app', note: 'Note',
   },
@@ -110,6 +110,8 @@ export async function buildReceiptHtml(receipt, language = 'en') {
     <table><thead><tr><th>${escapeHtml(t.description)}</th><th class="num">${escapeHtml(t.quantity)}</th><th class="num">${escapeHtml(t.unitPrice)}</th><th class="num">${escapeHtml(t.total)}</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="totals">
       <div class="row"><span>${escapeHtml(t.subtotal)}</span><span>${money(order.subtotalMinor)}</span></div>
+      ${order.discountMinor ? `<div class="row"><span>${escapeHtml(t.discount)}${order.promotionCode ? ` · ${escapeHtml(t.coupon)} ${escapeHtml(order.promotionCode)}` : ''}</span><span>−${money(order.discountMinor)}</span></div>` : ''}
+      ${order.loyaltyDiscountMinor ? `<div class="row"><span>${escapeHtml(t.loyalty)}${order.loyaltyPointsRedeemed ? ` · ${order.loyaltyPointsRedeemed}` : ''}</span><span>−${money(order.loyaltyDiscountMinor)}</span></div>` : ''}
       ${order.tipMinor ? `<div class="row"><span>${escapeHtml(t.tip)}</span><span>${money(order.tipMinor)}</span></div>` : ''}
       <div class="row grand"><span>${escapeHtml(t.total)}</span><span>${money(order.totalMinor)}</span></div>
       <div class="row"><span>${escapeHtml(t.payment)}</span><span>${escapeHtml(paymentLabel)}</span></div>

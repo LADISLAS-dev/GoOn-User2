@@ -60,6 +60,7 @@ const { registerNotificationActionAttributionConsumer } = require('./services/no
 const { syncBusinessModuleCatalog } = require('./services/businessModuleService');
 const { syncPermissionCatalog } = require('./services/rbacService');
 const { syncBusinessTypeCatalog } = require('./services/businessTypeService');
+const { startAdminCommunicationWorker } = require('./services/adminCommunicationService');
 
 const app = express();
 
@@ -79,6 +80,7 @@ app.use('/users', userRoutes);
 app.use('/notifications', notificationRoutes);
 app.use('/business-activity', businessActivityRoutes);
 app.use('/business-events', businessPublicEventRoutes);
+app.use('/admin/support', require('./routes/adminSupportRoutes'));
 app.use('/appointments', appointmentRoutes);
 app.use('/companies', companyRoutes);
 app.use('/messages', messageRoutes);
@@ -91,6 +93,7 @@ app.use('/business-types', businessTypeRoutes);
 app.use('/admin', adminRoutes);
 app.use('/products', productRoutes);
 app.use('/marketplace', marketplaceRoutes);
+app.use('/support', require('./routes/supportRoutes'));
 app.use('/recommendations', recommendationRoutes);
 app.use('/tasks', taskRoutes);
 app.use('/workflows', workflowRoutes);
@@ -155,6 +158,7 @@ const startServer = async () => {
   }
   startAppointmentReminderService();
   startNotificationDigestService();
+  startAdminCommunicationWorker();
 
   const server = app.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);

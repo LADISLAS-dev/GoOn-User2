@@ -11,22 +11,22 @@ const router = express.Router();
 const PLANS = {
   starter: {
     key: 'starter',
-    monthlyMinor: 1599,
-    yearlyMinor: 15990,
+    monthlyMinor: 999,
+    yearlyMinor: 9990,
     currency: 'USD',
     trialDays: 3,
   },
   growth: {
     key: 'growth',
-    monthlyMinor: 2999,
-    yearlyMinor: 29990,
+    monthlyMinor: 1999,
+    yearlyMinor: 19990,
     currency: 'USD',
     trialDays: 3,
   },
   business: {
     key: 'business',
-    monthlyMinor: 5999,
-    yearlyMinor: 59990,
+    monthlyMinor: 3999,
+    yearlyMinor: 39990,
     currency: 'USD',
     trialDays: 3,
   },
@@ -65,19 +65,19 @@ router.get('/plans', (req, res) => {
           key: 'starter',
           monthlyMinor: PLANS.starter.monthlyMinor,
           yearlyMinor: PLANS.starter.yearlyMinor,
-          features: ['profile', 'services', 'appointments', 'messages', 'marketplace_listings'],
+          features: ['create_business', 'profile', 'services', 'appointments', 'messages', 'marketplace_listings'],
         },
         {
           key: 'growth',
           monthlyMinor: PLANS.growth.monthlyMinor,
           yearlyMinor: PLANS.growth.yearlyMinor,
-          features: ['profile', 'services', 'appointments', 'messages', 'marketplace_listings', 'products_stock', 'promotions', 'customers', 'analytics'],
+          features: ['create_business', 'profile', 'services', 'appointments', 'messages', 'marketplace_listings', 'products_stock', 'promotions', 'customers', 'analytics'],
         },
         {
           key: 'business',
           monthlyMinor: PLANS.business.monthlyMinor,
           yearlyMinor: PLANS.business.yearlyMinor,
-          features: ['profile', 'services', 'appointments', 'messages', 'marketplace_listings', 'products_stock', 'promotions', 'customers', 'analytics', 'team', 'workflows', 'documents', 'sales_orders', 'procurement', 'invoices', 'priority_support'],
+          features: ['create_business', 'profile', 'services', 'appointments', 'messages', 'marketplace_listings', 'products_stock', 'promotions', 'customers', 'analytics', 'team', 'workflows', 'documents', 'sales_orders', 'procurement', 'invoices', 'priority_support'],
         },
       ],
     },
@@ -85,6 +85,8 @@ router.get('/plans', (req, res) => {
 });
 
 router.use(authMiddleware);
+
+const AccountSubscription = require('../models/AccountSubscription');
 
 async function resolveOwner(req, res, companyId) {
   if (!mongoose.Types.ObjectId.isValid(companyId)) {
@@ -105,8 +107,17 @@ async function resolveOwner(req, res, companyId) {
 
 router.get('/company/:companyId', async (req, res) => {
   try {
-    const access = await resolveOwner(req, res, req.params.companyId);
-    if (!access) return;
+    if (!mongoose.Types.ObjectId.isValid(req.params.companyId)) {
+      return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    }
+    const access = await resolveCompanyAccess({
+      firebaseUid: req.user.uid,
+      companyId: req.params.companyId,
+      permission: 'modules:read',
+    });
+    if (access.error) {
+      return res.status(access.error.status).json({ error: access.error.message });
+    }
     const subscription = await CompanySubscription.findOne({ companyId: access.company._id }).lean();
     return res.json({ success: true, data: publicSubscription(subscription) });
   } catch (error) {
@@ -225,6 +236,138 @@ router.post('/company/:companyId/resume', async (req, res) => {
   }
 });
 
+router.get('/account/me', async (req, res) => {
+  try {
+    const user = await User.findOne({ firebaseUid: req.user.uid }).select('_id');
+    if (!user) return res.status(404).json({ error: 'Utilisateur introuvable.' });
+
+    const subscription = await AccountSubscription.findOne({ userId: user._id }).lean();
+    return res.json({ success: true, data: publicSubscription(subscription) });
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message || 'Impossible de charger l’abonnement.' });
+  }
+});
+
+router.post('/account/checkout', async (req, res) => {
+  try {
+    const plan = String(req.body?.plan || '').toLowerCase();
+    const billingCycle = String(req.body?.billingCycle || '').toLowerCase();
+    if (!PLANS[plan] || !['monthly', 'yearly'].includes(billingCycle)) {
+      return res.status(400).json({ error: 'Plan ou fréquence invalide.' });
+    }
+
+    const user = await User.findOne({ firebaseUid: req.user.uid }).select('+stripeCustomerId');
+    if (!user) return res.status(404).json({ error: 'Utilisateur introuvable.' });
+    const activeCompanySubscription = await CompanySubscription.findOne({
+      ownerId: user._id,
+      status: { $in: ['active', 'trialing'] },
+    }).select('_id');
+    if (activeCompanySubscription) {
+      return res.status(409).json({ error: 'Cet utilisateur possède déjà un abonnement actif.' });
+    }
+
+    const stripe = getStripe();
+    let customerId = user.stripeCustomerId || '';
+    if (!customerId) {
+      const customer = await stripe.customers.create({
+        email: user.email,
+        name: user.name,
+        metadata: { firebaseUid: req.user.uid, userId: String(user._id), accountSubscription: 'true' },
+      });
+      customerId = customer.id;
+      user.stripeCustomerId = customerId;
+      await user.save();
+    }
+
+    let subscription = await AccountSubscription.findOne({ userId: user._id });
+    if (!subscription) subscription = new AccountSubscription({ userId: user._id });
+    if (['active', 'trialing'].includes(subscription.status)) {
+      return res.status(409).json({ error: 'Cet abonnement est déjà actif.' });
+    }
+
+    const amountMinor = billingCycle === 'yearly' ? PLANS[plan].yearlyMinor : PLANS[plan].monthlyMinor;
+    const interval = billingCycle === 'yearly' ? 'year' : 'month';
+    const successUrl = String(process.env.SUBSCRIPTION_SUCCESS_URL || 'goon://SubscriptionPlan?status=success');
+    const cancelUrl = String(process.env.SUBSCRIPTION_CANCEL_URL || 'goon://SubscriptionPlan?status=cancelled');
+
+    const session = await stripe.checkout.sessions.create({
+      mode: 'subscription',
+      customer: customerId,
+      line_items: [{
+        quantity: 1,
+        price_data: {
+          currency: 'usd',
+          unit_amount: amountMinor,
+          recurring: { interval },
+          product_data: {
+            name: `GoOn ${plan === 'starter' ? 'Starter' : plan === 'growth' ? 'Growth' : 'Business'} Plan`,
+            description: billingCycle === 'yearly' ? 'GoOn Pro annual subscription' : 'GoOn Pro monthly subscription',
+          },
+        },
+      }],
+      subscription_data: subscription.trialUsedAt ? {} : { trial_period_days: 3 },
+      metadata: { userId: String(user._id), ownerId: String(user._id), accountSubscription: 'true', plan, billingCycle },
+      success_url: successUrl,
+      cancel_url: cancelUrl,
+      allow_promotion_codes: true,
+      billing_address_collection: 'auto',
+    });
+
+    subscription.plan = plan;
+    subscription.billingCycle = billingCycle;
+    subscription.status = 'incomplete';
+    subscription.stripeCustomerId = customerId;
+    subscription.stripeCheckoutSessionId = session.id;
+    await subscription.save();
+
+    return res.json({ success: true, data: { url: session.url, status: 'incomplete' } });
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message || 'Impossible de démarrer l’abonnement.' });
+  }
+});
+
+router.post('/account/cancel', async (req, res) => {
+  try {
+    const user = await User.findOne({ firebaseUid: req.user.uid }).select('_id');
+    if (!user) return res.status(404).json({ error: 'Utilisateur introuvable.' });
+
+    const subscription = await AccountSubscription.findOne({ userId: user._id }).select('+stripeSubscriptionId');
+    if (!subscription?.stripeSubscriptionId || !['active', 'trialing'].includes(subscription.status)) {
+      return res.status(409).json({ error: 'Aucun abonnement actif à annuler.' });
+    }
+
+    const stripe = getStripe();
+    await stripe.subscriptions.update(subscription.stripeSubscriptionId, { cancel_at_period_end: true });
+    subscription.cancelAtPeriodEnd = true;
+    subscription.cancelledAt = new Date();
+    await subscription.save();
+    return res.json({ success: true, data: publicSubscription(subscription) });
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message || 'Impossible d’annuler l’abonnement.' });
+  }
+});
+
+router.post('/account/resume', async (req, res) => {
+  try {
+    const user = await User.findOne({ firebaseUid: req.user.uid }).select('_id');
+    if (!user) return res.status(404).json({ error: 'Utilisateur introuvable.' });
+
+    const subscription = await AccountSubscription.findOne({ userId: user._id }).select('+stripeSubscriptionId');
+    if (!subscription?.stripeSubscriptionId || !subscription.cancelAtPeriodEnd) {
+      return res.status(409).json({ error: 'Aucun abonnement à reprendre.' });
+    }
+
+    const stripe = getStripe();
+    await stripe.subscriptions.update(subscription.stripeSubscriptionId, { cancel_at_period_end: false });
+    subscription.cancelAtPeriodEnd = false;
+    subscription.cancelledAt = null;
+    await subscription.save();
+    return res.json({ success: true, data: publicSubscription(subscription) });
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message || 'Impossible de reprendre l’abonnement.' });
+  }
+});
+
 async function handleSubscriptionWebhook(req, res) {
   const secret = process.env.STRIPE_SUBSCRIPTION_WEBHOOK_SECRET;
   if (!process.env.STRIPE_SECRET_KEY || !secret) return res.status(503).json({ error: 'Webhook abonnement Stripe non configuré.' });
@@ -241,6 +384,23 @@ async function handleSubscriptionWebhook(req, res) {
   try {
     if (event.type === 'checkout.session.completed' && resource?.mode === 'subscription') {
       const metadata = resource.metadata || {};
+      if (metadata.accountSubscription === 'true' && mongoose.Types.ObjectId.isValid(metadata.userId)) {
+        const local = await AccountSubscription.findOne({ userId: metadata.userId });
+        if (local) {
+          local.stripeCheckoutSessionId = resource.id;
+          local.stripeSubscriptionId = resource.subscription || local.stripeSubscriptionId;
+          local.stripeCustomerId = resource.customer || local.stripeCustomerId;
+          if (!local.trialUsedAt) {
+            local.trialUsedAt = new Date();
+            local.trialStartedAt = new Date();
+            local.trialEndsAt = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+            local.status = 'trialing';
+          } else {
+            local.status = 'active';
+          }
+          await local.save();
+        }
+      }
       const companyId = metadata.companyId;
       if (mongoose.Types.ObjectId.isValid(companyId)) {
         const local = await CompanySubscription.findOne({ companyId });
@@ -262,6 +422,25 @@ async function handleSubscriptionWebhook(req, res) {
     }
 
     if (event.type.startsWith('customer.subscription.') && resource?.id) {
+      const account = await AccountSubscription.findOne({ stripeSubscriptionId: resource.id });
+      if (account) {
+        const status = resource.status === 'trialing' ? 'trialing'
+          : resource.status === 'active' ? 'active'
+            : resource.status === 'past_due' ? 'past_due'
+              : resource.status === 'canceled' ? 'cancelled'
+                : resource.status === 'paused' ? 'paused' : 'incomplete';
+        account.status = status;
+        account.cancelAtPeriodEnd = Boolean(resource.cancel_at_period_end);
+        account.cancelledAt = resource.canceled_at ? new Date(resource.canceled_at * 1000) : account.cancelledAt;
+        account.currentPeriodStart = resource.current_period_start ? new Date(resource.current_period_start * 1000) : account.currentPeriodStart;
+        account.currentPeriodEnd = resource.current_period_end ? new Date(resource.current_period_end * 1000) : account.currentPeriodEnd;
+        if (status === 'trialing') {
+          account.trialUsedAt = account.trialUsedAt || new Date();
+          account.trialStartedAt = account.trialStartedAt || new Date();
+          account.trialEndsAt = resource.trial_end ? new Date(resource.trial_end * 1000) : account.trialEndsAt;
+        }
+        await account.save();
+      }
       const local = await CompanySubscription.findOne({ stripeSubscriptionId: resource.id });
       if (local) {
         const status = resource.status === 'trialing' ? 'trialing'

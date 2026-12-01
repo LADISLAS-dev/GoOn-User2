@@ -33,6 +33,7 @@ import { useLazyImagePicker } from '../hooks/useLazyImagePicker';
 import { useSmartRefresh } from '../hooks/useSmartRefresh';
 import { resolveAvatarUri } from '../utils/profileUtils';
 import { API_URL } from '../env';
+import BusinessAddressLink from '../components/BusinessAddressLink';
 
 // 🎯 Haptics helper (graceful fallback)
 const triggerHaptic = async (type = 'success') => {
@@ -267,12 +268,14 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
   company,
   distance,
   onPress,
+  onOpenLocation,
   onEdit,
   onDelete,
   index,
   isLast,
   scrollY,
   currentUser,
+  isFrench,
 }) {
   const { t } = useLanguage();
   const scaleAnim = useRef(new Animated.Value(0.95)).current;
@@ -528,12 +531,7 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
                   <Text style={styles.statText}>{reviewsCountText}</Text>
                 </View>
                 <View style={styles.statDivider} />
-                <View style={[styles.statItem, styles.locationBottomItem]}>
-                  <Text style={styles.statIcon}>📍</Text>
-                  <Text style={styles.statText} numberOfLines={1}>
-                    {locationLabel}
-                  </Text>
-                </View>
+                <BusinessAddressLink style={[styles.statItem, styles.locationBottomItem]} address={locationLabel} onPress={getCompanyAddress(company) !== 'Localisation indisponible' ? onOpenLocation : undefined} isFrench={isFrench} textStyle={styles.statText} iconColor="#FFFFFF" iconSize={12} />
               </View>
               <View style={styles.distanceBottomBadge}>
                 <Text style={styles.distanceBottomText}>
@@ -1116,12 +1114,14 @@ export default function CategoryCompaniesScreen() {
               company={item}
               distance={item.distance}
               onPress={() => handleCompanyPress(item)}
+              onOpenLocation={item?._id ? () => navigation.navigate('BusinessLocation', { companyId: String(item._id) }) : undefined}
               onEdit={openEditModal}
               onDelete={deleteCompany}
               index={index}
               isLast={index === filteredCompanies.length - 1}
               scrollY={scrollY}
               currentUser={user}
+              isFrench={activeLanguage === 'fr'}
             />
           )}
           keyExtractor={(item) => item._id || Math.random().toString()}

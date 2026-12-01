@@ -1,4 +1,14 @@
-# 📚 Documentation Index
+# GoOn Documentation Index
+
+## Canonical Architecture
+
+| Document | Purpose |
+|----------|---------|
+| **[GOON_MASTER_ARCHITECTURE.md](GOON_MASTER_ARCHITECTURE.md)** | Current system architecture, code ownership boundaries, feature workflow, security, and validation rules |
+| **[GOON_AI_ARCHITECTURE.md](GOON_AI_ARCHITECTURE.md)** | AI-specific design, grounded tools, draft workflows, and safety boundaries |
+| **[GOON_DESIGN_SYSTEM.md](GOON_DESIGN_SYSTEM.md)** | UI tokens, themes, storefront presets, accessibility, and interaction conventions |
+
+The remaining guides in this index are notification- and production-oriented references. For current application structure, follow the master architecture first.
 
 ## 🚀 Start Here
 

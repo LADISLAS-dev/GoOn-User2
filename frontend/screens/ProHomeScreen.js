@@ -24,8 +24,9 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Swipeable } from 'react-native-gesture-handler';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { Trash2 } from 'lucide-react-native';
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useNotifications } from '../context/NotificationContext';
@@ -34,11 +35,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createBanner,
   deleteBanner,
+  deleteCompany,
   deleteNotificationApi,
   getAllCompanies,
   getSuperAdminAccess,
   getBanners,
+  getMyBannerViewCounts,
+  recordBannerView,
   getMyCompany,
+  getOwnedCompanies,
   uploadBannerMedia,
   updateBanner,
 } from '../services/api';
@@ -357,6 +362,7 @@ function BannerCard({
   editLabel = 'Modifier',
   deleteLabel = 'Supprimer',
   ctaLabel = 'Decouvrir',
+  viewsLabel = 'unique signed-in visitors',
 }) {
   const shimmerX = useRef(new Animated.Value(-BANNER_CARD_WIDTH)).current;
   const inputRange = [
@@ -482,6 +488,7 @@ function BannerCard({
               {item.subtitle}
             </Text>
           )}
+          {canManage && typeof item?.viewCount === 'number' ? <Text style={styles.bannerViews}>{item.viewCount} {viewsLabel}</Text> : null}
         </View>
         {!!String(item?.price || '').trim() && (
           <View style={styles.bannerPriceBadge}>
@@ -742,8 +749,11 @@ export default function HomeScreen() {
   const [notifOnlyUnread, setNotifOnlyUnread] = useState(true);
   const [notifPreview, setNotifPreview] = useState(true);
   const [featuredCompanies, setFeaturedCompanies] = useState([]);
+  const [ownedDraftCompanies, setOwnedDraftCompanies] = useState([]);
+  const [deletingDraftId, setDeletingDraftId] = useState('');
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [bannerAds, setBannerAds] = useState([]);
+  const [bannerViewCounts, setBannerViewCounts] = useState(null);
   const [bannerDetails, setBannerDetails] = useState(null);
   const [bannerMediaViewer, setBannerMediaViewer] = useState(null);
   const [bannerEditorOpen, setBannerEditorOpen] = useState(false);
@@ -798,7 +808,10 @@ export default function HomeScreen() {
   }, [isGuest, user?._id]);
 
   const activeBanners = useMemo(() => {
-    if (Array.isArray(bannerAds) && bannerAds.length > 0) return bannerAds;
+    if (Array.isArray(bannerAds) && bannerAds.length > 0) return bannerAds.map((banner) => {
+      const id = String(banner?._id || banner?.id || '');
+      return bannerViewCounts && Object.prototype.hasOwnProperty.call(bannerViewCounts, id) ? { ...banner, viewCount: bannerViewCounts[id] } : banner;
+    });
     return DEFAULT_BANNERS.map((banner) => ({
       id: banner.id,
       title: getLocalizedValue(banner.titleByLanguage, language),
@@ -806,7 +819,19 @@ export default function HomeScreen() {
       price: getLocalizedValue(banner.priceByLanguage, language),
       bg: banner.bg,
     }));
-  }, [bannerAds, language]);
+  }, [bannerAds, bannerViewCounts, language]);
+
+  useEffect(() => {
+    let active = true;
+    if (isGuest || !user?._id) {
+      setBannerViewCounts(null);
+      return () => { active = false; };
+    }
+    getMyBannerViewCounts().then((rows) => {
+      if (active) setBannerViewCounts(Object.fromEntries(rows.map((row) => [String(row.id), row.viewCount])));
+    }).catch(() => { if (active) setBannerViewCounts(null); });
+    return () => { active = false; };
+  }, [bannerAds, isGuest, user?._id]);
 
   const businessTypes = useBusinessTypes(CATEGORIES, activeLanguage);
 
@@ -830,6 +855,11 @@ export default function HomeScreen() {
     setBannerDetails(null);
   }, []);
 
+  useEffect(() => {
+    const bannerId = String(bannerDetails?._id || bannerDetails?.id || '');
+    if (!isGuest && /^[a-f\d]{24}$/i.test(bannerId)) recordBannerView(bannerId).catch(() => {});
+  }, [bannerDetails?._id, bannerDetails?.id, isGuest]);
+
   const initials = (user?.name || 'U')
     .split(' ')
     .map((part) => part[0])
@@ -837,10 +867,61 @@ export default function HomeScreen() {
     .slice(0, 2)
     .toUpperCase();
 
+  const loadOwnedDraftCompanies = useCallback(async () => {
+    if (isGuest) {
+      setOwnedDraftCompanies([]);
+      return;
+    }
+    try {
+      const ownedCompanies = await getOwnedCompanies();
+      setOwnedDraftCompanies(ownedCompanies.filter((company) => (
+        company?.isDraft !== false
+        && company?.setupStatus !== 'ready'
+        && !company?.profileValidatedAt
+      )));
+    } catch (error) {
+      console.warn('load owned draft companies failed:', error?.message || error);
+    }
+  }, [isGuest]);
+
+  const confirmDeleteDraft = (company) => {
+    const companyId = String(company?._id || '');
+    if (!companyId || deletingDraftId) return;
+    const isFrench = activeLanguage === 'fr';
+    Alert.alert(
+      isFrench ? 'Supprimer ce brouillon ?' : 'Delete this draft?',
+      isFrench
+        ? `« ${company.name} » et son contenu de départ seront supprimés définitivement.`
+        : `“${company.name}” and its starter content will be permanently deleted.`,
+      [
+        { text: isFrench ? 'Annuler' : 'Cancel', style: 'cancel' },
+        {
+          text: isFrench ? 'Supprimer' : 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingDraftId(companyId);
+            try {
+              await deleteCompany(companyId);
+              setOwnedDraftCompanies((current) => current.filter((item) => String(item?._id) !== companyId));
+            } catch (error) {
+              Alert.alert(
+                isFrench ? 'Suppression impossible' : 'Unable to delete draft',
+                error?.response?.data?.error || (isFrench ? 'Réessaie dans un instant.' : 'Please try again.'),
+              );
+            } finally {
+              setDeletingDraftId('');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   useFocusEffect(
     useCallback(() => {
       refreshUserProfile?.();
-    }, [refreshUserProfile])
+      loadOwnedDraftCompanies();
+    }, [refreshUserProfile, loadOwnedDraftCompanies])
   );
 
   const handleLogout = async () => {
@@ -1042,6 +1123,20 @@ export default function HomeScreen() {
     } catch (error) {
       Alert.alert(
         t('drawerMyCompany'),
+        error?.response?.data?.error || error?.message || t('myCompanyLoadError', 'Unable to load your company.')
+      );
+    }
+  };
+
+  const openSubscriptionPlan = async () => {
+    setDrawerOpen(false);
+    try {
+      const company = await getMyCompany();
+      if (!company?._id) throw new Error(t('myCompanyLoadError', 'Unable to load your company.'));
+      navigation.navigate('SubscriptionPlan', { companyId: String(company._id) });
+    } catch (error) {
+      Alert.alert(
+        activeLanguage === 'fr' ? 'Abonnement' : 'Subscription',
         error?.response?.data?.error || error?.message || t('myCompanyLoadError', 'Unable to load your company.')
       );
     }
@@ -1463,9 +1558,11 @@ export default function HomeScreen() {
 
   const drawerMainItems = [
     { key: 'home', icon: '🏠', label: t('drawerHome'), active: true, onPress: () => openScreenFromDrawer('ProHome') },
+    { key: 'support-center', icon: '🛟', label: activeLanguage === 'fr' ? 'Centre d’aide' : 'Help center', onPress: guardGuest(() => openScreenFromDrawer('SupportCenter', { audience: 'professional' })) },
     { key: 'my-company', icon: '🏢', label: t('drawerMyCompany'), onPress: guardGuest(openMyCompany) },
     { key: 'accept-team-invitation', icon: '✉️', label: activeLanguage === 'fr' ? 'Accepter une invitation' : 'Accept invitation', onPress: guardGuest(() => openScreenFromDrawer('AcceptTeamInvitation')) },
     ...(isSuperAdmin ? [{ key: 'super-admin', icon: '🛡️', label: 'Super Admin', onPress: () => openScreenFromDrawer('SuperAdminCatalog') }] : []),
+    ...(isSuperAdmin ? [{ key: 'support-admin', icon: '🎧', label: activeLanguage === 'fr' ? 'Administration Support' : 'Support administration', onPress: () => openScreenFromDrawer('SupportAdmin') }] : []),
     { key: 'dashboard', icon: '📊', label: t('drawerDashboard'), onPress: guardGuest(() => openScreenFromDrawer('AnalyticsDashboard')) },
     { key: 'profile', icon: '👤', label: t('drawerProfile'), onPress: guardGuest(() => openScreenFromDrawer('Profile')) },
     { key: 'messages', icon: '💬', label: t('tabMessages'), onPress: guardGuest(openDrawerMessages) },
@@ -1481,6 +1578,7 @@ export default function HomeScreen() {
       label: tr('drawerNotificationLabs', 'Notification Labs'),
       onPress: () => openScreenFromDrawer('NotificationLabs'),
     },
+    { key: 'subscription', icon: '💎', label: activeLanguage === 'fr' ? 'Abonnement GoOn' : 'GoOn Subscription', onPress: guardGuest(openSubscriptionPlan) },
     { key: 'settings', icon: '⚙️', label: t('drawerSettings'), onPress: guardGuest(() => openScreenFromDrawer('Settings')) },
   ];
 
@@ -1600,13 +1698,22 @@ export default function HomeScreen() {
                   {notifStats.total} {t('total')} · {notifStats.unread} {t('pending')}
                 </Text>
               </View>
-              <TouchableOpacity
-                style={[styles.notifActionBtn, effectiveUnreadCount === 0 && { opacity: 0.45 }]}
-                disabled={effectiveUnreadCount === 0}
-                onPress={handleMarkAllRead}
-              >
-                <Text style={styles.notifActionText}>{t('markAllRead')}</Text>
-              </TouchableOpacity>
+              <View style={styles.notifHeaderActions}>
+                <TouchableOpacity
+                  style={styles.notifFullCenterBtn}
+                  onPress={() => { setNotifOpen(false); navigation.navigate('Notifications'); }}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.notifFullCenterText}>{activeLanguage === 'fr' ? 'Centre complet' : 'Full center'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.notifActionBtn, effectiveUnreadCount === 0 && { opacity: 0.45 }]}
+                  disabled={effectiveUnreadCount === 0}
+                  onPress={handleMarkAllRead}
+                >
+                  <Text style={styles.notifActionText}>{t('markAllRead')}</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             <View style={styles.notifStatsRow}>
@@ -1849,6 +1956,7 @@ export default function HomeScreen() {
         animationType="slide"
         onRequestClose={closeBannerDetails}
       >
+        <SafeAreaProvider>
         <View style={styles.bannerDetailsOverlay}>
           <Pressable style={styles.bannerDetailsBackdrop} onPress={closeBannerDetails} />
           <SafeAreaView style={styles.bannerDetailsScreen}>
@@ -1929,6 +2037,7 @@ export default function HomeScreen() {
             </ScrollView>
           </SafeAreaView>
         </View>
+        </SafeAreaProvider>
       </Modal>
 
       <Modal
@@ -1936,6 +2045,7 @@ export default function HomeScreen() {
         animationType="fade"
         onRequestClose={closeBannerMediaViewer}
       >
+        <SafeAreaProvider>
         <SafeAreaView style={styles.bannerMediaViewerFullscreen}>
           <View style={styles.bannerMediaViewerHeader}>
             <Text style={styles.bannerMediaViewerTitle}>{tr('mediaPreview', 'Apercu media')}</Text>
@@ -1967,6 +2077,7 @@ export default function HomeScreen() {
             )}
           </View>
         </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
 
       {/* ── Header ── */}
@@ -2070,6 +2181,7 @@ export default function HomeScreen() {
               editLabel={tr('edit', 'Modifier')}
               deleteLabel={tr('delete', 'Supprimer')}
               ctaLabel={bannerCtaLabel}
+              viewsLabel={String(activeLanguage || '').startsWith('fr') ? 'visiteurs uniques connectés' : 'unique signed-in visitors'}
             />
           )}
           onScroll={Animated.event(
@@ -2106,7 +2218,76 @@ export default function HomeScreen() {
         </View>
 
         {/* ── Entreprises en avant ── */}
-        
+        {ownedDraftCompanies.length > 0 && (
+          <View style={styles.draftSection}>
+            <View style={styles.draftHeadingRow}>
+              <Text style={styles.sectionTitle}>{activeLanguage === 'fr' ? 'Mes brouillons' : 'My drafts'}</Text>
+              <View style={styles.draftCountBadge}>
+                <Text style={styles.draftCountText}>{ownedDraftCompanies.length}</Text>
+              </View>
+            </View>
+            <Text style={styles.draftHint}>
+              {activeLanguage === 'fr' ? 'Visibles uniquement par toi · Reprends la configuration quand tu veux.' : 'Only visible to you · Continue setup whenever you’re ready.'}
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.draftList}>
+              {ownedDraftCompanies.map((company) => {
+                const companyId = String(company?._id || '');
+                const logoUri = resolveCompanyLogo(company?.logo || '');
+                const companyCategories = [
+                  ...(Array.isArray(company?.categoryIds) ? company.categoryIds : []),
+                  company?.categoryId,
+                ].map((id) => String(id || '').trim());
+                const isRestaurantDraft = companyCategories.includes('2');
+                return (
+                  <View
+                    key={companyId}
+                    style={styles.draftCard}
+                  >
+                    <TouchableOpacity
+                      style={styles.draftCardMain}
+                      activeOpacity={0.82}
+                      onPress={() => navigation.navigate('MainTabs', {
+                        screen: 'CompanyHome',
+                        params: {
+                          screen: isRestaurantDraft ? 'RestaurantDashboard' : 'CompanyOverview',
+                          params: {
+                            companyId,
+                            currentUserId: user?._id || null,
+                            onboardingFlow: true,
+                            justCreatedCompany: true,
+                          },
+                          companyId,
+                          currentUserId: user?._id || null,
+                        },
+                      })}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${company.name}, ${activeLanguage === 'fr' ? 'brouillon, continuer' : 'draft, continue setup'}`}
+                    >
+                      {logoUri
+                        ? <Image source={{ uri: logoUri }} style={styles.draftLogo} />
+                        : <View style={styles.draftLogoFallback}><Text style={styles.draftLogoIcon}>🏢</Text></View>}
+                      <View style={styles.draftCardCopy}>
+                        <Text style={styles.draftCompanyName} numberOfLines={1}>{company.name}</Text>
+                        <Text style={styles.draftStatus}>{activeLanguage === 'fr' ? 'Brouillon' : 'Draft'}</Text>
+                      </View>
+                      <Text style={styles.draftContinue}>{activeLanguage === 'fr' ? 'Continuer' : 'Continue'} ›</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.draftDeleteButton, deletingDraftId === companyId && styles.draftDeleteButtonDisabled]}
+                      onPress={() => confirmDeleteDraft(company)}
+                      disabled={Boolean(deletingDraftId)}
+                      accessibilityRole="button"
+                      accessibilityLabel={activeLanguage === 'fr' ? `Supprimer le brouillon ${company.name}` : `Delete ${company.name} draft`}
+                    >
+                      <Trash2 size={16} color="#B42318" />
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
         <FlatList
           data={featuredCompanies}
           horizontal
@@ -2483,6 +2664,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 12,
   },
+  notifHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  notifFullCenterBtn: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 9, borderRadius: 9, backgroundColor: '#E7F1EC' },
+  notifFullCenterText: { color: '#176B55', fontSize: 10, fontWeight: '800' },
   notifTitle: {
     fontSize: 20,
     fontWeight: '800',
@@ -2769,6 +2953,7 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.82)',
     marginTop: 4,
   },
+  bannerViews: { color: '#FFFFFF', fontSize: 11, fontWeight: '700', marginTop: 5 },
   bannerPriceBadge:{
     backgroundColor: '#FFFFFF',
     borderRadius: 999,
@@ -3175,6 +3360,24 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: C.purple,
   },
+
+  draftSection: { marginTop: 18, paddingVertical: 13, backgroundColor: '#FFFFFF', borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#E8E4EC' },
+  draftHeadingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16 },
+  draftCountBadge: { minWidth: 22, height: 22, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: '#F3E8FF' },
+  draftCountText: { color: C.purpleDark, fontSize: 11, fontWeight: '800' },
+  draftHint: { color: C.textSecondary, fontSize: 11, marginTop: 4, paddingHorizontal: 16 },
+  draftList: { gap: 9, paddingHorizontal: 16, paddingTop: 10 },
+  draftCard: { width: 298, minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6, borderRadius: 10, borderWidth: 1, borderColor: '#E8E4EC', backgroundColor: '#FFFFFF' },
+  draftCardMain: { flex: 1, minWidth: 0, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4 },
+  draftDeleteButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: '#FEF2F2' },
+  draftDeleteButtonDisabled: { opacity: 0.45 },
+  draftLogo: { width: 42, height: 42, borderRadius: 8, backgroundColor: '#F3F0F5' },
+  draftLogoFallback: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: '#F3E8FF' },
+  draftLogoIcon: { fontSize: 19 },
+  draftCardCopy: { flex: 1, minWidth: 0 },
+  draftCompanyName: { color: C.textPrimary, fontSize: 12, fontWeight: '800' },
+  draftStatus: { color: '#A15C00', fontSize: 10, fontWeight: '700', marginTop: 3 },
+  draftContinue: { color: C.purpleDark, fontSize: 10, fontWeight: '800' },
 
   // Featured
   featuredList: { marginTop: 16 },

@@ -3,16 +3,24 @@ import { Image, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View 
 import ScreenModal, { PrimaryButton } from './ScreenModal';
 import { ALLERGEN_ICONS, TAG_ICONS } from './theme';
 import { useTheme } from '../../context/ThemeContext';
+import { useLanguage } from '../../context/LanguageContext';
+import FullScreenPhoto from '../FullScreenPhoto';
+import { API_URL } from '../../env';
+import { resolveAvatarUri } from '../../utils/profileUtils';
 
 export default function DishDetailsScreen({ item, onClose, onAdd, priceLabel, copy, labels }) {
   const { colors: COLORS } = useTheme();
+  const { activeLanguage } = useLanguage();
+  const isFrench = String(activeLanguage || '').startsWith('fr');
   const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   const [customizing, setCustomizing] = useState(false);
   const [note, setNote] = useState('');
+  const [photoVisible, setPhotoVisible] = useState(false);
 
   useEffect(() => {
     setCustomizing(false);
     setNote('');
+    setPhotoVisible(false);
   }, [item?._id]);
 
   const badges = item ? [
@@ -23,8 +31,9 @@ export default function DishDetailsScreen({ item, onClose, onAdd, priceLabel, co
   return (
     <ScreenModal
       visible={!!item}
-      onClose={onClose}
+      onClose={() => { if (photoVisible) setPhotoVisible(false); else onClose(); }}
       title={copy.detail}
+      overlay={<FullScreenPhoto visible={photoVisible} uri={resolveAvatarUri(item?.imageUrl, API_URL)} onClose={() => setPhotoVisible(false)} isFrench={isFrench} />}
       footer={item ? (
         <View style={styles.footer}>
           <View>
@@ -38,7 +47,7 @@ export default function DishDetailsScreen({ item, onClose, onAdd, priceLabel, co
       {item ? (
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.hero}>
-            {item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.heroImage} /> : <View style={[styles.heroImage, styles.heroPlaceholder]}><Text style={styles.placeholder}>🍽️</Text></View>}
+            {item.imageUrl ? <TouchableOpacity style={styles.heroImage} onPress={() => setPhotoVisible(true)} accessibilityRole="button" accessibilityLabel={isFrench ? 'Agrandir la photo' : 'Enlarge photo'}><Image source={{ uri: resolveAvatarUri(item.imageUrl, API_URL) }} style={styles.heroPhoto} /></TouchableOpacity> : <View style={[styles.heroImage, styles.heroPlaceholder]}><Text style={styles.placeholder}>🍽️</Text></View>}
             <View style={styles.heroCopy}>
               <Text style={styles.category} numberOfLines={1}>{item.category || copy.title}</Text>
               <Text style={styles.name} numberOfLines={4} ellipsizeMode="tail">{item.name}</Text>
@@ -87,6 +96,7 @@ const createStyles = (COLORS) => StyleSheet.create({
   content: { paddingBottom: 24 },
   hero: { minHeight: 360, justifyContent: 'center', paddingVertical: 16 },
   heroImage: { position: 'absolute', right: 0, top: 0, bottom: 0, width: '62%', borderTopLeftRadius: 200, borderBottomLeftRadius: 200, backgroundColor: COLORS.surfaceRaised },
+  heroPhoto: { width: '100%', height: '100%', borderTopLeftRadius: 200, borderBottomLeftRadius: 200 },
   heroPlaceholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.surfaceRaised },
   placeholder: { fontSize: 56 },
   heroCopy: { paddingLeft: 16, paddingRight: 8, width: '38%' },

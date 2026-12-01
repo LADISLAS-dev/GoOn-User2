@@ -9,6 +9,8 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { resolveCompanyAccess } = require('../services/rbacService');
 const { logAuditEvent } = require('../services/auditLogService');
 const { normalizePagination } = require('../services/customerService');
+const { businessEventEngine } = require('../services/businessEventEngine');
+const { canDisplayPublicRetailCatalog, canDisplayPublicRestaurantMenu } = require('../services/productService');
 const {
   getPurchaseOrderStatus,
   normalizePurchaseOrderInput,
@@ -230,8 +232,10 @@ router.post('/purchase-orders/:orderId/receive', async (req, res) => {
   const session = await mongoose.startSession();
   let finalOrder = null;
   let wasDuplicate = false;
+  let restockedProducts = [];
   try {
     await session.withTransaction(async () => {
+      restockedProducts = [];
       const order = await PurchaseOrder.findOne({ _id: req.params.orderId, companyId: access.company._id }).session(session);
       if (!order) throw Object.assign(new Error('Commande fournisseur introuvable.'), { status: 404 });
       if (order.receiptKeys.includes(idempotencyKey)) {
@@ -250,6 +254,7 @@ router.post('/purchase-orders/:orderId/receive', async (req, res) => {
         throw Object.assign(error, { status: 400 });
       }
 
+      const attemptRestocks = [];
       for (const receiptLine of receiptLines) {
         const orderLine = order.lines.id(receiptLine.lineId);
         const product = await Product.findOneAndUpdate(
@@ -258,6 +263,11 @@ router.post('/purchase-orders/:orderId/receive', async (req, res) => {
           { new: true, session, runValidators: true }
         );
         if (!product) throw Object.assign(new Error('Un produit de la commande est introuvable ou archivé.'), { status: 409 });
+
+        const previousStock = Number(product.stockOnHand) - receiptLine.quantity;
+        if (previousStock <= 0 && Number(product.stockOnHand) > 0 && product.isAvailable !== false) {
+          attemptRestocks.push({ productId: String(product._id), productName: String(product.name || '') });
+        }
 
         orderLine.receivedQuantity += receiptLine.quantity;
         await InventoryMovement.create([{
@@ -275,9 +285,29 @@ router.post('/purchase-orders/:orderId/receive', async (req, res) => {
       order.receiptKeys.push(idempotencyKey);
       await order.save({ session });
       finalOrder = order;
+      restockedProducts = attemptRestocks;
     });
 
     if (!wasDuplicate) {
+      const isPublicCatalog = canDisplayPublicRestaurantMenu(access.company) || canDisplayPublicRetailCatalog(access.company);
+      if (isPublicCatalog && restockedProducts.length) {
+        const receiptDigest = crypto.createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 16);
+        for (const product of restockedProducts) {
+          try {
+            await businessEventEngine.publish({
+              eventId: `purchase-restock:${req.params.orderId}:${receiptDigest}:${product.productId}`,
+              eventType: 'PRODUCT_RESTOCKED',
+              businessId: access.company._id,
+              userId: access.user._id,
+              priority: 'normal',
+              source: 'procurement.receive',
+              metadata: { productId: product.productId, productName: product.productName.slice(0, 120) },
+            });
+          } catch (eventError) {
+            console.error('PRODUCT_RESTOCKED event persistence failed:', eventError?.message || eventError);
+          }
+        }
+      }
       await logAuditEvent(req, {
         companyId: access.company._id,
         actorId: access.user._id,

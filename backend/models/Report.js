@@ -16,6 +16,9 @@ const reportSchema = new mongoose.Schema(
       enum: ['pending', 'reviewed', 'dismissed'],
       default: 'pending',
     },
+    reviewNote: { type: String, default: '', trim: true, maxlength: 500 },
+    reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    reviewedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

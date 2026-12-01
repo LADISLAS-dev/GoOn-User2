@@ -12,18 +12,22 @@ function normalizeSalesOrderInput(input = {}) {
     throw new Error(`Une commande doit contenir entre 1 et ${MAX_ORDER_LINES} lignes.`);
   }
 
-  const productIds = new Set();
+  const lineKeys = new Set();
   let totalMinor = 0;
   const lines = input.lines.map((line) => {
     const productId = String(line?.productId || '').trim();
     const quantity = Number(line?.quantity);
+    const size = String(line?.size || '').trim();
+    const color = String(line?.color || '').trim();
     if (!productId) throw new Error('Chaque ligne doit référencer un produit.');
-    if (productIds.has(productId)) throw new Error('Un produit ne peut apparaître qu’une fois dans une commande.');
-    productIds.add(productId);
+    const lineKey = salesOrderLineKey({ productId, size, color });
+    if (lineKeys.has(lineKey)) throw new Error('Une variante ne peut apparaître qu’une fois dans une commande.');
+    lineKeys.add(lineKey);
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QUANTITY) {
       throw new Error('La quantité doit être un entier positif.');
     }
-    return { productId, quantity, note: String(line?.note || '').trim().slice(0, 200) };
+    if (size.length > 32 || color.length > 40) throw new Error('Les options du produit sont trop longues.');
+    return { productId, quantity, size, color, note: String(line?.note || '').trim().slice(0, 200) };
   });
 
   const customerId = String(input.customerId || '').trim();
@@ -41,8 +45,20 @@ function normalizeSalesOrderInput(input = {}) {
 
   const notes = String(input.notes || '').trim();
   if (notes.length > 1000) throw new Error('Les notes dépassent 1000 caractères.');
+  const couponCode = String(input.couponCode || '').trim().toUpperCase();
+  if (couponCode && !/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(couponCode)) {
+    throw new Error('Le code promotionnel est invalide.');
+  }
+  const loyaltyPointsToRedeem = Number(input.loyaltyPointsToRedeem || 0);
+  if (!Number.isSafeInteger(loyaltyPointsToRedeem) || loyaltyPointsToRedeem < 0 || loyaltyPointsToRedeem > 100000000) {
+    throw new Error('Le nombre de points fidélité est invalide.');
+  }
 
-  return { currency, customerId: customerId || null, customer, lines, notes, totalMinor };
+  return { currency, customerId: customerId || null, customer, lines, notes, couponCode, loyaltyPointsToRedeem, totalMinor };
+}
+
+function salesOrderLineKey(line) {
+  return [line.productId, line.size || '', line.color || ''].map((value) => String(value).trim().toLocaleLowerCase()).join('\u0000');
 }
 
 function normalizeRestaurantCheckoutInput(input = {}) {
@@ -155,4 +171,5 @@ module.exports = {
   normalizeRetailCheckoutInput,
   normalizeRestaurantCheckoutInput,
   normalizeSalesOrderInput,
+  salesOrderLineKey,
 };

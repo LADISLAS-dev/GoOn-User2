@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -17,6 +17,7 @@ import AuthPromptModal from '../components/AuthPromptModal';
 import ReportModal from '../components/ReportModal';
 import { resolveAvatarUri } from '../utils/profileUtils';
 import { getServiceRequestCategoryId, isInPersonServiceCategory } from '../utils/businessTypes';
+import { getServiceViewCount } from '../services/api';
 
 const { width } = Dimensions.get("window");
 
@@ -122,9 +123,18 @@ export default function ServiceDetailScreen({ route, navigation }) {
   const { isGuest } = useUser();
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const [reportVisible, setReportVisible] = useState(false);
-  const { t } = useLanguage();
+  const { t, activeLanguage } = useLanguage();
   const { service } = route.params || {};
   const companyId = route?.params?.companyId;
+  const [viewCount, setViewCount] = useState(null);
+  useEffect(() => {
+    let active = true;
+    setViewCount(null);
+    if (companyId && service?._id && !isGuest) {
+      getServiceViewCount(companyId, service._id).then((count) => { if (active && typeof count === 'number') setViewCount(count); }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [companyId, service?._id, isGuest]);
   const isTechnologyBusiness = String(route?.params?.businessCategoryId || '') === '1';
   const isBeautyBusiness = String(route?.params?.businessCategoryId || '') === '3';
   const isHealthBusiness = String(route?.params?.businessCategoryId || '') === '4';
@@ -194,6 +204,7 @@ export default function ServiceDetailScreen({ route, navigation }) {
         <View style={styles.contentWrapper}>
           <View style={styles.content}>
             <Text style={styles.name}>{service.name}</Text>
+            {viewCount !== null ? <Text style={styles.viewCount}>{viewCount} {String(activeLanguage || '').startsWith('fr') ? 'visiteurs uniques connectés' : 'unique signed-in visitors'}</Text> : null}
 
             {videoUrl ? (
               <Text style={styles.mediaLabel}>{t('videoContentAvailable', 'Video content available')}</Text>
@@ -329,6 +340,7 @@ export default function ServiceDetailScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  viewCount: { color: '#68636F', fontSize: 12, marginTop: 6 },
   root: {
     flex: 1,
     backgroundColor: "#FFFFFF",

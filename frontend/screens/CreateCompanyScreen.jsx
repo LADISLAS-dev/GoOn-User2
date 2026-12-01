@@ -21,6 +21,7 @@ import { useLanguage } from '../context/LanguageContext';
 import AuthPromptModal from '../components/AuthPromptModal';
 import { useLazyImagePicker } from '../hooks/useLazyImagePicker';
 import * as Location from 'expo-location';
+import { confirmCompanyAddress } from '../utils/companyAddress';
 import { API_URL } from '../env';
 import { auth } from '../services/firebase';
 import { isLocalAssetUri } from '../utils/profileUtils';
@@ -102,7 +103,7 @@ function SectionLabel({ text }) {
 function FieldCard({ children }) {
   return <View style={styles.fieldCard}>{children}</View>;
 }
-function Field({ icon, label, placeholder, value, onChangeText, multiline, keyboardType, maxLength }) {
+function Field({ icon, label, placeholder, value, onChangeText, multiline, keyboardType, maxLength, editable = true }) {
   return (
     <View style={styles.field}>
       <View style={styles.fieldHeader}>
@@ -114,6 +115,7 @@ function Field({ icon, label, placeholder, value, onChangeText, multiline, keybo
         placeholder={placeholder}
         placeholderTextColor={C.textTertiary}
         value={value}
+        editable={editable}
         onChangeText={onChangeText}
         multiline={multiline}
         keyboardType={keyboardType || 'default'}
@@ -130,7 +132,7 @@ function Field({ icon, label, placeholder, value, onChangeText, multiline, keybo
 export default function CreateCompanyScreen() {
   const navigation = useNavigation();
   const route = useRoute();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const imagePicker = useLazyImagePicker();
   const { defaultCategoryId = '1', defaultCategoryName = '' } = route.params || {};
   const [businessTypes, setBusinessTypes] = useState(CATEGORIES);
@@ -241,6 +243,25 @@ export default function CreateCompanyScreen() {
     setBackgroundImage(null);
   };
   // Obtenir la localisation actuelle
+  const locateAddress = async () => {
+    if (locating) return;
+    setLocating(true);
+    try {
+      const result = await confirmCompanyAddress(location, true);
+      if (result) {
+        setLocation(result.address);
+        setLatitude(String(result.latitude));
+        setLongitude(String(result.longitude));
+        setLocationAccuracy(null);
+        setLocationUpdatedAt(new Date());
+      }
+    } catch (error) {
+      Alert.alert(t('error', 'Erreur'), error.message);
+    } finally {
+      setLocating(false);
+    }
+  };
+
   const getMyLocation = async () => {
     if (locating) return;
     try {
@@ -250,21 +271,9 @@ export default function CreateCompanyScreen() {
         Alert.alert(t('permissionRequired', 'Permission requise'), t('permissionLocation', "Autorisez l\'accès à la localisation"));
         return;
       }
-      // Try last known location first for fast UX, then fallback to a fresh GPS fix.
-      const lastKnown = await Location.getLastKnownPositionAsync({
-        maxAge: 120000,
-        requiredAccuracy: 250,
-      });
-      const loc = lastKnown || await Location.getCurrentPositionAsync({
+      const loc = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
       });
-      setLatitude(loc.coords.latitude.toString());
-      setLongitude(loc.coords.longitude.toString());
-      setLocationAccuracy(
-        Number.isFinite(loc.coords.accuracy) ? Math.round(loc.coords.accuracy) : null
-      );
-      setLocationUpdatedAt(new Date());
-      try {
         const geocoded = await Location.reverseGeocodeAsync({
           latitude: loc.coords.latitude,
           longitude: loc.coords.longitude,
@@ -276,6 +285,7 @@ export default function CreateCompanyScreen() {
             item.street,
             item.city,
             item.region,
+            item.postalCode,
             item.country,
           ]
             .map((part) => String(part || '').trim())
@@ -283,11 +293,16 @@ export default function CreateCompanyScreen() {
           const detectedAddress = [...new Set(addressParts)].join(', ');
           if (detectedAddress) {
             setLocation(detectedAddress);
+            setLatitude(loc.coords.latitude.toString());
+            setLongitude(loc.coords.longitude.toString());
+            setLocationAccuracy(Number.isFinite(loc.coords.accuracy) ? Math.round(loc.coords.accuracy) : null);
+            setLocationUpdatedAt(new Date());
+          } else {
+            throw new Error('Address not found');
           }
+        } else {
+          throw new Error('Address not found');
         }
-      } catch (geoError) {
-        // Keep coords even if reverse geocoding is unavailable.
-      }
       Alert.alert(t('success', 'Succès'), t('locationUpdated', 'Position GPS mise à jour.'));
     } catch (error) {
       Alert.alert(t('error', 'Erreur'), t('locationError', "Impossible d\'obtenir la localisation"));
@@ -296,7 +311,7 @@ export default function CreateCompanyScreen() {
     }
   };
   const handleCreate = async () => {
-    if (!isValid || loading) return;
+    if (!isValid || loading || locating) return;
     if (!user?._id) {
       Alert.alert(t('error', 'Erreur'), t('userNotLogged', 'Utilisateur non connecté'));
       return;
@@ -437,7 +452,7 @@ export default function CreateCompanyScreen() {
             <Text style={styles.navTitle}>{t('newCompany', 'Nouvelle entreprise')}</Text>
             <TouchableOpacity
               onPress={handleCreate}
-              disabled={!isValid || loading || uploadingImage}
+              disabled={!isValid || loading || uploadingImage || locating}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             >
               {loading || uploadingImage ? (
@@ -583,8 +598,22 @@ export default function CreateCompanyScreen() {
               label="Adresse / Ville"
               placeholder={t('locationPlaceholderEx', 'Ex : Dakar, Sénégal')}
               value={location}
-              onChangeText={setLocation}
+              editable={!locating}
+              onChangeText={(value) => {
+                setLocation(value);
+                setLatitude('');
+                setLongitude('');
+                setLocationAccuracy(null);
+                setLocationUpdatedAt(null);
+              }}
             />
+            <View style={styles.fieldDivider} />
+            <TouchableOpacity style={[styles.geoBtn, locating && styles.geoBtnDisabled]} onPress={locateAddress} disabled={locating}>
+              <Text style={styles.geoBtnText}>Rechercher cette adresse</Text>
+            </TouchableOpacity>
+            {!!location && !latitude && !longitude && (
+              <Text style={styles.coordMeta}>Adresse non localisee : les alertes de proximite ne seront pas disponibles.</Text>
+            )}
             <View style={styles.fieldDivider} />
             <TouchableOpacity
               style={[styles.geoBtn, locating && styles.geoBtnDisabled]}
@@ -645,9 +674,9 @@ export default function CreateCompanyScreen() {
             <Text style={styles.validationHint}>{t('nameTooShort', 'Le nom doit contenir au moins 2 caractères.')}</Text>
           )}
           <TouchableOpacity
-            style={[styles.createBtn, (!isValid || loading || uploadingImage) && styles.createBtnDisabled]}
+            style={[styles.createBtn, (!isValid || loading || uploadingImage || locating) && styles.createBtnDisabled]}
             onPress={handleCreate}
-            disabled={!isValid || loading || uploadingImage}
+            disabled={!isValid || loading || uploadingImage || locating}
             activeOpacity={0.85}
           >
             {loading || uploadingImage ? (

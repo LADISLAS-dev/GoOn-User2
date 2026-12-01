@@ -19,25 +19,35 @@ import {
   Keyboard,
   KeyboardAvoidingView
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
+import { confirmCompanyAddress, prepareCompanyAddressForSave } from '../utils/companyAddress';
 import { Share } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import api, { getCompanyById, getProducts } from "../services/api";
+import api, { getCompanyById, getProducts, getServiceViewCounts } from "../services/api";
+import { useFocusEffect } from '@react-navigation/native';
 import { useUser } from "../context/UserContext";
 import { useLanguage } from "../context/LanguageContext";
 import { useTheme } from "../context/ThemeContext";
 import { dishBadges, unitPrice } from "../utils/dishPricing";
 import { getProductCatalogCategoryId, getServiceRequestCategoryId } from "../utils/businessTypes";
+import { getRestaurantMenuImageSuggestions } from "../utils/restaurantMenuMedia";
 import { TAG_ICONS } from "../components/menu/theme";
-import { CalendarDays, Pencil, Plus, Scissors, Trash2 } from 'lucide-react-native';
+import { AlertCircle, CalendarDays, CheckCircle2, ImagePlus, Mail, MapPin, Pencil, Phone, Plus, Scissors, Search, Trash2, X } from 'lucide-react-native';
+import { getBusinessContactErrors } from '../utils/businessContact';
+import BusinessHoursEditor from '../components/BusinessHoursEditor';
 import AuthPromptModal from '../components/AuthPromptModal';
 import { auth } from '../services/firebase';
 import { API_URL, APP_DOWNLOAD_URLS } from '../env';
+import { GOON_DESIGN_TOKENS } from '../constants/designTokens';
 import { isLocalAssetUri, resolveAvatarUri } from "../utils/profileUtils";
 import { useBusinessTypes } from "../hooks/useBusinessTypes";
 import { CompanyCategoryCover, CompanyCategoryPhotoBadge, getCompanyCategoryVisual } from '../components/CompanyCategoryVisual';
+import CompanyDesignPicker from '../components/CompanyDesignPicker';
+import { recommendBusinessDesignPresetId } from '../utils/businessDesignPresets';
+import BusinessExperiencePicker from '../components/BusinessExperiencePicker';
+import { createBusinessExperience, recommendBusinessLayout } from '../utils/businessExperienceLayouts';
 import BeautyFashionProfileExperience, { DEFAULT_BEAUTY_SERVICE_CATEGORIES } from '../components/BeautyFashionProfileExperience';
 import { LayoutAnimation, UIManager } from "react-native";
 import { Animated } from "react-native";
@@ -588,7 +598,39 @@ const buildCarouselMediaSource = (rawValue = "") => {
 export default function CompanyDetailScreen({ route, navigation }) {
   const { user, isGuest } = useUser();
   const { t, language, activeLanguage } = useLanguage();
-  const { colors: themeColors } = useTheme();
+  const { colors: themeColors, isDark } = useTheme();
+  const profilePalette = GOON_DESIGN_TOKENS.color[isDark ? 'dark' : 'light'];
+  const profileAccent = isDark ? '#D8A8F5' : GOON_DESIGN_TOKENS.color.brandPressed;
+  const profileSuccess = isDark ? '#70D6A4' : GOON_DESIGN_TOKENS.color.success;
+  const profileWarning = isDark ? '#F2BE6E' : GOON_DESIGN_TOKENS.color.warning;
+  const profileStyles = useMemo(() => {
+    const palette = GOON_DESIGN_TOKENS.color[isDark ? 'dark' : 'light'];
+    const accentText = isDark ? '#D8A8F5' : GOON_DESIGN_TOKENS.color.brandPressed;
+    const successText = isDark ? '#70D6A4' : GOON_DESIGN_TOKENS.color.success;
+    const warningText = isDark ? '#F2BE6E' : GOON_DESIGN_TOKENS.color.warning;
+    return {
+      ...styles,
+      profileEditorSheet: [styles.profileEditorSheet, { backgroundColor: palette.surface }],
+      profileEditorHandle: [styles.profileEditorHandle, { backgroundColor: palette.border }],
+      profileEditorHeader: [styles.profileEditorHeader, { borderBottomColor: palette.border }],
+      profileEditorEyebrow: [styles.profileEditorEyebrow, { color: accentText }],
+      profileEditorTitle: [styles.profileEditorTitle, { color: palette.text }],
+      profileEditorClose: [styles.profileEditorClose, { backgroundColor: palette.surfaceRaised }],
+      profileSectionTitle: [styles.profileSectionTitle, { color: palette.text }],
+      profileFieldLabel: [styles.profileFieldLabel, { color: palette.textMuted }],
+      profileInput: [styles.profileInput, { color: palette.text, backgroundColor: palette.background, borderColor: palette.border }],
+      profileMediaItem: [styles.profileMediaItem, { borderColor: palette.border }],
+      profileMediaPreview: [styles.profileMediaPreview, { backgroundColor: palette.surfaceRaised }],
+      profileMediaLabel: [styles.profileMediaLabel, { color: palette.text }],
+      profileMediaAction: [styles.profileMediaAction, { color: palette.textMuted }],
+      profileLocateText: [styles.profileLocateText, { color: accentText }],
+      profileLocationStatus: [styles.profileLocationStatus, { backgroundColor: isDark ? '#352719' : '#FFF4E4' }],
+      profileLocationStatusText: [styles.profileLocationStatusText, { color: warningText }],
+      profileLocationSuccess: [styles.profileLocationSuccess, { backgroundColor: isDark ? '#183427' : '#E8F5ED' }],
+      profileLocationSuccessText: [styles.profileLocationSuccessText, { color: successText }],
+      profileEditorFooter: [styles.profileEditorFooter, { backgroundColor: palette.surface, borderTopColor: palette.border }],
+    };
+  }, [isDark]);
   const serviceModalUi = SERVICE_MODAL_UI[language] || SERVICE_MODAL_UI.en;
   const tr = useCallback((key, fallback) => t(key, fallback), [t]);
   const companyId = route?.params?.companyId;
@@ -596,6 +638,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const onboardingFlow = route?.params?.onboardingFlow === true;
 
   const [company, setCompany] = useState(null);
+  const [serviceViewCounts, setServiceViewCounts] = useState(null);
   const [menuProducts, setMenuProducts] = useState([]);
   const [retailProducts, setRetailProducts] = useState([]);
   const [retailProductsLoading, setRetailProductsLoading] = useState(false);
@@ -612,6 +655,10 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const [carouselVideoLinkModalVisible, setCarouselVideoLinkModalVisible] = useState(false);
   const [carouselVideoLinkInput, setCarouselVideoLinkInput] = useState("");
   const [sectorModalVisible, setSectorModalVisible] = useState(false);
+  const [designModalVisible, setDesignModalVisible] = useState(false);
+  const [savingDesignPreset, setSavingDesignPreset] = useState(false);
+  const [selectedDesignPresetId, setSelectedDesignPresetId] = useState('signature');
+  const [selectedBusinessExperience, setSelectedBusinessExperience] = useState(null);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
   const [savingCategories, setSavingCategories] = useState(false);
   const [distance, setDistance] = useState(null);
@@ -624,11 +671,19 @@ export default function CompanyDetailScreen({ route, navigation }) {
   }, [route?.params?.initialTab]);
 
   const [editInfoModalVisible, setEditInfoModalVisible] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editLogo, setEditLogo] = useState("");
+  const [editBackgroundImage, setEditBackgroundImage] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editLocation, setEditLocation] = useState("");
+  const [editCoordinates, setEditCoordinates] = useState(null);
+  const [locatingEditAddress, setLocatingEditAddress] = useState(false);
+  const [editOpeningHours, setEditOpeningHours] = useState("");
   const [editWebsite, setEditWebsite] = useState("");
   const [editingSaving, setEditingSaving] = useState(false);
+  const [contactErrors, setContactErrors] = useState({});
 
   const [modalVisible, setModalVisible] = useState(false);
   const [editMode, setEditMode] = useState("add");
@@ -637,8 +692,16 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const [svcPrice, setSvcPrice] = useState("");
   const [svcCategoryId, setSvcCategoryId] = useState(DEFAULT_BEAUTY_SERVICE_CATEGORIES[0].id);
   const [svcImage, setSvcImage] = useState("");
+  const [svcImageSource, setSvcImageSource] = useState('');
   const [svcVideo, setSvcVideo] = useState("");
   const [svcDescription, setSvcDescription] = useState("");
+  const [svcBrand, setSvcBrand] = useState('');
+  const [svcVehicleType, setSvcVehicleType] = useState('');
+  const [svcTransmission, setSvcTransmission] = useState('');
+  const [svcFuelType, setSvcFuelType] = useState('');
+  const [svcSeats, setSvcSeats] = useState('');
+  const [svcLuggage, setSvcLuggage] = useState('');
+  const [svcFeatures, setSvcFeatures] = useState('');
   const [saving, setSaving] = useState(false);
   const [validatingProfile, setValidatingProfile] = useState(false);
 
@@ -646,32 +709,59 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const descriptionRef = useRef(null);
   const flatListRef = useRef(null);
   const galleryViewerRef = useRef(null);
+  const profileEditorScrollRef = useRef(null);
   const scrollX = useRef(new Animated.Value(0)).current;
 
   const carouselImages = company?.carouselImages || [];
   const galleryImages = company?.galleryImages || [];
-  const services = company?.services || [];
-  const beautyServiceCategories = Array.isArray(company?.beautyServiceCategories) && company.beautyServiceCategories.length
-    ? company.beautyServiceCategories
-    : DEFAULT_BEAUTY_SERVICE_CATEGORIES;
+  const services = useMemo(() => (company?.services || []).map((service) => {
+    const id = String(service?._id || '');
+    return serviceViewCounts && Object.prototype.hasOwnProperty.call(serviceViewCounts, id) ? { ...service, viewCount: serviceViewCounts[id] } : service;
+  }), [company?.services, serviceViewCounts]);
+  const legacyBeautyServiceCategories = Array.isArray(company?.beautyServiceCategories) ? company.beautyServiceCategories : [];
   const localizedCategories = useBusinessTypes(CATEGORIES, activeLanguage);
   const selectedCategoryLabels = selectedCategoryIds
     .map((id) => localizedCategories.find((category) => category.id === id)?.label)
     .filter(Boolean);
   const primaryCategoryId = normalizeCompanyCategories(company)[0] || '';
   const isRestaurantBusiness = normalizeCompanyCategories(company).includes('2');
+  const isVehicleRentalBusiness = normalizeCompanyCategories(company).includes('8');
   const isTechnologyBusiness = normalizeCompanyCategories(company).includes('1');
-  const isBeautyBusiness = normalizeCompanyCategories(company).includes('3');
+  const isBeautyBusiness = String(company?.businessTypeId || primaryCategoryId) === '3';
+  const inferredServiceCategories = [...new Map(services.map((service) => {
+    const label = String(service?.category || service?.categoryLabel || '').trim();
+    const id = String(service?.categoryId || label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).trim();
+    return id && label ? [id, { id, fr: label, en: label }] : null;
+  }).filter(Boolean))].map(([id, category]) => category);
+  const serviceCategories = Array.isArray(company?.serviceCategories) && company.serviceCategories.length
+    ? company.serviceCategories
+    : legacyBeautyServiceCategories.length
+      ? legacyBeautyServiceCategories
+      : isBeautyBusiness ? DEFAULT_BEAUTY_SERVICE_CATEGORIES : inferredServiceCategories;
   const isHealthBusiness = normalizeCompanyCategories(company).includes('4');
   const productCatalogCategoryId = getProductCatalogCategoryId(normalizeCompanyCategories(company));
   const isProductCatalogBusiness = !!productCatalogCategoryId;
+  const primaryWorkspaceTab = isRestaurantBusiness ? 'menu' : 'services';
+  const primaryWorkspaceLabel = isRestaurantBusiness
+    ? tr('restaurantMenu', 'Menu')
+    : isProductCatalogBusiness
+      ? tr('productsTitle', activeLanguage === 'fr' ? 'Produits' : 'Products')
+      : tr('services', activeLanguage === 'fr' ? 'Services' : 'Services');
+  const useBeautyStyleExperience = !isRestaurantBusiness && !isProductCatalogBusiness;
   const serviceRequestCategoryId = getServiceRequestCategoryId(normalizeCompanyCategories(company));
   const isServiceRequestBusiness = !isRestaurantBusiness && !isTechnologyBusiness && !isBeautyBusiness && !isHealthBusiness && !!serviceRequestCategoryId;
-  const categoryVisual = getCompanyCategoryVisual(primaryCategoryId, localizedCategories, tr('sectorsLabel', 'Business'));
+  const categoryVisual = getCompanyCategoryVisual(
+    primaryCategoryId,
+    localizedCategories,
+    tr('sectorsLabel', 'Business'),
+    company?.designPresetId,
+    company?.businessExperience?.layoutId,
+  );
   const serviceCategoryVisual = getCompanyCategoryVisual(
     isTechnologyBusiness ? '1' : isBeautyBusiness ? '3' : isHealthBusiness ? '4' : isProductCatalogBusiness ? productCatalogCategoryId : isServiceRequestBusiness ? serviceRequestCategoryId : primaryCategoryId,
     localizedCategories,
     tr('sectorsLabel', 'Business'),
+    company?.designPresetId,
   );
   useEffect(() => {
     setActiveTab((currentTab) => (
@@ -736,10 +826,27 @@ export default function CompanyDetailScreen({ route, navigation }) {
       ? company?.ownerId?._id
       : company?.ownerId;
   const isOwner =
-    !!company &&
-    !!currentUserId &&
-    String(ownerId || "") === String(currentUserId);
+    company?.isOwner === true ||
+    (!!company &&
+      !!currentUserId &&
+      String(ownerId || "") === String(currentUserId));
   const canEdit = isOwner;
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    if (!companyId || !canEdit) {
+      setServiceViewCounts(null);
+      return () => { active = false; };
+    }
+    getServiceViewCounts(companyId).then((rows) => { if (active) setServiceViewCounts(Object.fromEntries(rows.map((row) => [String(row.id), row.viewCount]))); }).catch(() => { if (active) setServiceViewCounts(null); });
+    return () => { active = false; };
+  }, [companyId, canEdit]));
+  const restaurantMenuImageSuggestions = getRestaurantMenuImageSuggestions(company?.starterMenuSuggestions, services);
+  const draftFeaturedDish = canEdit && !menuProducts.length ? restaurantMenuImageSuggestions[0] : null;
+  const featuredMenuImage = featuredDish?.imageUrl
+    ? imgUrl(featuredDish.imageUrl)
+    : draftFeaturedDish
+      ? imgUrl(carouselImages[0] || company?.backgroundImage || draftFeaturedDish.imageUrl || '')
+      : '';
   const setupState = useMemo(() => getCompanySetupState(company), [company]);
   const ownerCompanyStatus = useMemo(() => getOwnerCompanyStatus(company), [company]);
   const canViewCompany = useMemo(() => {
@@ -874,6 +981,13 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setSelectedCategoryIds(normalizeCompanyCategories(company));
   }, [company]);
 
+  useEffect(() => {
+    if (!company) return;
+    setSelectedDesignPresetId(
+      company.designPresetId || recommendBusinessDesignPresetId(normalizeCompanyCategories(company)[0])
+    );
+  }, [company?._id, company?.designPresetId, company?.categoryId, company?.categoryIds?.join(',')]);
+
   // ── optimistic update ─────────────────────────────────────────────────────────
   const applyUpdate = useCallback(
     (updater) => {
@@ -886,20 +1000,27 @@ export default function CompanyDetailScreen({ route, navigation }) {
     [companyId, currentUserId],
   );
 
-  const saveBeautyServiceCategories = async (categories) => {
+  const saveServiceCategories = async (categories) => {
     if (!ensureCanEdit()) return false;
-    const previousCategories = company?.beautyServiceCategories;
+    const previousCategories = {
+      serviceCategories: company?.serviceCategories,
+      beautyServiceCategories: company?.beautyServiceCategories,
+    };
     const normalizedCategories = categories.map((category) => ({
       id: String(category.id || '').trim(),
       fr: String(category.fr || '').trim(),
       en: String(category.en || '').trim(),
     })).filter((category) => category.id && category.fr && category.en);
-    applyUpdate((previous) => ({ ...previous, beautyServiceCategories: normalizedCategories }));
+    const categoryPayload = {
+      serviceCategories: normalizedCategories,
+      ...(isBeautyBusiness ? { beautyServiceCategories: normalizedCategories } : {}),
+    };
+    applyUpdate((previous) => ({ ...previous, ...categoryPayload }));
     try {
-      await patchCompany(companyId, { beautyServiceCategories: normalizedCategories });
+      await patchCompany(companyId, categoryPayload);
       return true;
     } catch (error) {
-      applyUpdate((previous) => ({ ...previous, beautyServiceCategories: previousCategories }));
+      applyUpdate((previous) => ({ ...previous, ...previousCategories }));
       Alert.alert(tr('error', 'Erreur'), getApiErrorMessage(error, activeLanguage === 'fr' ? 'Impossible d’enregistrer les catégories.' : 'Unable to save categories.'));
       return false;
     }
@@ -1118,36 +1239,132 @@ export default function CompanyDetailScreen({ route, navigation }) {
     }
   };
 
+  const saveDesignPreset = async () => {
+    if (!ensureCanEdit() || savingDesignPreset) return;
+    const previousDesignPresetId = company?.designPresetId;
+    const previousBusinessExperience = company?.businessExperience;
+    const nextBusinessExperience = selectedBusinessExperience || createBusinessExperience(recommendBusinessLayout(primaryCategoryId), activeLanguage);
+    setSavingDesignPreset(true);
+    applyUpdate((previous) => ({
+      ...previous,
+      designPresetId: selectedDesignPresetId,
+      businessExperience: nextBusinessExperience,
+    }));
+    try {
+      await patchCompany(companyId, {
+        designPresetId: selectedDesignPresetId,
+        businessExperience: nextBusinessExperience,
+      });
+      setDesignModalVisible(false);
+    } catch (error) {
+      applyUpdate((previous) => ({
+        ...previous,
+        designPresetId: previousDesignPresetId,
+        businessExperience: previousBusinessExperience,
+      }));
+      Alert.alert(
+        tr('error', 'Error'),
+        getApiErrorMessage(error, activeLanguage === 'fr' ? 'Impossible d’enregistrer ce style.' : 'Unable to save this style.'),
+      );
+    } finally {
+      setSavingDesignPreset(false);
+    }
+  };
+
   // ─── EDIT INFO ────────────────────────────────────────────────────────────────
   const openEditInfoModal = () => {
     if (!ensureCanEdit()) return;
+    setEditName(company?.name || "");
+    setEditDescription(company?.description || "");
+    setEditLogo(company?.logo || "");
+    setEditBackgroundImage(company?.backgroundImage || "");
     setEditPhone(company?.phone || "");
     setEditEmail(company?.email || "");
     setEditLocation(company?.location || "");
+    setEditCoordinates(null);
+    setEditOpeningHours(company?.openingHours || "");
     setEditWebsite(company?.website || "");
+      setContactErrors({});
     setEditInfoModalVisible(true);
+  };
+
+  useEffect(() => {
+    if (!route?.params?.editInfo || !company || !canEdit) return;
+    openEditInfoModal();
+    navigation.setParams({ editInfo: false });
+  }, [route?.params?.editInfo, company?._id, canEdit]);
+
+  const locateEditAddress = async () => {
+    if (locatingEditAddress) return;
+    setLocatingEditAddress(true);
+    try {
+      const result = await confirmCompanyAddress(editLocation, activeLanguage === 'fr');
+      if (result) {
+        setEditLocation(result.address);
+        setEditCoordinates({ latitude: result.latitude, longitude: result.longitude });
+      }
+    } catch (error) {
+      Alert.alert(tr('error', 'Error'), error.message);
+    } finally {
+      setLocatingEditAddress(false);
+    }
   };
 
   const saveInfoChanges = async () => {
     if (!ensureCanEdit()) return;
+    if (!editName.trim()) {
+      Alert.alert(tr('error', 'Error'), activeLanguage === 'fr' ? 'Le nom de l’entreprise est requis.' : 'Business name is required.');
+      return;
+    }
+    const errors = getBusinessContactErrors({ phone: editPhone, email: editEmail }, company);
+    setContactErrors(errors);
+    if (Object.keys(errors).length) {
+      requestAnimationFrame(() => profileEditorScrollRef.current?.scrollToEnd({ animated: true }));
+      return;
+    }
     setEditingSaving(true);
     const previousCompany = { ...company };
-
-    applyUpdate((p) => ({
-      ...p,
-      phone: editPhone.trim(),
-      email: editEmail.trim(),
-      location: editLocation.trim(),
-      website: editWebsite.trim(),
-    }));
-
     try {
-      await patchCompany(companyId, {
+      let preparedAddress;
+      try {
+        preparedAddress = await prepareCompanyAddressForSave({
+          address: editLocation,
+          previousAddress: company?.location,
+          existingCoordinates: company,
+          confirmedCoordinates: editCoordinates,
+          isFrench: activeLanguage === 'fr',
+        });
+      } catch (locationError) {
+        const saveWithoutLocation = await new Promise((resolve) => {
+          Alert.alert(
+            activeLanguage === 'fr' ? 'Adresse non localisée' : 'Address not located',
+            `${locationError.message}\n\n${activeLanguage === 'fr' ? 'Enregistrer sans position sur la carte ?' : 'Save without a map location?'}`,
+            [
+              { text: activeLanguage === 'fr' ? 'Annuler' : 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+              { text: activeLanguage === 'fr' ? 'Enregistrer sans position' : 'Save without location', onPress: () => resolve(true) },
+            ],
+            { cancelable: false },
+          );
+        });
+        if (!saveWithoutLocation) return;
+        preparedAddress = { address: editLocation.trim(), coordinates: null };
+      }
+      if (!preparedAddress) return;
+      const logo = isLocalAssetUri(editLogo) ? await uploadImage(companyId, editLogo) : editLogo;
+      const backgroundImage = isLocalAssetUri(editBackgroundImage) ? await uploadImage(companyId, editBackgroundImage) : editBackgroundImage;
+      const updated = await patchCompany(companyId, {
+        name: editName.trim(),
+        description: editDescription.trim(),
+        logo,
+        backgroundImage,
         phone: editPhone.trim(),
         email: editEmail.trim(),
-        location: editLocation.trim(),
+        location: preparedAddress.address,
+        openingHours: editOpeningHours.trim(),
         website: editWebsite.trim(),
+        ...(preparedAddress.coordinates || {}),
       });
+      applyUpdate((previous) => ({ ...previous, ...updated }));
       setEditInfoModalVisible(false);
       Alert.alert(tr('success', 'Succes'), tr('profileUpdated', 'Informations mises a jour.'));
     } catch (error) {
@@ -1436,10 +1653,18 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setSelectedService(null);
     setSvcName("");
     setSvcPrice("");
-    setSvcCategoryId(beautyServiceCategories[0]?.id || DEFAULT_BEAUTY_SERVICE_CATEGORIES[0].id);
+    setSvcCategoryId(serviceCategories[0]?.id || '');
     setSvcImage("");
+    setSvcImageSource('');
     setSvcVideo("");
     setSvcDescription("");
+    setSvcBrand('');
+    setSvcVehicleType('');
+    setSvcTransmission('');
+    setSvcFuelType('');
+    setSvcSeats('');
+    setSvcLuggage('');
+    setSvcFeatures('');
     setModalVisible(true);
   };
 
@@ -1449,10 +1674,18 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setSelectedService(svc);
     setSvcName(svc.name);
     setSvcPrice(String(svc.price));
-    setSvcCategoryId(svc.categoryId || beautyServiceCategories[0]?.id || DEFAULT_BEAUTY_SERVICE_CATEGORIES[0].id);
+    setSvcCategoryId(svc.categoryId || serviceCategories.find((category) => category.fr === svc.category || category.en === svc.category)?.id || '');
     setSvcImage(svc.image || "");
+    setSvcImageSource(svc.imageSource || '');
     setSvcVideo(svc.video || "");
     setSvcDescription(svc.description || "");
+    setSvcBrand(svc.brand || '');
+    setSvcVehicleType(svc.vehicleType || '');
+    setSvcTransmission(svc.transmission || '');
+    setSvcFuelType(svc.fuelType || '');
+    setSvcSeats(svc.seats == null ? '' : String(svc.seats));
+    setSvcLuggage(svc.luggage == null ? '' : String(svc.luggage));
+    setSvcFeatures(Array.isArray(svc.features) ? svc.features.join(', ') : '');
     setModalVisible(true);
   };
 
@@ -1461,6 +1694,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
     const uri = await pickImage(tr);
     if (uri) {
       setSvcImage(uri);
+      setSvcImageSource('owner');
     }
   };
 
@@ -1480,10 +1714,24 @@ export default function CompanyDetailScreen({ route, navigation }) {
 
     const trimmedPrice = String(svcPrice || '').trim();
     const priceValue = trimmedPrice ? parseFloat(trimmedPrice) : 0;
+    const selectedServiceCategory = serviceCategories.find((category) => category.id === svcCategoryId);
+    const serviceCategoryLabel = selectedServiceCategory
+      ? (activeLanguage === 'fr' ? selectedServiceCategory.fr || selectedServiceCategory.en : selectedServiceCategory.en || selectedServiceCategory.fr)
+      : '';
     // Le prix est optionnel. S'il est fourni, il doit être un nombre positif.
     if (trimmedPrice && (Number.isNaN(priceValue) || priceValue < 0)) {
       return Alert.alert(tr('error', 'Erreur'), tr('servicePriceInvalid', 'Le prix doit etre un nombre positif valide.'));
     }
+
+    const vehicleFields = isVehicleRentalBusiness ? {
+      brand: svcBrand.trim(),
+      vehicleType: svcVehicleType.trim(),
+      transmission: svcTransmission.trim(),
+      fuelType: svcFuelType.trim(),
+      seats: svcSeats.trim() ? Number(svcSeats) : null,
+      luggage: svcLuggage.trim() ? Number(svcLuggage) : null,
+      features: svcFeatures.split(',').map((feature) => feature.trim()).filter(Boolean),
+    } : {};
 
     setSaving(true);
     try {
@@ -1502,9 +1750,12 @@ export default function CompanyDetailScreen({ route, navigation }) {
           name: svcName,
           price: priceValue,
           image: finalImage,
+          imageSource: svcImageSource,
           video: finalVideo,
           description: svcDescription,
-          ...(isBeautyBusiness ? { categoryId: svcCategoryId } : {}),
+          categoryId: svcCategoryId,
+          category: serviceCategoryLabel,
+          ...vehicleFields,
         });
         applyUpdate((p) => ({ ...p, services: [...(p.services || []), data] }));
       } else {
@@ -1512,9 +1763,12 @@ export default function CompanyDetailScreen({ route, navigation }) {
           name: svcName,
           price: priceValue,
           image: finalImage,
+          imageSource: svcImageSource,
           video: finalVideo,
           description: svcDescription,
-          ...(isBeautyBusiness ? { categoryId: svcCategoryId } : {}),
+          categoryId: svcCategoryId,
+          category: serviceCategoryLabel,
+          ...vehicleFields,
         });
         applyUpdate((p) => ({
           ...p,
@@ -1579,11 +1833,11 @@ export default function CompanyDetailScreen({ route, navigation }) {
   }
 
   return (
-    <View style={[styles.root, isRestaurantBusiness && { backgroundColor: themeColors.background }]}>
-      <StatusBar barStyle="light-content" backgroundColor={isBeautyBusiness ? 'transparent' : PURPLE} />
+    <View style={[styles.root, isRestaurantBusiness && { backgroundColor: themeColors.background }, { backgroundColor: categoryVisual.accent }] }>
+      <StatusBar barStyle="light-content" backgroundColor={categoryVisual.accent} />
 
       {/* HEADER */}
-      <SafeAreaView style={[styles.header, isRestaurantBusiness && { backgroundColor: themeColors.pink }, isBeautyBusiness && styles.beautyHeaderOverlay]} edges={["top"]}>
+      <SafeAreaView style={[styles.header, isBeautyBusiness && styles.beautyHeaderOverlay, { backgroundColor: categoryVisual.accent }]} edges={["top"]}>
         <View style={styles.headerRow}>
           <TouchableOpacity
             style={[styles.iconBtn, isBeautyBusiness && styles.beautyHeaderIconBtn]}
@@ -1628,26 +1882,50 @@ export default function CompanyDetailScreen({ route, navigation }) {
       )}
 
       <ScrollView
+        style={{ backgroundColor: isRestaurantBusiness ? themeColors.background : '#F6F6F9' }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: 140 }}
       >
-        {isBeautyBusiness ? (
+        {useBeautyStyleExperience ? (
           <BeautyFashionProfileExperience
             company={company}
             services={services}
             isFrench={activeLanguage === 'fr'}
             mode="pro"
+            businessTypeLabel={categoryVisual.label || tr('sectorsLabel', 'Business')}
+            isBeautyBusiness={isBeautyBusiness}
+            accentColor={categoryVisual.accent}
+            experienceSections={company?.businessExperience?.sections || []}
             canManage={canEdit}
+            onOpenLocation={() => navigation.navigate('BusinessLocation', { companyId })}
+            onOpenSectors={() => setSectorModalVisible(true)}
+            onOpenBusinessModules={() => navigation.navigate('BusinessModules', {
+              companyId: company._id,
+              returnScreen: isBeautyBusiness ? 'BeautyDashboard' : 'BusinessDashboard',
+            })}
+            onOpenWorkspace={() => navigation.navigate(
+              isBeautyBusiness ? 'BeautyDashboard' : 'BusinessDashboard',
+              { companyId },
+            )}
             onAddService={openAdd}
             onEditService={openEdit}
             onDeleteService={deleteService}
             onEditCover={() => carouselImages.length ? editCarouselImage(0) : addCarouselMedia()}
             onManagePayments={() => navigation.navigate('CompanyPaymentSettings', { companyId })}
-            onSaveCategories={saveBeautyServiceCategories}
+            onReviewAIContent={() => navigation.navigate('AIContentDraft', { companyId })}
+            onSaveCategories={saveServiceCategories}
             onAddGalleryImage={addGalleryImage}
             onEditGalleryImage={editGalleryImage}
           />
         ) : null}
+
+        {canEdit && (
+          <TouchableOpacity style={[styles.editInfoBtn, styles.profileEditBtn]} onPress={openEditInfoModal} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Modifier les informations de l’entreprise' : 'Edit business information'}>
+            <Pencil size={15} color={categoryVisual.accent} />
+            <Text style={styles.editInfoBtnText}>{activeLanguage === 'fr' ? 'Modifier les informations' : 'Edit business information'}</Text>
+          </TouchableOpacity>
+        )}
 
         {shouldShowSetupGuide && (
           <View style={styles.setupCard}>
@@ -1830,60 +2108,77 @@ export default function CompanyDetailScreen({ route, navigation }) {
         )} */}
 
         <View>
-          {canEdit && !isRestaurantBusiness && !isBeautyBusiness && (
+          {canEdit && !isRestaurantBusiness && !isBeautyBusiness && !useBeautyStyleExperience && (
             <View style={styles.quickActionsRow}>
-              {!isRestaurantBusiness && (
-                <TouchableOpacity
-                  style={styles.quickActionBtn}
-                  onPress={openAdd}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.quickActionText}>+ {tr('services', 'Services')}</Text>
-                </TouchableOpacity>
-              )}
-
               <TouchableOpacity
-                style={[styles.quickActionBtn, uploading && { opacity: 0.5 }]}
-                onPress={addGalleryImage}
-                disabled={uploading}
+                style={[styles.quickActionBtn, styles.quickActionBtnPrimary, { backgroundColor: categoryVisual.accent, borderColor: categoryVisual.accent }]}
+                onPress={() => {
+                  if (!isProductCatalogBusiness) {
+                    openAdd();
+                    return;
+                  }
+                  const tabsNavigation = navigation.getParent?.();
+                  const routeNames = tabsNavigation?.getState?.().routeNames || [];
+                  if (routeNames.includes('Inventory')) tabsNavigation.navigate('Inventory');
+                  else navigation.navigate('BusinessModules', { companyId: company._id, returnScreen: 'BusinessDashboard' });
+                }}
                 activeOpacity={0.85}
+                accessibilityRole="button"
               >
-                <Text style={styles.quickActionText}>+ {tr('tabGallery', 'Galerie')}</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.quickActionBtn}
-                onPress={() => setSectorModalVisible(true)}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.quickActionText}>
-                  {tr('sectorsLabel', 'Sectors')}
+                {isProductCatalogBusiness ? <Grid2X2 size={15} color="#FFFFFF" /> : <CalendarDays size={15} color="#FFFFFF" />}
+                <Text style={[styles.quickActionText, styles.quickActionTextPrimary]} numberOfLines={1}>
+                  {isProductCatalogBusiness ? tr('productsTitle', 'Products') : tr('services', 'Services')}
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.quickActionBtn}
-                onPress={() => navigation.navigate('BusinessModules', {
-                  companyId: company._id,
-                  returnScreen: normalizeCompanyCategories(company).includes('2') ? 'RestaurantDashboard' : 'CompanyOverview',
-                })}
+                style={[styles.quickActionBtn, { backgroundColor: '#FFFFFF', borderColor: '#E8E1DB' }]}
+                onPress={() => setSectorModalVisible(true)}
                 activeOpacity={0.85}
+                accessibilityRole="button"
               >
-                <Text style={styles.quickActionText}>{tr('businessModules', 'Modules métier')}</Text>
+                <Tags size={15} color={categoryVisual.accent} />
+                <Text style={[styles.quickActionText, { color: '#211D1B' }]} numberOfLines={1}>{tr('sectorsLabel', 'Sectors')}</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.quickActionBtn, { backgroundColor: '#FFFFFF', borderColor: '#E8E1DB' }]}
+                onPress={() => navigation.navigate('BusinessModules', { companyId: company._id, returnScreen: 'BusinessDashboard' })}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+              >
+                <Grid2X2 size={15} color={categoryVisual.accent} />
+                <Text style={[styles.quickActionText, { color: '#211D1B' }]} numberOfLines={1}>{tr('businessModules', 'Modules métier')}</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.quickActionBtn, { backgroundColor: '#FFFFFF', borderColor: '#E8E1DB' }]}
+                onPress={() => navigation.navigate('BusinessDashboard', { companyId: company._id })}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+              >
+                <LayoutDashboard size={15} color={categoryVisual.accent} />
+                <Text style={[styles.quickActionText, { color: '#211D1B' }]} numberOfLines={1}>{tr('companyWorkspace', activeLanguage === 'fr' ? 'Espace Pro' : 'Workspace')}</Text>
               </TouchableOpacity>
             </View>
           )}
 
           {canEdit && !isRestaurantBusiness && !isBeautyBusiness && !!selectedCategoryLabels.length && (
             <View style={styles.sectorBadgeWrap}>
+              <View style={styles.sectorBadgeLabel}>
+                <Tags size={12} color={categoryVisual.accent} />
+                <Text style={[styles.sectorBadgeLabelText, { color: categoryVisual.accent }]}>
+                  {activeLanguage === 'fr' ? 'Secteurs actifs' : 'Active sectors'}
+                </Text>
+              </View>
               {selectedCategoryLabels.slice(0, 6).map((label) => (
-                <View key={label} style={styles.sectorBadge}>
-                  <Text style={styles.sectorBadgeText} numberOfLines={1}>{label}</Text>
+                <View key={label} style={[styles.sectorBadge, { backgroundColor: categoryVisual.background, borderColor: categoryVisual.shape }]}>
+                  <Text style={[styles.sectorBadgeText, { color: categoryVisual.accent }]} numberOfLines={1}>{label}</Text>
                 </View>
               ))}
               {selectedCategoryLabels.length > 6 && (
-                <View style={styles.sectorBadge}>
-                  <Text style={styles.sectorBadgeText}>+{selectedCategoryLabels.length - 6}</Text>
+                <View style={[styles.sectorBadge, { backgroundColor: categoryVisual.background, borderColor: categoryVisual.shape }]}>
+                  <Text style={[styles.sectorBadgeText, { color: categoryVisual.accent }]}>+{selectedCategoryLabels.length - 6}</Text>
                 </View>
               )}
             </View>
@@ -1891,21 +2186,23 @@ export default function CompanyDetailScreen({ route, navigation }) {
         </View>
 
         {/* TABS */}
-        {!isBeautyBusiness ? <View style={[styles.tabRow, isRestaurantBusiness && styles.restaurantTabRow]}>
-          {(isRestaurantBusiness ? ['menu', 'sectors', 'modules', 'workspace'] : ['services', 'gallery']).map((tab) => {
-            const Icon = { menu: Utensils, sectors: Tags, modules: Grid2X2, workspace: LayoutDashboard }[tab];
-            const isActive = activeTab === tab;
-            const label = tab === 'menu'
-              ? tr('restaurantMenu', 'Menu')
-              : tab === 'services'
-                ? tr('services', 'Services')
-                : tab === 'sectors'
-                  ? tr('sectorsLabel', 'Secteurs')
-                  : tab === 'modules'
-                    ? tr('businessModules', 'Modules métier')
-                    : tab === 'workspace'
-                      ? tr('companyWorkspace', activeLanguage === 'fr' ? 'Espace Pro' : 'Workspace')
-                      : `${tr('tabGallery', 'Gallery')} 🖼`;
+        {!useBeautyStyleExperience ? <View style={[styles.tabRow, styles.restaurantTabRow]}>
+          {[primaryWorkspaceTab, 'sectors', 'modules', 'workspace'].map((tab) => {
+            const Icon = {
+              menu: Utensils,
+              services: isProductCatalogBusiness ? Grid2X2 : CalendarDays,
+              sectors: Tags,
+              modules: Grid2X2,
+              workspace: LayoutDashboard,
+            }[tab];
+            const isActive = tab === primaryWorkspaceTab && activeTab === primaryWorkspaceTab;
+            const label = tab === primaryWorkspaceTab
+              ? primaryWorkspaceLabel
+              : tab === 'sectors'
+                ? tr('sectorsLabel', 'Secteurs')
+                : tab === 'modules'
+                  ? tr('businessModules', 'Modules métier')
+                  : tr('companyWorkspace', activeLanguage === 'fr' ? 'Espace Pro' : 'Workspace');
 
             return (
               <TouchableOpacity
@@ -1914,17 +2211,18 @@ export default function CompanyDetailScreen({ route, navigation }) {
                 accessibilityLabel={label}
                 style={[
                   styles.tab,
-                  isRestaurantBusiness && styles.restaurantTab,
-                  isRestaurantBusiness && {
-                    backgroundColor: isActive ? themeColors.pink : themeColors.surface,
-                    borderColor: isActive ? themeColors.pink : themeColors.border,
+                  styles.restaurantTab,
+                  {
+                    backgroundColor: isActive ? categoryVisual.accent : themeColors.surface,
+                    borderColor: isActive ? categoryVisual.accent : themeColors.border,
                   },
-                  activeTab === tab && !isRestaurantBusiness &&
-                    (tab === 'services' ? styles.tabActive : styles.tabActiveOutline),
                 ]}
                 onPress={() => {
                   if (tab === 'workspace') {
-                    navigation.navigate('RestaurantDashboard');
+                    const workspaceRoute = isRestaurantBusiness
+                      ? 'RestaurantDashboard'
+                      : isBeautyBusiness ? 'BeautyDashboard' : 'BusinessDashboard';
+                    navigation.navigate(workspaceRoute, { companyId });
                     return;
                   }
                   if (tab === 'sectors') {
@@ -1934,23 +2232,21 @@ export default function CompanyDetailScreen({ route, navigation }) {
                   if (tab === 'modules') {
                     navigation.navigate('BusinessModules', {
                       companyId: company._id,
-                      returnScreen: normalizeCompanyCategories(company).includes('2') ? 'RestaurantDashboard' : 'CompanyOverview',
+                      returnScreen: isRestaurantBusiness ? 'RestaurantDashboard' : isBeautyBusiness ? 'BeautyDashboard' : 'BusinessDashboard',
                     });
                     return;
                   }
                   setActiveTab(tab);
                 }}
               >
-                {isRestaurantBusiness && Icon ? (
+                {Icon ? (
                   <Icon size={17} color={isActive ? '#FFFFFF' : themeColors.muted} strokeWidth={2} />
                 ) : null}
                 <Text
                   style={[
                     styles.tabText,
-                    isRestaurantBusiness && styles.restaurantTabText,
-                    isRestaurantBusiness && { color: isActive ? '#FFFFFF' : themeColors.muted },
-                    activeTab === tab && !isRestaurantBusiness &&
-                      (tab === 'services' ? styles.tabTextActive : styles.tabTextOutline),
+                    styles.restaurantTabText,
+                    { color: isActive ? '#FFFFFF' : themeColors.muted },
                   ]}
                 >
                   {label}
@@ -1977,19 +2273,19 @@ export default function CompanyDetailScreen({ route, navigation }) {
                 </TouchableOpacity>
               ) : null}
             </View>
-            {!menuProductsLoading && !menuProductsError && menuProducts.length ? (
+            {!menuProductsLoading && !menuProductsError && (menuProducts.length || draftFeaturedDish) ? (
               <TouchableOpacity
                 activeOpacity={0.9}
                 style={[styles.proFeaturedBanner, { backgroundColor: themeColors.surfaceRaised }]}
                 onPress={() => canEdit && navigation.getParent()?.navigate('Inventory', { companyId })}
               >
-                {featuredDish?.imageUrl ? <Image source={{ uri: imgUrl(featuredDish.imageUrl) }} style={styles.proFeaturedImage} /> : null}
+                {featuredMenuImage ? <Image source={{ uri: featuredMenuImage }} style={styles.proFeaturedImage} /> : null}
                 <View style={styles.proFeaturedScrim} />
                 <View style={[styles.proFeaturedBadge, { backgroundColor: themeColors.pink }]}>
-                  <Text style={styles.proFeaturedBadgeText}>{activeLanguage === 'fr' ? 'Coup de cœur · vu par les clients' : "Chef's pick · shown to customers"}</Text>
+                  <Text style={styles.proFeaturedBadgeText}>{draftFeaturedDish ? (activeLanguage === 'fr' ? 'Suggestion de menu · brouillon' : 'Menu suggestion · draft') : activeLanguage === 'fr' ? 'Coup de cœur · vu par les clients' : "Chef's pick · shown to customers"}</Text>
                 </View>
                 <Text style={styles.proFeaturedTitle} numberOfLines={2}>
-                  {featuredDish ? featuredDish.name : (activeLanguage === 'fr' ? 'Aucun plat du chef choisi. Active « Plat du chef » dans la fiche d’un plat.' : 'No chef’s pick yet. Turn on “Chef’s pick” in a dish.')}
+                  {featuredDish?.name || draftFeaturedDish?.name || (activeLanguage === 'fr' ? 'Aucun plat du chef choisi. Active « Plat du chef » dans la fiche d’un plat.' : 'No chef’s pick yet. Turn on “Chef’s pick” in a dish.')}
                 </Text>
               </TouchableOpacity>
             ) : null}
@@ -2003,6 +2299,21 @@ export default function CompanyDetailScreen({ route, navigation }) {
                   <TouchableOpacity style={styles.restaurantAddButton} onPress={() => navigation.getParent()?.navigate('Inventory', { companyId })}>
                     <Text style={styles.restaurantAddButtonText}>＋ {tr('addFirstMenuItem', 'Add the first dish')}</Text>
                   </TouchableOpacity>
+                ) : null}
+                {canEdit && restaurantMenuImageSuggestions.length ? (
+                  <View style={styles.restaurantDraftMenu}>
+                    <Text style={[styles.restaurantDraftMenuTitle, { color: themeColors.text }]}>{activeLanguage === 'fr' ? 'Suggestions de menu à personnaliser' : 'Menu suggestions to customize'}</Text>
+                    <Text style={[styles.restaurantDraftMenuHint, { color: themeColors.muted }]}>{activeLanguage === 'fr' ? 'Brouillons privés · vérifie les plats, les photos et les prix avant publication.' : 'Private drafts · review dishes, photos, and prices before publishing.'}</Text>
+                    {restaurantMenuImageSuggestions.map((item, index) => (
+                      <View key={`${item.name}-${index}`} style={[styles.restaurantMenuRow, { borderTopColor: themeColors.border }]}>
+                        {item.imageUrl ? <Image source={{ uri: imgUrl(item.imageUrl) }} style={styles.restaurantMenuImage} /> : <View style={[styles.restaurantMenuImageEmpty, { backgroundColor: themeColors.surfaceRaised }]}><Text>🍲</Text></View>}
+                        <View style={styles.restaurantMenuItemCopy}>
+                          <Text style={[styles.restaurantMenuItemName, { color: themeColors.text }]} numberOfLines={1}>{item.name}</Text>
+                          <Text style={[styles.restaurantMenuItemMeta, { color: themeColors.muted }]} numberOfLines={1}>{item.category || (activeLanguage === 'fr' ? 'Suggestion' : 'Suggestion')} · {activeLanguage === 'fr' ? 'Prix à définir' : 'Price to set'}</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
                 ) : null}
               </View>
             ) : null}
@@ -2115,6 +2426,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
                       ? `$${Number(service.price).toFixed(2)}`
                       : tr('beautyQuoteLabel', activeLanguage === 'fr' ? 'Sur demande' : 'Price on request')}
                   </Text>
+                  {canEdit && typeof service.viewCount === 'number' ? <Text style={[styles.beautyServiceDescription, { color: themeColors.muted }]}>{service.viewCount} {activeLanguage === 'fr' ? 'visiteurs uniques connectés' : 'unique signed-in visitors'}</Text> : null}
                 </View>
                 {canEdit ? (
                   <View style={styles.beautyServiceActions}>
@@ -2137,7 +2449,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
           </View>
         ) : null}
 
-        {activeTab === "services" && !isProductCatalogBusiness && !isBeautyBusiness && (
+        {activeTab === "services" && !isProductCatalogBusiness && !useBeautyStyleExperience && (
           <View>
             {canEdit && (
               <View style={styles.sectionHeader}>
@@ -2208,12 +2520,17 @@ export default function CompanyDetailScreen({ route, navigation }) {
                     <Text style={styles.serviceName} numberOfLines={1}>
                       {s.name}
                     </Text>
+                    {canEdit && typeof s.viewCount === 'number' ? <Text style={styles.serviceViewCount}>{s.viewCount} {activeLanguage === 'fr' ? 'visiteurs uniques connectés' : 'unique signed-in visitors'}</Text> : null}
                     {s.description ? (
                       <Text style={styles.serviceDescription} numberOfLines={2}>
                         {s.description}
                       </Text>
                     ) : null}
-                    {(isTechnologyBusiness || isBeautyBusiness || isHealthBusiness || isServiceRequestBusiness) && Number(s.price || 0) <= 0 ? (
+                    {s.price === null || s.price === undefined ? (
+                      <Text style={styles.servicePrice}>
+                        {tr('serviceRequestPriceLabel', activeLanguage === 'fr' ? 'Sur demande' : 'On request')}
+                      </Text>
+                    ) : (isTechnologyBusiness || isBeautyBusiness || isHealthBusiness || isServiceRequestBusiness) && Number(s.price || 0) <= 0 ? (
                       <Text style={styles.servicePrice}>
                         {isTechnologyBusiness
                           ? tr('technologyQuoteLabel', activeLanguage === 'fr' ? 'Sur devis' : 'On request')
@@ -2252,7 +2569,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
         )}
 
         {/* GALLERY */}
-        {activeTab === "gallery" && !isBeautyBusiness && (
+        {activeTab === "gallery" && !useBeautyStyleExperience && (
           <View>
             {canEdit && (
               <View style={styles.sectionHeader}>
@@ -2329,7 +2646,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
         visible={editInfoModalVisible}
         animationType="slide"
         transparent
-        onRequestClose={() => setEditInfoModalVisible(false)}
+        onRequestClose={() => { if (!editingSaving && !locatingEditAddress) setEditInfoModalVisible(false); }}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -2339,65 +2656,91 @@ export default function CompanyDetailScreen({ route, navigation }) {
           <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
             <View style={styles.modalOverlay}>
               <TouchableWithoutFeedback onPress={() => {}}>
-                <View style={styles.modalSheet}>
-                  <View style={styles.handle} />
-                  <Text style={styles.modalTitle}>{tr('editInfoTitle', 'Modifier les informations')}</Text>
+                <View style={profileStyles.profileEditorSheet}>
+                  <View style={profileStyles.profileEditorHandle} />
+                  <View style={profileStyles.profileEditorHeader}>
+                    <View style={profileStyles.profileEditorHeading}>
+                      <Text style={profileStyles.profileEditorEyebrow}>{activeLanguage === 'fr' ? 'PROFIL ENTREPRISE' : 'BUSINESS PROFILE'}</Text>
+                      <Text style={profileStyles.profileEditorTitle}>{activeLanguage === 'fr' ? 'Modifier les informations' : 'Edit business details'}</Text>
+                    </View>
+                    <TouchableOpacity style={profileStyles.profileEditorClose} onPress={() => setEditInfoModalVisible(false)} disabled={editingSaving || locatingEditAddress} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Fermer' : 'Close'}>
+                      <X size={20} color={profilePalette.text} />
+                    </TouchableOpacity>
+                  </View>
 
-                  <TextInput
-                    placeholder={tr('phone', 'Telephone')}
-                    placeholderTextColor="#aaa"
-                    value={editPhone}
-                    onChangeText={setEditPhone}
-                    style={styles.input}
-                    keyboardType="phone-pad"
-                  />
+                  <ScrollView ref={profileEditorScrollRef} style={profileStyles.profileEditorScroll} contentContainerStyle={profileStyles.profileEditorContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}>
+                    <View style={profileStyles.profileEditorSection}>
+                      <Text style={profileStyles.profileSectionTitle}>{activeLanguage === 'fr' ? 'Identité' : 'Identity'}</Text>
+                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Nom de l’entreprise' : 'Business name'}</Text>
+                      <TextInput value={editName} onChangeText={setEditName} placeholder={activeLanguage === 'fr' ? 'Nom de l’entreprise' : 'Business name'} placeholderTextColor={profilePalette.textMuted} style={profileStyles.profileInput} accessibilityLabel={activeLanguage === 'fr' ? 'Nom de l’entreprise' : 'Business name'} />
+                      <Text style={profileStyles.profileFieldLabel}>Description</Text>
+                      <TextInput value={editDescription} onChangeText={setEditDescription} placeholder={activeLanguage === 'fr' ? 'Présentez votre entreprise' : 'Describe your business'} placeholderTextColor={profilePalette.textMuted} style={[profileStyles.profileInput, profileStyles.profileDescription]} multiline accessibilityLabel="Description" />
+                    </View>
 
-                  <TextInput
-                    placeholder={tr('email', 'Email')}
-                    placeholderTextColor="#aaa"
-                    value={editEmail}
-                    onChangeText={setEditEmail}
-                    style={styles.input}
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                  />
+                    <View style={profileStyles.profileEditorSection}>
+                      <Text style={profileStyles.profileSectionTitle}>Images</Text>
+                      <View style={profileStyles.profileMediaRow}>
+                        {[
+                          { key: 'logo', label: 'Logo', uri: editLogo, setUri: setEditLogo },
+                          { key: 'background', label: activeLanguage === 'fr' ? 'Image de fond' : 'Background image', uri: editBackgroundImage, setUri: setEditBackgroundImage },
+                        ].map((media) => (
+                          <TouchableOpacity key={media.key} style={profileStyles.profileMediaItem} onPress={async () => { const uri = await pickImage(tr); if (uri) media.setUri(uri); }} disabled={editingSaving} accessibilityRole="button" accessibilityLabel={`${activeLanguage === 'fr' ? 'Modifier' : 'Change'} ${media.label}`}>
+                            <View style={profileStyles.profileMediaPreview}>
+                              {media.uri ? <Image source={{ uri: imgUrl(media.uri) }} style={profileStyles.profileMediaImage} /> : <ImagePlus size={22} color={profilePalette.textMuted} />}
+                            </View>
+                            <View style={profileStyles.profileMediaCopy}>
+                              <Text style={profileStyles.profileMediaLabel}>{media.label}</Text>
+                              <Text style={profileStyles.profileMediaAction}>{activeLanguage === 'fr' ? 'Modifier' : 'Change'}</Text>
+                            </View>
+                            <Pencil size={15} color={profilePalette.textMuted} />
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    </View>
 
-                  <TextInput
-                    placeholder={tr('locationAddressPlaceholder', 'Localisation/Adresse')}
-                    placeholderTextColor="#aaa"
-                    value={editLocation}
-                    onChangeText={setEditLocation}
-                    style={styles.input}
-                  />
+                    <View style={profileStyles.profileEditorSection}>
+                      <Text style={profileStyles.profileSectionTitle}>{activeLanguage === 'fr' ? 'Adresse et horaires' : 'Location and hours'}</Text>
+                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Adresse' : 'Address'}</Text>
+                      <TextInput value={editLocation} onChangeText={(value) => { setEditLocation(value); setEditCoordinates(null); }} editable={!locatingEditAddress} placeholder={activeLanguage === 'fr' ? 'Rue, ville, région, code postal' : 'Street, city, region, postal code'} placeholderTextColor={profilePalette.textMuted} style={profileStyles.profileInput} accessibilityLabel={activeLanguage === 'fr' ? 'Adresse' : 'Address'} />
+                      <TouchableOpacity onPress={locateEditAddress} disabled={locatingEditAddress || editingSaving} style={profileStyles.profileLocateButton} accessibilityRole="button">
+                        {locatingEditAddress ? <ActivityIndicator size="small" color={profileAccent} /> : <Search size={16} color={profileAccent} />}
+                        <Text style={profileStyles.profileLocateText}>{locatingEditAddress ? (activeLanguage === 'fr' ? 'Recherche...' : 'Searching...') : (activeLanguage === 'fr' ? 'Localiser cette adresse' : 'Find this address')}</Text>
+                      </TouchableOpacity>
+                      {editCoordinates ? (
+                        <View style={[profileStyles.profileLocationStatus, profileStyles.profileLocationSuccess]}><CheckCircle2 size={16} color={profileSuccess} /><Text style={profileStyles.profileLocationSuccessText}>{activeLanguage === 'fr' ? 'Adresse localisée' : 'Address located'}</Text></View>
+                      ) : editLocation.trim() && (editLocation.trim() !== String(company?.location || '').trim() || !Number.isFinite(company?.latitude) || !Number.isFinite(company?.longitude)) ? (
+                        <View style={profileStyles.profileLocationStatus}><AlertCircle size={16} color={profileWarning} /><Text style={profileStyles.profileLocationStatusText}>{activeLanguage === 'fr' ? 'Adresse non localisée. Les alertes de proximité ne sont pas disponibles.' : 'Address not located. Nearby alerts are unavailable.'}</Text></View>
+                      ) : editLocation.trim() ? (
+                        <View style={[profileStyles.profileLocationStatus, profileStyles.profileLocationSuccess]}><MapPin size={16} color={profileSuccess} /><Text style={profileStyles.profileLocationSuccessText}>{activeLanguage === 'fr' ? 'Adresse localisée' : 'Address located'}</Text></View>
+                      ) : null}
+                      <BusinessHoursEditor key={`${companyId}:${editInfoModalVisible}`} value={editOpeningHours} onChange={setEditOpeningHours} isFrench={activeLanguage === 'fr'} isDark={isDark} palette={profilePalette} accent={profileAccent} disabled={editingSaving || locatingEditAddress} />
+                    </View>
 
-                  <TextInput
-                    placeholder={tr('website', 'Site web')}
-                    placeholderTextColor="#aaa"
-                    value={editWebsite}
-                    onChangeText={setEditWebsite}
-                    style={styles.input}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                  />
+                    <View style={profileStyles.profileEditorSection}>
+                      <Text style={profileStyles.profileSectionTitle}>Contact</Text>
+                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Téléphone' : 'Phone'}</Text>
+                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Téléphone professionnel' : 'Business phone'}</Text>
+                      <View style={profileStyles.profileContactField}>
+                        <View pointerEvents="none" style={profileStyles.profileContactIcon}><Phone size={17} color={profilePalette.textMuted} /></View>
+                        <TextInput value={editPhone} onChangeText={(value) => { setEditPhone(value); setContactErrors((current) => ({ ...current, phone: undefined })); }} placeholder="+1 817 555 0123" placeholderTextColor={profilePalette.textMuted} style={[profileStyles.profileInput, profileStyles.profileContactInput, contactErrors.phone && { borderColor: isDark ? '#FF8A80' : '#B42318' }]} keyboardType="phone-pad" autoComplete="tel" accessibilityLabel={activeLanguage === 'fr' ? 'Téléphone professionnel' : 'Business phone'} />
+                      </View>
+                      {contactErrors.phone ? <Text style={[profileStyles.profileContactError, { color: isDark ? '#FF8A80' : '#B42318' }]} accessibilityRole="alert">{activeLanguage === 'fr' ? 'Saisissez un numéro avec au moins 6 chiffres.' : 'Enter a phone number with at least 6 digits.'}</Text> : null}
+                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Email professionnel' : 'Business email'}</Text>
+                      <View style={profileStyles.profileContactField}>
+                        <View pointerEvents="none" style={profileStyles.profileContactIcon}><Mail size={17} color={profilePalette.textMuted} /></View>
+                        <TextInput value={editEmail} onChangeText={(value) => { setEditEmail(value); setContactErrors((current) => ({ ...current, email: undefined })); }} placeholder="contact@example.com" placeholderTextColor={profilePalette.textMuted} style={[profileStyles.profileInput, profileStyles.profileContactInput, contactErrors.email && { borderColor: isDark ? '#FF8A80' : '#B42318' }]} keyboardType="email-address" autoComplete="email" autoCapitalize="none" autoCorrect={false} accessibilityLabel={activeLanguage === 'fr' ? 'Email professionnel' : 'Business email'} />
+                      </View>
+                      {contactErrors.email ? <Text style={[profileStyles.profileContactError, { color: isDark ? '#FF8A80' : '#B42318' }]} accessibilityRole="alert">{activeLanguage === 'fr' ? 'Saisissez une adresse email valide.' : 'Enter a valid email address.'}</Text> : null}
+                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Site web' : 'Website'}</Text>
+                      <TextInput value={editWebsite} onChangeText={setEditWebsite} placeholder="https://" placeholderTextColor={profilePalette.textMuted} style={profileStyles.profileInput} keyboardType="url" autoCapitalize="none" autoCorrect={false} accessibilityLabel={activeLanguage === 'fr' ? 'Site web' : 'Website'} />
+                    </View>
+                  </ScrollView>
 
-                  <TouchableOpacity
-                    style={[styles.saveBtn, editingSaving && { opacity: 0.6 }]}
-                    onPress={saveInfoChanges}
-                    disabled={editingSaving}
-                  >
-                    {editingSaving ? (
-                      <ActivityIndicator color="#fff" />
-                    ) : (
-                      <Text style={styles.saveBtnText}>{tr('save', 'Enregistrer')}</Text>
-                    )}
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    onPress={() => setEditInfoModalVisible(false)}
-                    style={styles.cancelBtn}
-                  >
-                    <Text style={styles.cancelText}>{tr('cancelLabel', 'Annuler')}</Text>
-                  </TouchableOpacity>
+                  <SafeAreaView edges={['bottom']} style={profileStyles.profileEditorFooter}>
+                    <TouchableOpacity style={[profileStyles.profileSaveButton, (editingSaving || locatingEditAddress) && profileStyles.profileSaveDisabled]} onPress={saveInfoChanges} disabled={editingSaving || locatingEditAddress} accessibilityRole="button">
+                      {editingSaving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={profileStyles.profileSaveText}>{activeLanguage === 'fr' ? 'Enregistrer les modifications' : 'Save changes'}</Text>}
+                    </TouchableOpacity>
+                  </SafeAreaView>
                 </View>
               </TouchableWithoutFeedback>
             </View>
@@ -2411,6 +2754,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
         transparent={false}
         onRequestClose={() => setGalleryViewerVisible(false)}
       >
+        <SafeAreaProvider>
         <View style={styles.galleryViewerRoot}>
           <SafeAreaView style={styles.galleryViewerHeader} edges={["top"]}>
             <TouchableOpacity
@@ -2455,6 +2799,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
             )}
           />
         </View>
+        </SafeAreaProvider>
       </Modal>
 
       <Modal
@@ -2562,7 +2907,66 @@ export default function CompanyDetailScreen({ route, navigation }) {
         </KeyboardAvoidingView>
       </Modal>
 
-      
+      <Modal
+        visible={designModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setDesignModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalSheet, styles.designModalSheet]}>
+            <View style={styles.handle} />
+            <Text style={styles.modalTitle}>
+              {activeLanguage === 'fr' ? 'Style de la vitrine' : 'Storefront design'}
+            </Text>
+            <Text style={styles.sectorHint}>
+              {activeLanguage === 'fr'
+                ? 'Prévisualise et applique une direction visuelle à cette entreprise.'
+                : 'Preview and apply a visual direction to this business.'}
+            </Text>
+            <ScrollView style={styles.designModalScroll} contentContainerStyle={styles.designModalScrollContent} showsVerticalScrollIndicator={false}>
+              <CompanyDesignPicker
+                selectedId={selectedDesignPresetId}
+                recommendedId={recommendBusinessDesignPresetId(primaryCategoryId)}
+                onSelect={setSelectedDesignPresetId}
+                language={activeLanguage}
+                companyName={company?.name}
+                description={company?.description}
+                location={company?.location}
+                categoryIcon={categoryVisual.icon}
+                categoryVisual={getCompanyCategoryVisual(
+                  primaryCategoryId,
+                  localizedCategories,
+                  tr('sectorsLabel', 'Business'),
+                  'signature',
+                )}
+              />
+              <View style={styles.storefrontStructureSection}>
+                <Text style={styles.storefrontStructureTitle}>
+                  {activeLanguage === 'fr' ? 'Structure de la vitrine' : 'Storefront structure'}
+                </Text>
+                <BusinessExperiencePicker
+                  value={selectedBusinessExperience || company?.businessExperience || createBusinessExperience(recommendBusinessLayout(primaryCategoryId), activeLanguage)}
+                  onChange={setSelectedBusinessExperience}
+                  language={activeLanguage}
+                />
+              </View>
+            </ScrollView>
+            <TouchableOpacity
+              style={[styles.saveBtn, { backgroundColor: categoryVisual.accent }, savingDesignPreset && { opacity: 0.6 }]}
+              onPress={saveDesignPreset}
+              disabled={savingDesignPreset}
+            >
+              {savingDesignPreset
+                ? <ActivityIndicator color="#FFFFFF" />
+                : <Text style={styles.saveBtnText}>{activeLanguage === 'fr' ? 'Appliquer le style' : 'Apply style'}</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setDesignModalVisible(false)} style={styles.cancelBtn}>
+              <Text style={styles.cancelText}>{tr('cancelLabel', 'Cancel')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
 
 
@@ -2685,7 +3089,9 @@ export default function CompanyDetailScreen({ route, navigation }) {
               />
 
               <TextInput
-                placeholder={isTechnologyBusiness
+                placeholder={isVehicleRentalBusiness
+                  ? (activeLanguage === 'fr' ? 'Nom du véhicule ou de l’offre' : 'Vehicle or rental offer name')
+                  : isTechnologyBusiness
                   ? tr('technologyServiceNamePlaceholder', activeLanguage === 'fr' ? 'Nom de la prestation ou solution IT' : 'IT service or solution name')
                   : isBeautyBusiness
                     ? tr('beautyServiceNamePlaceholder', activeLanguage === 'fr' ? 'Nom de la prestation beaute ou mode' : 'Beauty or fashion service name')
@@ -2705,7 +3111,9 @@ export default function CompanyDetailScreen({ route, navigation }) {
               
               <TextInput
                 ref={priceRef}
-                placeholder={isTechnologyBusiness
+                placeholder={isVehicleRentalBusiness
+                  ? (activeLanguage === 'fr' ? 'Tarif journalier (ex. 120.00)' : 'Daily rate (e.g. 120.00)')
+                  : isTechnologyBusiness
                   ? tr('technologyPricePlaceholder', activeLanguage === 'fr' ? 'Tarif (laisser vide pour un devis)' : 'Price (leave blank for a quote)')
                   : isHealthBusiness
                     ? tr('healthPricePlaceholder', activeLanguage === 'fr' ? 'Prix de la consultation (0 si a confirmer)' : 'Consultation price (0 if to be confirmed)')
@@ -2720,11 +3128,30 @@ export default function CompanyDetailScreen({ route, navigation }) {
                 blurOnSubmit={false}
               />
 
-              {isBeautyBusiness ? (
+              {isVehicleRentalBusiness ? (
+                <View style={styles.vehicleDetailsEditor}>
+                  <Text style={styles.vehicleDetailsHeading}>{activeLanguage === 'fr' ? 'Détails du véhicule' : 'Vehicle details'}</Text>
+                  <View style={styles.vehicleDetailsRow}>
+                    <TextInput placeholder={activeLanguage === 'fr' ? 'Marque' : 'Brand'} placeholderTextColor="#8A938D" value={svcBrand} onChangeText={setSvcBrand} style={[styles.input, styles.vehicleDetailsInput]} />
+                    <TextInput placeholder={activeLanguage === 'fr' ? 'Type (SUV, berline...)' : 'Type (SUV, sedan...)'} placeholderTextColor="#8A938D" value={svcVehicleType} onChangeText={setSvcVehicleType} style={[styles.input, styles.vehicleDetailsInput]} />
+                  </View>
+                  <View style={styles.vehicleDetailsRow}>
+                    <TextInput placeholder={activeLanguage === 'fr' ? 'Boîte' : 'Transmission'} placeholderTextColor="#8A938D" value={svcTransmission} onChangeText={setSvcTransmission} style={[styles.input, styles.vehicleDetailsInput]} />
+                    <TextInput placeholder={activeLanguage === 'fr' ? 'Carburant' : 'Fuel'} placeholderTextColor="#8A938D" value={svcFuelType} onChangeText={setSvcFuelType} style={[styles.input, styles.vehicleDetailsInput]} />
+                  </View>
+                  <View style={styles.vehicleDetailsRow}>
+                    <TextInput placeholder={activeLanguage === 'fr' ? 'Places' : 'Seats'} placeholderTextColor="#8A938D" value={svcSeats} onChangeText={setSvcSeats} keyboardType="number-pad" style={[styles.input, styles.vehicleDetailsInput]} />
+                    <TextInput placeholder={activeLanguage === 'fr' ? 'Bagages' : 'Bags'} placeholderTextColor="#8A938D" value={svcLuggage} onChangeText={setSvcLuggage} keyboardType="number-pad" style={[styles.input, styles.vehicleDetailsInput]} />
+                  </View>
+                  <TextInput placeholder={activeLanguage === 'fr' ? 'Équipements (séparés par des virgules)' : 'Features (comma separated)'} placeholderTextColor="#8A938D" value={svcFeatures} onChangeText={setSvcFeatures} style={styles.input} />
+                </View>
+              ) : null}
+
+              {serviceCategories.length ? (
                 <View style={styles.serviceCategoryField}>
                   <Text style={styles.serviceCategoryLabel}>{activeLanguage === 'fr' ? 'Catégorie de la prestation' : 'Service category'}</Text>
                   <View style={styles.serviceCategoryChoices}>
-                    {beautyServiceCategories.map((category) => {
+                    {serviceCategories.map((category) => {
                       const selected = svcCategoryId === category.id;
                       const label = activeLanguage === 'fr' ? (category.fr || category.en) : (category.en || category.fr);
                       return (
@@ -2839,7 +3266,7 @@ const styles = StyleSheet.create({
       android: { elevation: 8 },
     }),
   },
-  beautyHeaderOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30, backgroundColor: 'transparent', paddingBottom: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, shadowOpacity: 0, elevation: 0 },
+  beautyHeaderOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30, paddingBottom: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, shadowOpacity: 0, elevation: 0 },
   beautyHeaderIconBtn: { backgroundColor: 'rgba(0,0,0,0.3)', borderRadius: 20 },
   headerRow: {
     flexDirection: "row",
@@ -3177,6 +3604,42 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: PURPLE,
   },
+  profileEditBtn: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 8, marginHorizontal: 16, marginVertical: 12 },
+  profileEditorSheet: { height: '90%', maxHeight: '96%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' },
+  profileEditorHandle: { width: 36, height: 4, backgroundColor: '#D5DED9', borderRadius: 2, alignSelf: 'center', marginTop: 10 },
+  profileEditorHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, paddingTop: 18, paddingBottom: 18, borderBottomWidth: 1, borderBottomColor: '#EDF1EE' },
+  profileEditorHeading: { flex: 1, paddingRight: 12 },
+  profileEditorEyebrow: { fontSize: 10, fontWeight: '800', color: '#608074', marginBottom: 5 },
+  profileEditorTitle: { fontSize: 21, lineHeight: 27, fontWeight: '800', color: '#1C2A24' },
+  profileEditorClose: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F5F2' },
+  profileEditorScroll: { flex: 1 },
+  profileEditorContent: { paddingHorizontal: 22, paddingBottom: 28 },
+  profileEditorSection: { paddingTop: 22 },
+  profileSectionTitle: { fontSize: 15, fontWeight: '800', color: '#20322A', marginBottom: 15 },
+  profileFieldLabel: { fontSize: 12, fontWeight: '700', color: '#53645B', marginBottom: 7 },
+  profileInput: { minHeight: 48, borderWidth: 1, borderColor: '#DDE6E0', borderRadius: 8, paddingHorizontal: 13, paddingVertical: 12, marginBottom: 16, fontSize: 15, color: '#1E3027', backgroundColor: '#FAFCFA' },
+  profileDescription: { minHeight: 100, textAlignVertical: 'top' },
+    profileContactField: { position: 'relative' },
+    profileContactIcon: { position: 'absolute', left: 14, top: 15, zIndex: 1 },
+    profileContactInput: { paddingLeft: 42 },
+    profileContactError: { fontSize: 12, lineHeight: 17, marginTop: -10, marginBottom: 14 },
+  profileMediaRow: { gap: 9 },
+  profileMediaItem: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderWidth: 1, borderColor: '#E4ECE6', borderRadius: 8 },
+  profileMediaPreview: { width: 52, height: 52, borderRadius: 6, backgroundColor: '#EDF4EF', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  profileMediaImage: { width: '100%', height: '100%' },
+  profileMediaCopy: { flex: 1, gap: 3 },
+  profileMediaLabel: { fontSize: 13, fontWeight: '700', color: '#24352C' },
+  profileMediaAction: { fontSize: 12, color: '#688076' },
+  profileLocateButton: { minHeight: 42, flexDirection: 'row', gap: 8, alignItems: 'center', alignSelf: 'flex-start', marginTop: -7, marginBottom: 10, paddingRight: 10 },
+  profileLocateText: { color: GOON_DESIGN_TOKENS.color.brand, fontSize: 13, fontWeight: '700' },
+  profileLocationStatus: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 11, backgroundColor: '#FFF7E9', borderRadius: 8, marginBottom: 16 },
+  profileLocationStatusText: { flex: 1, color: '#80571F', fontSize: 12, lineHeight: 18 },
+  profileLocationSuccess: { backgroundColor: '#EDF7F1' },
+  profileLocationSuccessText: { flex: 1, color: '#176B55', fontSize: 12, lineHeight: 18, fontWeight: '600' },
+  profileEditorFooter: { paddingHorizontal: 22, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#E8EFEB', backgroundColor: '#FFFFFF' },
+  profileSaveButton: { minHeight: 50, borderRadius: GOON_DESIGN_TOKENS.radius.control, backgroundColor: GOON_DESIGN_TOKENS.color.brand, alignItems: 'center', justifyContent: 'center', marginBottom: 10, paddingHorizontal: 14 },
+  profileSaveDisabled: { opacity: 0.55 },
+  profileSaveText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', textAlign: 'center' },
 
   carouselLabel: {
     flexDirection: "row",
@@ -3280,27 +3743,38 @@ const styles = StyleSheet.create({
 
   quickActionsRow: {
     flexDirection: "row",
+    justifyContent: 'space-between',
     gap: 8,
     flexWrap: "wrap",
     paddingHorizontal: 16,
-    marginBottom: 8,
+    marginTop: 12,
+    marginBottom: 12,
   },
   quickActionBtn: {
-    flex: 1,
+    width: '48%',
+    minHeight: 46,
+    flexDirection: 'row',
     backgroundColor: "#F3EEFF",
     borderWidth: 1,
     borderColor: "#D8CCFF",
-    borderRadius: 10,
+    borderRadius: 11,
     alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 10,
-   
+    justifyContent: 'flex-start',
+    gap: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 9,
   },
+  quickActionBtnPrimary: { paddingHorizontal: 11 },
   quickActionText: {
     color: PURPLE,
     fontWeight: "700",
-    fontSize: 12,
+    fontSize: 11,
+    lineHeight: 15,
+    flexShrink: 1,
   },
+  quickActionTextPrimary: { color: '#FFFFFF', fontWeight: '800' },
+  sectorBadgeLabel: { flexDirection: 'row', alignItems: 'center', gap: 5, marginRight: 2, paddingHorizontal: 2 },
+  sectorBadgeLabelText: { fontSize: 10, fontWeight: '700' },
   sectorBadgeWrap: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -3402,6 +3876,9 @@ const styles = StyleSheet.create({
   restaurantMenuEmptyState: { alignItems: 'center', paddingVertical: 22, gap: 9 },
   restaurantMenuEmptyIcon: { fontSize: 28 },
   restaurantMenuEmpty: { color: '#A8A1AA', fontSize: 11, lineHeight: 16 },
+  restaurantDraftMenu: { width: '100%', marginTop: 12, paddingTop: 12, borderTopWidth: 1, gap: 5 },
+  restaurantDraftMenuTitle: { fontSize: 12, fontWeight: '800' },
+  restaurantDraftMenuHint: { fontSize: 10, lineHeight: 15, marginBottom: 4 },
   restaurantMenuRow: { minHeight: 70, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, borderTopWidth: 1, borderTopColor: '#302B35' },
   restaurantMenuImage: { width: 52, height: 52, borderRadius: 9, backgroundColor: '#242029' },
   restaurantMenuImageEmpty: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#242029' },
@@ -3504,6 +3981,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   serviceName: { color: "#fff", fontWeight: "700", fontSize: 14 },
+  serviceViewCount: { color: '#FFFFFF', fontSize: 11, marginTop: 4 },
   serviceDescription: { color: "rgba(255,255,255,0.82)", fontSize: 12, marginTop: 3, lineHeight: 16 },
   servicePrice: { color: PURPLE_MID, fontSize: 13, marginTop: 4, fontWeight: "600" },
 
@@ -3601,6 +4079,11 @@ const styles = StyleSheet.create({
     padding: 24,
     maxHeight: "90%",
   },
+  designModalSheet: { maxHeight: '88%', paddingBottom: 16 },
+  designModalScroll: { flexShrink: 1 },
+  designModalScrollContent: { gap: 16, paddingBottom: 8 },
+  storefrontStructureSection: { paddingTop: 14, borderTopWidth: 1, borderTopColor: '#E8E4EB', gap: 12 },
+  storefrontStructureTitle: { color: '#202823', fontSize: 14, fontWeight: '800' },
   handle: {
     width: 40,
     height: 4,
@@ -3772,6 +4255,10 @@ const styles = StyleSheet.create({
   serviceCategoryChipSelected: { borderColor: '#F47732', backgroundColor: '#FFF0E6' },
   serviceCategoryChipText: { color: '#6B7280', fontSize: 12, fontWeight: '700' },
   serviceCategoryChipTextSelected: { color: '#D95F20' },
+  vehicleDetailsEditor: { marginBottom: 8, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#F8F9FA' },
+  vehicleDetailsHeading: { color: '#202823', fontSize: 12, fontWeight: '800', marginBottom: 9 },
+  vehicleDetailsRow: { flexDirection: 'row', gap: 8 },
+  vehicleDetailsInput: { flex: 1, minWidth: 0 },
 
   input: {
     borderWidth: 1.5,

@@ -35,6 +35,19 @@ const PERMISSIONS = [
   { key: 'modules:manage', labels: { en: 'Manage modules', fr: 'Gérer les modules' } },
   { key: 'analytics:read', labels: { en: 'View analytics', fr: 'Voir les statistiques' } },
   { key: 'audit:read', labels: { en: 'View activity history', fr: 'Voir le journal d’activité' } },
+  { key: 'marketplace:read', labels: { en: 'View marketplace listings', fr: 'Voir les annonces Marketplace' } },
+  { key: 'marketplace:manage', labels: { en: 'Manage marketplace listings', fr: 'Gérer les annonces Marketplace' } },
+  { key: 'tasks:read', labels: { en: 'View business tasks', fr: 'Voir les tâches métier' } },
+  { key: 'tasks:manage', labels: { en: 'Manage business tasks', fr: 'Gérer les tâches métier' } },
+  { key: 'documents:read', labels: { en: 'View business documents', fr: 'Voir les documents métier' } },
+  { key: 'documents:manage', labels: { en: 'Manage business documents', fr: 'Gérer les documents métier' } },
+  { key: 'workflows:read', labels: { en: 'View business workflows', fr: 'Voir les workflows métier' } },
+  { key: 'workflows:manage', labels: { en: 'Manage business workflows', fr: 'Gérer les workflows métier' } },
+  { key: 'promotions:read', labels: { en: 'View promotions', fr: 'Voir les promotions' } },
+  { key: 'promotions:manage', labels: { en: 'Manage promotions', fr: 'Gérer les promotions' } },
+  { key: 'events:manage', labels: { en: 'Manage business events', fr: 'Gérer les événements' } },
+  { key: 'loyalty:read', labels: { en: 'View loyalty program', fr: 'Voir le programme fidélité' } },
+  { key: 'loyalty:manage', labels: { en: 'Manage loyalty program', fr: 'Gérer le programme fidélité' } },
 ];
 
 const DEFAULT_ROLES = [
@@ -72,6 +85,19 @@ const DEFAULT_ROLES = [
       'modules:read',
       'analytics:read',
       'audit:read',
+      'marketplace:read',
+      'marketplace:manage',
+      'tasks:read',
+      'tasks:manage',
+      'documents:read',
+      'documents:manage',
+      'workflows:read',
+      'workflows:manage',
+      'promotions:read',
+      'promotions:manage',
+      'events:manage',
+      'loyalty:read',
+      'loyalty:manage',
     ],
   },
   {
@@ -81,7 +107,7 @@ const DEFAULT_ROLES = [
     permissions: ['customers:read', 'customers:create', 'customers:update', 'products:read', 'modules:read'],
   },
 ];
-const DEFAULT_ROLE_VERSION = 11;
+const DEFAULT_ROLE_VERSION = 18;
 
 function hasPermission(role, permission) {
   return Array.isArray(role?.permissions) && role.permissions.includes(permission);
@@ -147,8 +173,9 @@ async function resolveCompanyAccess({ firebaseUid, companyId, permission }) {
   if (!user) return { error: { status: 401, message: 'Utilisateur authentifié introuvable.' } };
 
   const company = await Company.findById(companyId)
-    .select('_id ownerId name email categoryId categoryIds businessTypeId enabledModules paymentAccounts');
+    .select('_id ownerId name email categoryId categoryIds businessTypeId platformConfig enabledModules paymentAccounts setupStatus profileValidatedAt archive');
   if (!company) return { error: { status: 404, message: 'Entreprise introuvable.' } };
+  if (company.archive?.archivedAt) return { error: { status: 403, message: 'Cette entreprise est archivée.' } };
 
   const isOwner = String(company.ownerId) === String(user._id);
   if (isOwner) return { user, company, role: null, employee: null, isOwner: true };

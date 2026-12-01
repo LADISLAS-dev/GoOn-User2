@@ -1,18 +1,25 @@
 const express = require('express');
 const router = express.Router();
+const crypto = require('crypto');
 const path = require('path');
 const mongoose = require('mongoose');
 const Company = require('../models/company');
+const BusinessFollower = require('../models/BusinessFollower');
+const UserHiddenBusiness = require('../models/UserHiddenBusiness');
 const BusinessType = require('../models/BusinessType');
 const Employee = require('../models/Employee');
 const {
+  buildCompanyModuleAssignmentsFromDatabase,
   buildCompanyModuleAssignments,
   buildDefaultModuleAssignmentsFromDatabase,
   getCompanyModules,
 } = require('../services/businessModuleService');
 const User = require('../models/User');
+const { getCompanyEntitlements, isModuleAllowed } = require('../services/subscriptionEntitlementsService');
 const { hasPermission, resolveCompanyAccess } = require('../services/rbacService');
 const { logAuditEvent } = require('../services/auditLogService');
+const superAdminMiddleware = require('../middleware/superAdminMiddleware');
+const { findActiveAssistanceSession } = require('../services/adminAssistanceService');
 const AppointmentAppreciation = require('../models/AppointmentAppreciation');
 const upload = require(path.join(__dirname, '../middleware/upload'));
 const { mediaUpload } = require(path.join(__dirname, '../middleware/upload'));
@@ -21,18 +28,65 @@ const admin = require('../services/firebaseAdmin');
 const { storeUploadedFile } = require('../services/mediaStorage');
 const { normalizeDeliveryZones } = require('../services/deliveryService');
 const { isProductCatalogCategory } = require('../services/productService');
+const {
+  BUSINESS_DESIGN_PRESET_IDS,
+  normalizeBusinessDesignPresetId,
+} = require('../services/businessDesignService');
+const { normalizeCompanyServiceDrafts } = require('../services/companyServiceDraftService');
+const { normalizeBusinessContentDraft } = require('../services/aiBusinessDraftService');
+const { normalizeServiceCategories } = require('../services/businessServiceCategoryService');
+const { getBusinessStarterTemplate } = require('../services/businessStarterTemplateService');
+const {
+  buildDefaultBusinessExperience,
+  normalizeBusinessExperience,
+} = require('../services/businessExperienceService');
+const { normalizePlatformConfig } = require('../services/platformTemplateService');
+const { businessEventEngine } = require('../services/businessEventEngine');
+const { removePublicationViews } = require('../services/publicationViewCleanup');
+const { getUniqueBusinessContentViews } = require('../services/publicationViewCounts');
+const { buildCoordinateFilter, distanceBetweenCoordinatesKm, isValidCoordinate } = require('../services/nearbyBusinessService');
+
+function isCompanyPublic(company) {
+  return company?.setupStatus === 'ready' || Boolean(company?.profileValidatedAt);
+}
 
 function toAbsoluteMediaUrl(req, url) {
   const raw = String(url || '').trim();
   if (!raw) return '';
   if (/^https?:\/\//i.test(raw)) return raw;
 
-  const host = req.get('x-forwarded-host') || req.get('host');
-  const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+  const getHeader = typeof req?.get === 'function' ? (name) => req.get(name) : () => '';
+  const host = getHeader('x-forwarded-host') || getHeader('host');
+  const proto = getHeader('x-forwarded-proto') || req?.protocol || 'https';
   if (!host) return raw;
 
   const normalizedPath = raw.startsWith('/') ? raw : `/${raw}`;
   return `${proto}://${host}${normalizedPath}`;
+}
+
+function normalizeVehicleServiceFields(input = {}) {
+  const normalizeText = (value, maxLength) => String(value || '').trim().slice(0, maxLength);
+  const normalizeCount = (value, min, max, label) => {
+    if (value === undefined || value === null || String(value).trim() === '') return null;
+    const count = Number(value);
+    if (!Number.isInteger(count) || count < min || count > max) {
+      throw Object.assign(new Error(`${label} est invalide.`), { status: 400 });
+    }
+    return count;
+  };
+  const features = Array.isArray(input.features)
+    ? input.features
+    : String(input.features || '').split(',');
+
+  return {
+    brand: normalizeText(input.brand, 60),
+    vehicleType: normalizeText(input.vehicleType, 36),
+    transmission: normalizeText(input.transmission, 24),
+    fuelType: normalizeText(input.fuelType, 24),
+    seats: normalizeCount(input.seats, 1, 100, 'Le nombre de sièges'),
+    luggage: normalizeCount(input.luggage, 0, 100, 'Le nombre de bagages'),
+    features: [...new Set(features.map((value) => normalizeText(value, 48)).filter(Boolean))].slice(0, 12),
+  };
 }
 
 async function resolveAuthenticatedOwnerId(req) {
@@ -55,6 +109,20 @@ async function resolveOwnerIdFromToken(req) {
   }
 }
 
+async function resolveRequesterContextFromToken(req) {
+  const raw = req.headers.authorization;
+  const token = raw?.split(' ')[1];
+  if (!token) return { userId: null, isSuperAdmin: false };
+  try {
+    const decoded = await admin.auth().verifyIdToken(token);
+    const user = await User.findOne({ firebaseUid: decoded.uid }).select('_id +adminAccessStatus');
+    if (!user || user.adminAccessStatus === 'suspended') return { userId: null, isSuperAdmin: false };
+    return { userId: user._id, isSuperAdmin: superAdminMiddleware.isSuperAdmin(decoded) };
+  } catch (_) {
+    return { userId: null, isSuperAdmin: false };
+  }
+}
+
 async function resolveOwnedCompany(req, companyId) {
   if (!mongoose.Types.ObjectId.isValid(companyId)) {
     return { error: { status: 400, message: 'ID d\'entreprise invalide' } };
@@ -68,6 +136,9 @@ async function resolveOwnedCompany(req, companyId) {
   const company = await Company.findById(companyId);
   if (!company) {
     return { error: { status: 404, message: 'Entreprise non trouvée' } };
+  }
+  if (company.archive?.archivedAt) {
+    return { error: { status: 403, message: 'Cette entreprise est archivée.' } };
   }
 
   if (String(company.ownerId) !== String(ownerId)) {
@@ -90,6 +161,41 @@ function buildPublicCompanyVisibilityFilter() {
     ],
   };
 }
+
+router.get('/nearby', async (req, res) => {
+  try {
+    const latitudeValue = String(req.query.latitude ?? '').trim();
+    const longitudeValue = String(req.query.longitude ?? '').trim();
+    const latitude = Number(latitudeValue);
+    const longitude = Number(longitudeValue);
+    if (!latitudeValue || !longitudeValue || !isValidCoordinate(latitude, longitude)) {
+      return res.status(400).json({ error: 'Coordonnées invalides.' });
+    }
+    const userId = await resolveOwnerIdFromToken(req);
+    if (req.headers.authorization && !userId) {
+      return res.status(401).json({ error: 'Authentification invalide.' });
+    }
+    const hidden = userId ? await UserHiddenBusiness.find({ userId }).select('companyId').lean() : [];
+    const origin = { latitude, longitude };
+    const companies = await Company.find({
+      ...buildPublicCompanyVisibilityFilter(),
+      ...buildCoordinateFilter(latitude, longitude, 5),
+      ...(hidden.length ? { _id: { $nin: hidden.map((row) => row.companyId) } } : {}),
+    }).select('_id name logo location latitude longitude').lean();
+    const nearby = companies
+      .filter((company) => isValidCoordinate(company.latitude, company.longitude))
+      .map((company) => ({
+        ...company,
+        distanceKm: distanceBetweenCoordinatesKm(origin, { latitude: company.latitude, longitude: company.longitude }),
+      }))
+      .filter((company) => company.distanceKm <= 5)
+      .sort((left, right) => left.distanceKm - right.distanceKm || String(left._id).localeCompare(String(right._id)))
+      .slice(0, 20);
+    return res.json({ success: true, data: nearby });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger les entreprises à proximité.' });
+  }
+});
 
 /* ──────────────────────────────────────────────
    POST /companies/upload-temp → upload temporaire d'image
@@ -207,6 +313,20 @@ router.post('/', authMiddleware, upload.array('images', 10), async (req, res) =>
     console.log('   Body keys:', Object.keys(req.body));
     console.log('   Files:', req.files?.length || 0);
 
+    const designPresetId = req.body?.designPresetId === undefined
+      ? 'signature'
+      : normalizeBusinessDesignPresetId(req.body.designPresetId, null);
+    if (!designPresetId) {
+      return res.status(400).json({ error: `Le style doit être l’un de ces choix : ${BUSINESS_DESIGN_PRESET_IDS.join(', ')}.` });
+    }
+
+    let serviceDrafts;
+    try {
+      serviceDrafts = normalizeCompanyServiceDrafts(req.body?.services);
+    } catch (error) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
+
     const imagePaths = req.files
       ? await Promise.all(
           req.files.map((file) =>
@@ -300,21 +420,91 @@ router.post('/', authMiddleware, upload.array('images', 10), async (req, res) =>
     )];
     const primaryCategoryId = String(categoryId || normalizedCategoryIds[0] || '').trim();
     const requestedBusinessTypeId = String(businessTypeId || '').trim();
+    let requestedBusinessTypeModuleKeys = [];
+    const useStarterTemplate = ['true', '1'].includes(String(req.body?.useStarterTemplate || '').trim().toLowerCase());
+    let requestedBusinessExperience = null;
+    if (req.body?.businessExperience) {
+      try {
+        requestedBusinessExperience = typeof req.body.businessExperience === 'string'
+          ? JSON.parse(req.body.businessExperience)
+          : req.body.businessExperience;
+      } catch {
+        return res.status(400).json({ error: 'Le modèle d’interface proposé est invalide.' });
+      }
+    }
+    let requestedPlatformConfig = null;
+    if (req.body?.platformConfig) {
+      try {
+        requestedPlatformConfig = typeof req.body.platformConfig === 'string'
+          ? JSON.parse(req.body.platformConfig)
+          : req.body.platformConfig;
+      } catch {
+        return res.status(400).json({ error: 'La configuration de plateforme est invalide.' });
+      }
+    }
+    let requestedAiContentDraft = null;
+    if (req.body?.aiContentDraft) {
+      try {
+        requestedAiContentDraft = typeof req.body.aiContentDraft === 'string'
+          ? JSON.parse(req.body.aiContentDraft)
+          : req.body.aiContentDraft;
+      } catch {
+        return res.status(400).json({ error: 'Le contenu IA proposé est invalide.' });
+      }
+    }
 
     if (requestedBusinessTypeId) {
-      const businessType = await BusinessType.exists({ key: requestedBusinessTypeId, active: true });
+      const businessType = await BusinessType.findOne({ key: requestedBusinessTypeId, active: true })
+        .select('moduleKeys')
+        .lean();
       if (!businessType) {
         return res.status(400).json({ error: 'Domaine d’activité inconnu ou désactivé.' });
       }
+      requestedBusinessTypeModuleKeys = businessType.moduleKeys || [];
     }
 
     if (primaryCategoryId && !normalizedCategoryIds.includes(primaryCategoryId)) {
       normalizedCategoryIds.unshift(primaryCategoryId);
     }
 
+    const businessImageTemplate = getBusinessStarterTemplate({
+      businessTypeId: requestedBusinessTypeId || primaryCategoryId,
+      language: req.body?.language,
+      selectedServices: serviceDrafts,
+      companyName: name,
+      description,
+    });
+    const starterTemplate = useStarterTemplate ? businessImageTemplate : null;
+    const companyServices = starterTemplate?.services || serviceDrafts.map((service, index) => ({
+      ...service,
+      image: businessImageTemplate.services[index]?.image || '',
+      imageSource: 'industry-template',
+    }));
+    const businessExperience = requestedBusinessExperience
+      ? normalizeBusinessExperience(
+        requestedBusinessExperience,
+        requestedBusinessTypeId || primaryCategoryId,
+        req.body?.language,
+        requestedBusinessExperience.source === 'ai' ? 'ai' : 'template',
+      )
+      : starterTemplate?.businessExperience || buildDefaultBusinessExperience(
+        requestedBusinessTypeId || primaryCategoryId,
+        req.body?.language,
+      );
+    const platformConfig = normalizePlatformConfig(
+      requestedPlatformConfig,
+      requestedBusinessTypeId || primaryCategoryId,
+      req.body?.language,
+      undefined,
+      requestedBusinessTypeModuleKeys,
+    );
+    const aiContentDraft = requestedAiContentDraft
+      ? { version: 1, source: 'ai', reviewed: false, ...normalizeBusinessContentDraft(requestedAiContentDraft) }
+      : undefined;
+
     const company = await Company.create({
       name,
-      description,
+      description: String(description || '').trim() || starterTemplate?.description || '',
       phone,
       email,
       website,
@@ -322,9 +512,16 @@ router.post('/', authMiddleware, upload.array('images', 10), async (req, res) =>
       latitude: latitude ? parseFloat(latitude) : undefined,
       longitude: longitude ? parseFloat(longitude) : undefined,
       businessTypeId: requestedBusinessTypeId || '',
+      ...(aiContentDraft ? { aiContentDraft } : {}),
+      platformConfig,
+      designPresetId,
+      businessExperience,
       categoryId: primaryCategoryId,
       categoryIds: normalizedCategoryIds,
-      enabledModules: await buildDefaultModuleAssignmentsFromDatabase(normalizedCategoryIds),
+      enabledModules: await buildCompanyModuleAssignmentsFromDatabase([
+        ...platformConfig.modules.required,
+        ...platformConfig.modules.optional,
+      ]),
       isVerified: isVerified === 'true' || isVerified === true,
       ownerId: resolvedOwnerId,
       setupStatus: 'draft',
@@ -332,14 +529,17 @@ router.post('/', authMiddleware, upload.array('images', 10), async (req, res) =>
       logo: logo || '',
       backgroundImage: backgroundImage || '',
       images: imagePaths,
-      carouselImages: [],
-      galleryImages: [],
-      services: [],
+      carouselImages: starterTemplate?.carouselImages || [],
+      galleryImages: starterTemplate?.galleryImages || [],
+      services: companyServices,
+      starterMenuSuggestions: starterTemplate?.menuSuggestions || [],
     });
 
     console.log('✅ Company created:', company._id);
     console.log('✅ Company created:', company._id);
-    res.status(201).json({ success: true, data: company });
+    const responseCompany = company.toObject();
+    delete responseCompany.aiContentDraft;
+    res.status(201).json({ success: true, data: responseCompany });
   } catch (err) {
     console.error('❌ Create company error:', err.message);
     console.error('   Full error:', err);
@@ -374,7 +574,7 @@ router.get('/', async (req, res) => {
       }
       const ownedQuery = Company.find({ ownerId: user._id }).sort({ createdAt: -1 });
       if (compact) {
-        ownedQuery.select('_id name logo ownerId createdAt');
+        ownedQuery.select('_id name logo ownerId createdAt setupStatus profileValidatedAt isDraft categoryId categoryIds');
       }
       const ownedData = await ownedQuery.lean();
       return res.json({ success: true, data: ownedData });
@@ -643,6 +843,20 @@ router.patch('/:id/modules', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'La liste des modules est invalide.' });
     }
 
+    const entitlements = await getCompanyEntitlements(access.company._id);
+    const requestedKeys = (Array.isArray(req.body?.modules) ? req.body.modules : [])
+      .filter((module) => module?.enabled !== false)
+      .map((module) => String(module?.key || '').trim())
+      .filter(Boolean);
+    const unavailableKeys = requestedKeys.filter((key) => !isModuleAllowed(entitlements, key));
+    if (unavailableKeys.length) {
+      return res.status(403).json({
+        error: 'Cette fonctionnalité n’est pas incluse dans votre abonnement.',
+        requiredPlan: entitlements.plan === 'starter' ? 'growth' : 'business',
+        unavailableModules: unavailableKeys,
+      });
+    }
+
     const { assignments, unknownKeys } = buildCompanyModuleAssignments(req.body.modules);
     if (unknownKeys.length) {
       return res.status(400).json({
@@ -673,9 +887,355 @@ router.patch('/:id/modules', authMiddleware, async (req, res) => {
   }
 });
 
+router.get('/:id/ai-content-draft', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    }
+    const access = await resolveCompanyAccess({
+      firebaseUid: req.user?.uid,
+      companyId: req.params.id,
+      permission: 'modules:read',
+    });
+    if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+    if (!access.isOwner) return res.status(403).json({ error: 'Seul le propriétaire peut consulter les brouillons IA.' });
+
+    const company = await Company.findById(req.params.id).select('+aiContentDraft').lean();
+    if (!company?.aiContentDraft) return res.status(404).json({ error: 'Aucun brouillon de contenu IA.' });
+    return res.json({ success: true, data: company.aiContentDraft });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger le brouillon IA.' });
+  }
+});
+
+router.patch('/:id/ai-content-draft', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    }
+    if (typeof req.body?.reviewed !== 'boolean') {
+      return res.status(400).json({ error: 'Le statut de relecture est invalide.' });
+    }
+    const access = await resolveCompanyAccess({
+      firebaseUid: req.user?.uid,
+      companyId: req.params.id,
+      permission: 'modules:read',
+    });
+    if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+    if (!access.isOwner) return res.status(403).json({ error: 'Seul le propriétaire peut modifier la relecture IA.' });
+
+    const company = await Company.findById(req.params.id).select('+aiContentDraft');
+    if (!company?.aiContentDraft) return res.status(404).json({ error: 'Aucun brouillon de contenu IA.' });
+    company.aiContentDraft.reviewed = req.body.reviewed;
+    company.aiContentDraft.reviewedAt = req.body.reviewed ? new Date() : null;
+    await company.save();
+    await logAuditEvent(req, {
+      companyId: company._id,
+      actorId: access.user._id,
+      action: 'ai_content.review',
+      entityType: 'company_ai_content_draft',
+      entityId: company._id,
+      changedFields: ['reviewed'],
+    });
+    return res.json({ success: true, data: { reviewed: company.aiContentDraft.reviewed } });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de modifier le statut de relecture.' });
+  }
+});
+
+async function resolvePublicFollowTarget(req, res, { requirePublic = true } = {}) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    return null;
+  }
+  const [company, userId] = await Promise.all([
+    Company.findById(req.params.id).select('ownerId setupStatus profileValidatedAt').lean(),
+    resolveAuthenticatedOwnerId(req),
+  ]);
+  if (!company || (requirePublic && !isCompanyPublic(company))) {
+    res.status(404).json({ error: 'Entreprise introuvable.' });
+    return null;
+  }
+  if (!userId) {
+    res.status(404).json({ error: 'Utilisateur introuvable.' });
+    return null;
+  }
+  return { company, userId };
+}
+
+router.post('/:id/visit', authMiddleware, async (req, res) => {
+  try {
+    const target = await resolvePublicFollowTarget(req, res);
+    if (!target) return;
+    if (String(target.company.ownerId) === String(target.userId)) {
+      return res.status(200).json({ success: true, recorded: false });
+    }
+
+    const dayKey = new Date().toISOString().slice(0, 10);
+    await businessEventEngine.publish({
+      eventId: `visit:${target.userId}:${target.company._id}:${dayKey}`,
+      eventType: 'USER_VISITED_BUSINESS',
+      businessId: target.company._id,
+      userId: target.userId,
+      priority: 'low',
+      source: 'companies.visit',
+      metadata: { surface: 'company_profile' },
+    });
+    return res.status(202).json({ success: true, recorded: true });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible d’enregistrer cette visite.' });
+  }
+});
+
+router.post('/:id/services/:serviceId/view', authMiddleware, async (req, res) => {
+  try {
+    const target = await resolvePublicFollowTarget(req, res);
+    if (!target) return;
+    if (!mongoose.Types.ObjectId.isValid(req.params.serviceId)) return res.status(400).json({ error: 'Identifiant de service invalide.' });
+    if (String(target.company.ownerId) === String(target.userId)) return res.json({ success: true, recorded: false });
+    const isEmployee = await Employee.exists({ companyId: target.company._id, userId: target.userId, status: 'active' });
+    if (isEmployee) return res.json({ success: true, recorded: false });
+
+    const company = await Company.findById(target.company._id).select('services').lean();
+    const service = (company?.services || []).find((item) => String(item?._id) === String(req.params.serviceId));
+    if (!service) return res.status(404).json({ error: 'Service introuvable.' });
+
+    const dayKey = new Date().toISOString().slice(0, 10);
+    await businessEventEngine.publish({
+      eventId: `service-view:${service._id}:${target.userId}:${dayKey}`,
+      eventType: 'SERVICE_VIEWED',
+      businessId: target.company._id,
+      userId: target.userId,
+      priority: 'low',
+      source: 'companies.services.view',
+      metadata: { serviceId: String(service._id), categoryId: String(service.categoryId || '') },
+    });
+    return res.status(202).json({ success: true, recorded: true });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible d’enregistrer cette consultation.' });
+  }
+});
+
+router.get('/:id/services/view-counts', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Identifiant invalide.' });
+    const access = await resolveCompanyAccess({ firebaseUid: req.user?.uid, companyId: req.params.id, permission: 'analytics:read' });
+    if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+    const company = await Company.findById(access.company._id).select('services').lean();
+    if (!company) return res.status(404).json({ error: 'Entreprise introuvable.' });
+    const ids = (company.services || []).map((service) => String(service._id));
+    const counts = await getUniqueBusinessContentViews({ companyId: access.company._id, ownerId: access.company.ownerId, eventType: 'SERVICE_VIEWED', entityIds: ids });
+    return res.json({ success: true, data: ids.map((id) => ({ id, viewCount: counts.get(id) || 0 })) });
+  } catch (_) {
+    return res.status(500).json({ error: 'Impossible de charger les consultations des services.' });
+  }
+});
+
+router.get('/:id/services/:serviceId/view-count', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id) || !mongoose.Types.ObjectId.isValid(req.params.serviceId)) return res.status(400).json({ error: 'Identifiant invalide.' });
+    const access = await resolveCompanyAccess({ firebaseUid: req.user?.uid, companyId: req.params.id, permission: 'analytics:read' });
+    if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+    const company = await Company.findById(access.company._id).select('services').lean();
+    if (!(company?.services || []).some((service) => String(service._id) === String(req.params.serviceId))) return res.status(404).json({ error: 'Service introuvable.' });
+    const counts = await getUniqueBusinessContentViews({ companyId: access.company._id, ownerId: access.company.ownerId, eventType: 'SERVICE_VIEWED', entityIds: [req.params.serviceId] });
+    return res.json({ success: true, viewCount: counts.get(String(req.params.serviceId)) || 0 });
+  } catch (_) {
+    return res.status(500).json({ error: 'Impossible de charger les consultations du service.' });
+  }
+});
+
+router.get('/:id/follow-status', authMiddleware, async (req, res) => {
+  try {
+    const target = await resolvePublicFollowTarget(req, res);
+    if (!target) return;
+    const [follower, followerCount] = await Promise.all([
+      BusinessFollower.findOne({ companyId: target.company._id, userId: target.userId })
+        .select('notificationsEnabled')
+        .lean(),
+      BusinessFollower.countDocuments({ companyId: target.company._id }),
+    ]);
+    return res.json({
+      success: true,
+      following: Boolean(follower),
+      followerCount,
+      notificationsEnabled: Boolean(follower && follower.notificationsEnabled !== false),
+    });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger le suivi de cette entreprise.' });
+  }
+});
+
+router.patch('/:id/follow-notifications', authMiddleware, async (req, res) => {
+  try {
+    const target = await resolvePublicFollowTarget(req, res);
+    if (!target) return;
+    if (typeof req.body?.enabled !== 'boolean') {
+      return res.status(400).json({ error: 'Le statut des notifications doit etre un booleen.' });
+    }
+    const existing = await BusinessFollower.findOne({ companyId: target.company._id, userId: target.userId })
+      .select('_id notificationsEnabled')
+      .lean();
+    if (!existing) return res.status(404).json({ error: 'Suivez cette entreprise pour regler ses notifications.' });
+    const follower = await BusinessFollower.findOneAndUpdate(
+      { companyId: target.company._id, userId: target.userId },
+      { $set: { notificationsEnabled: req.body.enabled } },
+      { new: true },
+    ).select('notificationsEnabled').lean();
+    if (existing.notificationsEnabled !== req.body.enabled) {
+      const eventType = req.body.enabled ? 'USER_UNMUTED_BUSINESS' : 'USER_MUTED_BUSINESS';
+      try {
+        await businessEventEngine.publish({
+          eventId: `follow-notifications:${existing._id}:${req.body.enabled ? 'enabled' : 'muted'}:${Date.now()}`,
+          eventType,
+          businessId: target.company._id,
+          userId: target.userId,
+          priority: 'low',
+          source: 'companies.follow-notifications',
+          metadata: { followId: String(existing._id) },
+        });
+      } catch (eventError) {
+        console.error(`${eventType} event persistence failed:`, eventError?.message || eventError);
+      }
+    }
+    return res.json({ success: true, following: true, notificationsEnabled: follower.notificationsEnabled !== false });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de modifier les notifications de cette entreprise.' });
+  }
+});
+
+router.put('/:id/hide', authMiddleware, async (req, res) => {
+  try {
+    const target = await resolvePublicFollowTarget(req, res);
+    if (!target) return;
+    if (String(target.company.ownerId) === String(target.userId)) {
+      return res.status(400).json({ error: 'Le propriétaire ne peut pas masquer sa propre entreprise.' });
+    }
+    const existing = await UserHiddenBusiness.findOne({ userId: target.userId, companyId: target.company._id }).select('_id').lean();
+    if (existing) return res.json({ success: true, hidden: true });
+
+    try {
+      await UserHiddenBusiness.create({ userId: target.userId, companyId: target.company._id });
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      return res.json({ success: true, hidden: true });
+    }
+
+    try {
+      await businessEventEngine.publish({
+        eventId: `business-hidden:${target.userId}:${target.company._id}:${Date.now()}`,
+        eventType: 'USER_HID_BUSINESS',
+        businessId: target.company._id,
+        userId: target.userId,
+        priority: 'low',
+        source: 'companies.hide',
+        metadata: {},
+      });
+    } catch (eventError) {
+      console.error('USER_HID_BUSINESS event persistence failed:', eventError?.message || eventError);
+    }
+    return res.json({ success: true, hidden: true });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de masquer cette entreprise.' });
+  }
+});
+
+router.delete('/:id/hide', authMiddleware, async (req, res) => {
+  try {
+    const target = await resolvePublicFollowTarget(req, res, { requirePublic: false });
+    if (!target) return;
+    const hidden = await UserHiddenBusiness.findOneAndDelete({ userId: target.userId, companyId: target.company._id });
+    if (hidden) {
+      try {
+        await businessEventEngine.publish({
+          eventId: `business-unhidden:${target.userId}:${target.company._id}:${Date.now()}`,
+          eventType: 'USER_UNHID_BUSINESS',
+          businessId: target.company._id,
+          userId: target.userId,
+          priority: 'low',
+          source: 'companies.unhide',
+          metadata: {},
+        });
+      } catch (eventError) {
+        console.error('USER_UNHID_BUSINESS event persistence failed:', eventError?.message || eventError);
+      }
+    }
+    return res.json({ success: true, hidden: false });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de restaurer cette entreprise.' });
+  }
+});
+
+router.put('/:id/follow', authMiddleware, async (req, res) => {
+  try {
+    const target = await resolvePublicFollowTarget(req, res);
+    if (!target) return;
+    if (String(target.company.ownerId) === String(target.userId)) {
+      return res.status(400).json({ error: 'Le propriétaire ne peut pas suivre sa propre entreprise.' });
+    }
+
+    let follower = await BusinessFollower.findOne({ companyId: target.company._id, userId: target.userId });
+    if (!follower) {
+      try {
+        follower = await BusinessFollower.create({ companyId: target.company._id, userId: target.userId });
+      } catch (error) {
+        if (error?.code !== 11000) throw error;
+        follower = await BusinessFollower.findOne({ companyId: target.company._id, userId: target.userId });
+      }
+      if (follower) {
+        try {
+          await businessEventEngine.publish({
+            eventId: `follow:${follower._id}:created`,
+            eventType: 'USER_FOLLOWED_BUSINESS',
+            businessId: target.company._id,
+            userId: target.userId,
+            source: 'companies.follow',
+            metadata: { followId: String(follower._id) },
+          });
+        } catch (eventError) {
+          console.error('USER_FOLLOWED_BUSINESS event persistence failed:', eventError?.message || eventError);
+        }
+      }
+    }
+
+    const followerCount = await BusinessFollower.countDocuments({ companyId: target.company._id });
+    return res.json({ success: true, following: Boolean(follower), followerCount, notificationsEnabled: follower?.notificationsEnabled !== false });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de suivre cette entreprise.' });
+  }
+});
+
+router.delete('/:id/follow', authMiddleware, async (req, res) => {
+  try {
+    const target = await resolvePublicFollowTarget(req, res, { requirePublic: false });
+    if (!target) return;
+    const follower = await BusinessFollower.findOneAndDelete({ companyId: target.company._id, userId: target.userId });
+    if (follower) {
+      try {
+        await businessEventEngine.publish({
+          eventId: `follow:${follower._id}:deleted`,
+          eventType: 'USER_UNFOLLOWED_BUSINESS',
+          businessId: target.company._id,
+          userId: target.userId,
+          source: 'companies.unfollow',
+          metadata: { followId: String(follower._id) },
+        });
+      } catch (eventError) {
+        console.error('USER_UNFOLLOWED_BUSINESS event persistence failed:', eventError?.message || eventError);
+      }
+    }
+    const followerCount = await BusinessFollower.countDocuments({ companyId: target.company._id });
+    return res.json({ success: true, following: false, followerCount });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de ne plus suivre cette entreprise.' });
+  }
+});
+
 router.get('/:id', async (req, res) => {
   try {
-    const requesterOwnerId = await resolveOwnerIdFromToken(req);
+    const requesterContext = await resolveRequesterContextFromToken(req);
+    const requesterOwnerId = requesterContext.userId;
+    const isSuperAdmin = requesterContext.isSuperAdmin;
     const company = await Company.findById(req.params.id)
       .populate('ownerId', 'name email avatar');
     if (!company) return res.status(404).json({ error: 'Entreprise introuvable' });
@@ -693,7 +1253,7 @@ router.get('/:id', async (req, res) => {
         }))
       : false;
 
-    if (!isOwner && !isActiveEmployee && !isPubliclyVisible) {
+    if (!isOwner && !isActiveEmployee && !isPubliclyVisible && !isSuperAdmin) {
       return res.status(404).json({ error: 'Entreprise introuvable' });
     }
 
@@ -728,6 +1288,8 @@ router.get('/:id', async (req, res) => {
       : null;
 
     const payload = company.toObject();
+    payload.isOwner = Boolean(isOwner);
+    payload.isSuperAdmin = Boolean(isSuperAdmin);
     payload.appreciationSummary = {
       total: totalAppreciations,
       likes,
@@ -736,9 +1298,12 @@ router.get('/:id', async (req, res) => {
     };
     payload.appreciations = (recentComments || []).map((item) => ({
       _id: item._id,
+      appointmentId: item.appointmentId,
       liked: item.liked,
       rating: typeof item.rating === 'number' ? item.rating : null,
       comment: item.comment || '',
+      businessResponse: item.businessResponse || '',
+      businessRespondedAt: item.businessRespondedAt || null,
       createdAt: item.createdAt,
       reviewer: {
         _id: item.reviewerId?._id || null,
@@ -746,6 +1311,20 @@ router.get('/:id', async (req, res) => {
         avatar: item.reviewerId?.avatar || '',
       },
     }));
+
+    const companyCategoryIds = [
+      ...(Array.isArray(payload.categoryIds) ? payload.categoryIds : []),
+      payload.categoryId,
+      payload.businessTypeId,
+    ].map((value) => String(value || '').trim());
+    if (isOwner && !payload.starterMenuSuggestions?.length && companyCategoryIds.includes('2')) {
+      payload.starterMenuSuggestions = getBusinessStarterTemplate({
+        businessTypeId: '2',
+        language: req.body?.language || 'fr',
+        companyName: payload.name,
+        description: payload.description,
+      }).menuSuggestions;
+    }
 
     res.json(payload);
   } catch (err) {
@@ -769,10 +1348,11 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     // Vérifier la propriété
     // Ne pas dépendre de populate() ici: si la relation User est incomplète,
     // populate peut masquer ownerId et provoquer des faux "access denied".
-    const company = await Company.findById(id).select('ownerId categoryId categoryIds businessTypeId');
+    const company = await Company.findById(id).select('ownerId categoryId categoryIds businessTypeId setupStatus profileValidatedAt location openingHours deliveryZones carouselImages galleryImages updatedAt archive');
     if (!company) {
       return res.status(404).json({ error: 'Entreprise non trouvée' });
     }
+    if (company.archive?.archivedAt) return res.status(403).json({ error: 'Cette entreprise est archivée. Restaurez-la avant de la modifier.' });
 
     const ownerObjectId = String(company?.ownerId || '');
     let ownerFirebaseUid = '';
@@ -789,9 +1369,33 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       isOwner = !!authUser && String(authUser._id) === ownerObjectId;
     }
 
-    if (!isOwner) {
+    const wasPublic = isCompanyPublic(company);
+    const previousLocation = String(company.location || '').trim();
+    const previousOpeningHours = String(company.openingHours || '').trim();
+    const previousVersion = company.updatedAt instanceof Date ? company.updatedAt.getTime() : 0;
+    const previousMediaFingerprint = crypto.createHash('sha256')
+      .update(JSON.stringify([company.carouselImages || [], company.galleryImages || []]))
+      .digest('hex');
+    const hadDeliveryZones = Array.isArray(company.deliveryZones) && company.deliveryZones.length > 0;
+
+    const isSuperAdmin = superAdminMiddleware.isSuperAdmin(req.user);
+    const assistanceId = String(typeof req.get === 'function' ? req.get('X-Admin-Assistance-Session') || '' : '').trim();
+    const usingAssistance = Boolean(assistanceId) || !isOwner;
+    if (!isOwner && !isSuperAdmin) {
       console.warn(`⚠️ Accès refusé: Utilisateur ${userId} tente de modifier l'entreprise ${id} de ${company.ownerId}`);
       return res.status(403).json({ error: 'Accès refusé. Seul le propriétaire peut modifier cette entreprise.' });
+    }
+    let assistanceSession = null;
+    let assistanceActor = null;
+    if (usingAssistance) {
+      if (!isSuperAdmin) return res.status(403).json({ error: 'Accès réservé au Super Admin.' });
+      assistanceActor = await User.findOne({ firebaseUid: userId }).select('_id');
+      assistanceSession = assistanceActor && await findActiveAssistanceSession({
+        sessionId: assistanceId,
+        actorId: assistanceActor._id,
+        companyId: id,
+      });
+      if (!assistanceSession) return res.status(403).json({ error: 'Session d’assistance invalide, expirée ou terminée.' });
     }
 
     if (Object.prototype.hasOwnProperty.call(req.body || {}, 'deliveryZones')) {
@@ -816,10 +1420,16 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       'email',
       'website',
       'location',
+      'latitude',
+      'longitude',
+      'openingHours',
       'deliveryZones',
+      'designPresetId',
+      'businessExperience',
       'categoryId',
       'categoryIds',
       'beautyServiceCategories',
+      'serviceCategories',
       'logo',
       'backgroundImage',
       'carouselImages',
@@ -836,11 +1446,50 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       }
     });
 
+    const hasLatitude = Object.prototype.hasOwnProperty.call(filteredPayload, 'latitude');
+    const hasLongitude = Object.prototype.hasOwnProperty.call(filteredPayload, 'longitude');
+    if (hasLatitude || hasLongitude) {
+      const { latitude, longitude } = filteredPayload;
+      if (!hasLatitude || !hasLongitude || typeof latitude !== 'number' || typeof longitude !== 'number'
+        || !Number.isFinite(latitude) || !Number.isFinite(longitude)
+        || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+        return res.status(400).json({ error: 'Coordonnées GPS invalides.' });
+      }
+    } else if (filteredPayload.location !== undefined && String(filteredPayload.location || '').trim() !== previousLocation) {
+      filteredPayload.latitude = null;
+      filteredPayload.longitude = null;
+    }
+
+    if (filteredPayload.designPresetId !== undefined) {
+      const normalizedDesignPresetId = normalizeBusinessDesignPresetId(filteredPayload.designPresetId, null);
+      if (!normalizedDesignPresetId) {
+        return res.status(400).json({ error: `Le style doit être l’un de ces choix : ${BUSINESS_DESIGN_PRESET_IDS.join(', ')}.` });
+      }
+      filteredPayload.designPresetId = normalizedDesignPresetId;
+    }
+
+    if (filteredPayload.businessExperience !== undefined) {
+      const companyCategoryId = String(company.businessTypeId || company.categoryId || company.categoryIds?.[0] || '').trim();
+      filteredPayload.businessExperience = normalizeBusinessExperience(
+        filteredPayload.businessExperience,
+        companyCategoryId,
+        req.body?.language,
+        filteredPayload.businessExperience?.source === 'ai' ? 'ai' : 'template',
+      );
+    }
+
     if (filteredPayload.deliveryZones !== undefined) {
       try {
         filteredPayload.deliveryZones = normalizeDeliveryZones(filteredPayload.deliveryZones);
       } catch (validationError) {
         return res.status(400).json({ error: validationError.message });
+      }
+    }
+
+    if (filteredPayload.openingHours !== undefined) {
+      filteredPayload.openingHours = String(filteredPayload.openingHours || '').trim();
+      if (filteredPayload.openingHours.length > 180) {
+        return res.status(400).json({ error: 'Les horaires sont limités à 180 caractères.' });
       }
     }
 
@@ -869,6 +1518,35 @@ router.patch('/:id', authMiddleware, async (req, res) => {
         normalizedBeautyCategories.push({ id: categoryId, fr, en });
       }
       filteredPayload.beautyServiceCategories = normalizedBeautyCategories;
+      if (filteredPayload.serviceCategories === undefined) {
+        filteredPayload.serviceCategories = normalizedBeautyCategories;
+      }
+    }
+
+    if (filteredPayload.serviceCategories !== undefined) {
+      let normalizedServiceCategories;
+      try {
+        normalizedServiceCategories = normalizeServiceCategories(filteredPayload.serviceCategories);
+      } catch (validationError) {
+        return res.status(400).json({ error: validationError.message });
+      }
+      const currentCategories = Array.isArray(company.serviceCategories) && company.serviceCategories.length
+        ? company.serviceCategories
+        : company.beautyServiceCategories || [];
+      const requestedIds = new Set(normalizedServiceCategories.map((category) => category.id));
+      const removedIds = new Set(currentCategories.map((category) => category.id).filter((id) => !requestedIds.has(id)));
+      if ((company.services || []).some((service) => removedIds.has(String(service.categoryId || '')))) {
+        return res.status(409).json({ error: 'Réassignez les prestations avant de supprimer une catégorie utilisée.' });
+      }
+      filteredPayload.serviceCategories = normalizedServiceCategories;
+      const companyCategoryIds = [
+        ...(Array.isArray(company.categoryIds) ? company.categoryIds : []),
+        company.categoryId,
+        company.businessTypeId,
+      ].map((value) => String(value || '').trim());
+      if (companyCategoryIds.includes('3') && filteredPayload.beautyServiceCategories === undefined) {
+        filteredPayload.beautyServiceCategories = normalizedServiceCategories;
+      }
     }
 
     // Normalize media arrays to avoid malformed payloads replacing data unexpectedly.
@@ -951,6 +1629,23 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       }
     }
 
+    if (assistanceSession) {
+      const attemptRecorded = await logAuditEvent(req, {
+        companyId: company._id,
+        scope: 'platform',
+        actorId: assistanceActor._id,
+        action: 'company.update_attempt',
+        entityType: 'company',
+        entityId: String(company._id),
+        changedFields: Object.keys(filteredPayload),
+        reason: assistanceSession.reason,
+        assistanceSessionId: assistanceSession._id,
+      });
+      if (!attemptRecorded) return res.status(503).json({ error: 'Modification refusée : journal d’audit indisponible.' });
+      const activeSession = await findActiveAssistanceSession({ sessionId: assistanceId, actorId: assistanceActor._id, companyId: id });
+      if (!activeSession) return res.status(403).json({ error: 'Session d’assistance expirée ou terminée.' });
+    }
+
     // Mettre à jour
     const updatedCompany = await Company.findByIdAndUpdate(
       id,
@@ -960,6 +1655,123 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 
     if (!updatedCompany) {
       return res.status(404).json({ error: 'Impossible de mettre à jour l\'entreprise' });
+    }
+
+    if (assistanceSession) {
+      const auditRecorded = await logAuditEvent(req, {
+        companyId: updatedCompany._id,
+        scope: 'platform',
+        actorId: assistanceActor._id,
+        action: 'company.update',
+        entityType: 'company',
+        entityId: String(updatedCompany._id),
+        changedFields: Object.keys(filteredPayload),
+        reason: assistanceSession.reason,
+        assistanceSessionId: assistanceSession._id,
+      });
+      if (!auditRecorded) return res.status(500).json({ error: 'La boutique a été modifiée, mais l’audit de l’intervention a échoué.' });
+    }
+
+    if (!wasPublic && isCompanyPublic(updatedCompany)) {
+      try {
+        await businessEventEngine.publish({
+          eventId: `business:${updatedCompany._id}:created-public`,
+          eventType: 'BUSINESS_CREATED',
+          businessId: updatedCompany._id,
+          userId: updatedCompany.ownerId,
+          metadata: {
+            name: String(updatedCompany.name || '').slice(0, 120),
+            categoryId: String(updatedCompany.categoryId || ''),
+            categoryIds: Array.isArray(updatedCompany.categoryIds) ? updatedCompany.categoryIds.map(String).slice(0, 20) : [],
+            businessTypeId: String(updatedCompany.businessTypeId || ''),
+          },
+          priority: 'high',
+          source: 'companies.patch',
+        });
+      } catch (eventError) {
+        console.error('BUSINESS_CREATED event persistence failed:', eventError?.message || eventError);
+      }
+    }
+
+    const nextLocation = String(updatedCompany.location || '').trim();
+    if (wasPublic && isCompanyPublic(updatedCompany) && previousLocation !== nextLocation) {
+      const locationDigest = crypto.createHash('sha256').update(`${previousLocation}\0${nextLocation}`).digest('hex').slice(0, 16);
+      try {
+        await businessEventEngine.publish({
+          eventId: `business:${updatedCompany._id}:location:${previousVersion}:${locationDigest}`,
+          eventType: 'BUSINESS_LOCATION_CHANGED',
+          businessId: updatedCompany._id,
+          userId: updatedCompany.ownerId,
+          priority: 'high',
+          source: 'companies.patch',
+          metadata: {
+            previousLocation: previousLocation.slice(0, 300),
+            location: nextLocation.slice(0, 300),
+          },
+        });
+      } catch (eventError) {
+        console.error('BUSINESS_LOCATION_CHANGED event persistence failed:', eventError?.message || eventError);
+      }
+    }
+
+    const nextOpeningHours = String(updatedCompany.openingHours || '').trim();
+    if (wasPublic && isCompanyPublic(updatedCompany) && previousOpeningHours !== nextOpeningHours) {
+      const hoursDigest = crypto.createHash('sha256').update(`${previousOpeningHours}\0${nextOpeningHours}`).digest('hex').slice(0, 16);
+      try {
+        await businessEventEngine.publish({
+          eventId: `business:${updatedCompany._id}:hours:${previousVersion}:${hoursDigest}`,
+          eventType: 'BUSINESS_HOURS_CHANGED',
+          businessId: updatedCompany._id,
+          userId: updatedCompany.ownerId,
+          priority: 'normal',
+          source: 'companies.patch',
+          metadata: { openingHours: nextOpeningHours.slice(0, 180) },
+        });
+      } catch (eventError) {
+        console.error('BUSINESS_HOURS_CHANGED event persistence failed:', eventError?.message || eventError);
+      }
+    }
+
+    if (wasPublic && isCompanyPublic(updatedCompany)) {
+      const nextMediaFingerprint = crypto.createHash('sha256')
+        .update(JSON.stringify([updatedCompany.carouselImages || [], updatedCompany.galleryImages || []]))
+        .digest('hex');
+      if (previousMediaFingerprint !== nextMediaFingerprint) {
+        try {
+          const mediaDigest = nextMediaFingerprint.slice(0, 16);
+          await businessEventEngine.publish({
+            eventId: `business:${updatedCompany._id}:media:${previousVersion}:${mediaDigest}`,
+            eventType: 'BUSINESS_MEDIA_UPDATED',
+            businessId: updatedCompany._id,
+            userId: updatedCompany.ownerId,
+            priority: 'normal',
+            source: 'companies.patch',
+            metadata: {
+              carouselCount: Array.isArray(updatedCompany.carouselImages) ? updatedCompany.carouselImages.length : 0,
+              galleryCount: Array.isArray(updatedCompany.galleryImages) ? updatedCompany.galleryImages.length : 0,
+            },
+          });
+        } catch (eventError) {
+          console.error('BUSINESS_MEDIA_UPDATED event persistence failed:', eventError?.message || eventError);
+        }
+      }
+
+      const hasDeliveryZones = Array.isArray(updatedCompany.deliveryZones) && updatedCompany.deliveryZones.length > 0;
+      if (!hadDeliveryZones && hasDeliveryZones) {
+        try {
+          await businessEventEngine.publish({
+            eventId: `business:${updatedCompany._id}:delivery-enabled:${previousVersion}`,
+            eventType: 'DELIVERY_ENABLED',
+            businessId: updatedCompany._id,
+            userId: updatedCompany.ownerId,
+            priority: 'normal',
+            source: 'companies.patch',
+            metadata: { deliveryZoneCount: updatedCompany.deliveryZones.length },
+          });
+        } catch (eventError) {
+          console.error('DELIVERY_ENABLED event persistence failed:', eventError?.message || eventError);
+        }
+      }
     }
 
     console.log(`✅ Entreprise ${id} mise à jour par l'utilisateur ${userId}`);
@@ -1000,6 +1812,9 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     if (!company) {
       return res.status(404).json({ error: 'Entreprise non trouvée' });
     }
+    if (company.archive?.archivedAt) {
+      return res.status(403).json({ error: 'Cette entreprise est archivée. Contactez le support avant toute suppression.' });
+    }
 
     // Vérifier la propriété
     const ownerIdStr = String(company.ownerId);
@@ -1007,6 +1822,9 @@ router.delete('/:id', authMiddleware, async (req, res) => {
       console.warn(`⚠️ Accès refusé: Utilisateur ${userId} tente de supprimer l'entreprise ${id} de ${ownerIdStr}`);
       return res.status(403).json({ error: 'Accès refusé. Seul le propriétaire peut supprimer cette entreprise.' });
     }
+
+    await require('../services/marketplaceApplicationService').removeMarketplaceApplications({ companyIds: [company._id] });
+    await removePublicationViews({ companyIds: [company._id] });
 
     // Supprimer l'entreprise
     await Company.findByIdAndDelete(id);
@@ -1045,14 +1863,50 @@ router.post('/:id/services', authMiddleware, async (req, res) => {
     }
     const company = owned.company;
 
-    const { name, price, image, images, video, description, categoryId } = req.body;
+    const { name, price, image, imageSource, images, video, description, categoryId, category } = req.body;
+    let vehicleFields;
+    try {
+      vehicleFields = normalizeVehicleServiceFields(req.body);
+    } catch (error) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
     const serviceImages = Array.isArray(images) ? images.map((value) => String(value || '').trim()).filter(Boolean).slice(0, 10) : [];
     const primaryImage = String(image || serviceImages[0] || '').trim();
     if (primaryImage && !serviceImages.includes(primaryImage)) serviceImages.unshift(primaryImage);
-    company.services.push({ name, price, image: primaryImage, images: serviceImages, video, description, categoryId });
+    company.services.push({
+      name,
+      ...vehicleFields,
+      price,
+      image: primaryImage,
+      imageSource: imageSource === 'owner' && primaryImage ? 'owner' : imageSource === 'industry-template' ? 'industry-template' : '',
+      images: serviceImages,
+      video,
+      description,
+      categoryId: String(categoryId || '').trim(),
+      category: String(category || '').trim().slice(0, 36),
+    });
     await company.save();
 
     const newService = company.services[company.services.length - 1];
+    if (isCompanyPublic(company)) {
+      try {
+        await businessEventEngine.publish({
+          eventId: `service:${newService._id}:created`,
+          eventType: 'SERVICE_CREATED',
+          businessId: company._id,
+          userId: owned.ownerId,
+          priority: 'normal',
+          source: 'companies.services.create',
+          metadata: {
+            serviceId: String(newService._id),
+            name: String(newService.name || '').slice(0, 120),
+            category: String(newService.category || '').slice(0, 36),
+          },
+        });
+      } catch (eventError) {
+        console.error('SERVICE_CREATED event persistence failed:', eventError?.message || eventError);
+      }
+    }
     res.status(201).json(newService);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1073,8 +1927,18 @@ router.patch('/:id/services/:serviceId', authMiddleware, async (req, res) => {
     const service = company.services.id(req.params.serviceId);
     if (!service) return res.status(404).json({ error: 'Service introuvable' });
 
-    const { name, price, image, images, video, description, categoryId } = req.body;
+    const { name, price, image, imageSource, images, video, description, categoryId, category } = req.body;
+    let vehicleFields;
+    try {
+      vehicleFields = normalizeVehicleServiceFields(req.body);
+    } catch (error) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
     if (name !== undefined) service.name = name;
+    Object.entries(vehicleFields).forEach(([field, value]) => {
+      if (field in req.body) service[field] = value;
+    });
+    if (imageSource !== undefined) service.imageSource = imageSource === 'owner' && (image || service.image) ? 'owner' : imageSource === 'industry-template' ? 'industry-template' : '';
     if (price !== undefined) service.price = price;
     if (images !== undefined) {
       const serviceImages = Array.isArray(images) ? images.map((value) => String(value || '').trim()).filter(Boolean).slice(0, 10) : [];
@@ -1089,6 +1953,7 @@ router.patch('/:id/services/:serviceId', authMiddleware, async (req, res) => {
     if (video !== undefined) service.video = video;
     if (description !== undefined) service.description = description;
     if (categoryId !== undefined) service.categoryId = String(categoryId || '').trim();
+    if (category !== undefined) service.category = String(category || '').trim().slice(0, 36);
 
     await company.save();
     res.json(service);

@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const SalesOrder = require('../models/SalesOrder');
 const SalesOrderPayment = require('../models/SalesOrderPayment');
 const { getSalesOrderPaymentStatus } = require('./salesOrderService');
+const { awardLoyaltyPointsForPaidOrder, commitLoyaltyReservationForPaidOrder } = require('./loyaltyService');
+const { commitCouponReservation } = require('./promotionCouponService');
 const { logAuditEvent } = require('./auditLogService');
 const { getPaypalBaseUrl, getStripeMode, paypalAccessToken } = require('./paymentAccountService');
 
@@ -30,6 +32,21 @@ function getCompanyPaymentAccount(company, provider) {
     throw fail(409, 'Le compte PayPal du restaurant doit terminer son activation.');
   }
   return account;
+}
+
+function isAppointmentPayment(payment) {
+  return payment?.type === 'appointment' && !payment?.channel;
+}
+
+function getPaymentMetadata(payment, company) {
+  return isAppointmentPayment(payment)
+    ? { appointmentId: String(payment._id), companyId: String(company._id) }
+    : { salesOrderId: String(payment._id), companyId: String(company._id) };
+}
+
+function getPaymentCancelUrl(payment) {
+  const key = isAppointmentPayment(payment) ? 'appointmentId' : 'orderId';
+  return `${getOnlinePaymentApiBaseUrl()}/online-payments/cancel?${key}=${encodeURIComponent(payment._id)}`;
 }
 
 function calculateStripeApplicationFee(amountMinor) {
@@ -132,13 +149,15 @@ async function createStripeCheckoutSession(order, company) {
   order.stripeMode = getStripeMode();
   order.stripeApplicationFeeMinor = applicationFeeAmount;
   const apiBase = getOnlinePaymentApiBaseUrl();
+  const metadata = getPaymentMetadata(order, company);
+  const paymentLabel = isAppointmentPayment(order) ? 'Service appointment' : order.channel === 'retail_app' ? 'Retail order' : 'Restaurant order';
   const session = await getStripe().checkout.sessions.create({
     mode: 'payment',
     payment_method_types: ['card'],
     line_items: [{
       price_data: {
         currency: 'usd',
-        product_data: { name: `${order.channel === 'retail_app' ? 'Retail order' : 'Restaurant order'} ${order.orderNumber}` },
+        product_data: { name: `${paymentLabel} ${order.orderNumber || order._id}` },
         unit_amount: order.totalMinor,
       },
       quantity: 1,
@@ -146,11 +165,11 @@ async function createStripeCheckoutSession(order, company) {
     payment_intent_data: {
       capture_method: 'manual',
       application_fee_amount: applicationFeeAmount,
-      metadata: { salesOrderId: String(order._id), companyId: String(company._id) },
+          metadata,
     },
-    metadata: { salesOrderId: String(order._id), companyId: String(company._id) },
+        metadata,
     success_url: `${apiBase}/online-payments/stripe/return?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${apiBase}/online-payments/cancel?orderId=${encodeURIComponent(order._id)}`,
+        cancel_url: getPaymentCancelUrl(order),
   }, { stripeAccount: account.accountId, idempotencyKey: `goon_checkout_${order._id}` });
   if (!session.url) throw new Error('Stripe n’a pas retourné de lien de paiement.');
   return { url: session.url, stripeCheckoutSessionId: session.id, stripePaymentIntentId: session.payment_intent || '' };
@@ -169,7 +188,7 @@ async function createPaypalOrder(order, company) {
       purchase_units: [{
         reference_id: String(order._id),
         custom_id: String(order._id),
-        invoice_id: order.orderNumber,
+        invoice_id: order.orderNumber || `APT-${order._id}`,
         payee: { merchant_id: account.merchantId },
         amount: { currency_code: 'USD', value: (order.totalMinor / 100).toFixed(2) },
       }],
@@ -177,7 +196,7 @@ async function createPaypalOrder(order, company) {
         paypal: {
           experience_context: {
             return_url: `${apiBase}/online-payments/paypal/return`,
-            cancel_url: `${apiBase}/online-payments/cancel?orderId=${encodeURIComponent(order._id)}`,
+            cancel_url: getPaymentCancelUrl(order),
             user_action: 'PAY_NOW',
             shipping_preference: 'NO_SHIPPING',
           },
@@ -210,7 +229,7 @@ async function verifyStripeCheckoutSession(order, company, sessionId) {
   const stripe = getStripe();
   const session = await stripe.checkout.sessions.retrieve(sessionId, {}, { stripeAccount: stripeAccountId });
   if (session.mode !== 'payment'
-    || String(session.metadata?.salesOrderId) !== String(order._id)
+    || String(isAppointmentPayment(order) ? session.metadata?.appointmentId : session.metadata?.salesOrderId) !== String(order._id)
     || session.amount_total !== order.totalMinor
     || String(session.currency).toUpperCase() !== order.currency) {
     throw fail(409, 'Les informations de paiement Stripe ne correspondent pas à la commande.');
@@ -354,6 +373,15 @@ async function recordCapturedPayment({ orderId, companyId, provider, transaction
       order.paidMinor = amountMinor;
       order.paymentStatus = getSalesOrderPaymentStatus(order.totalMinor, order.paidMinor);
       await order.save({ session });
+      if (order.paymentStatus === 'paid'
+        && order.promotionCouponId
+        && order.promotionReservationStatus === 'reserved') {
+        await commitCouponReservation(order.promotionCouponId, session);
+        order.promotionReservationStatus = 'redeemed';
+        await order.save({ session });
+      }
+      await commitLoyaltyReservationForPaidOrder(order, session);
+      await awardLoyaltyPointsForPaidOrder(order, { session });
       finalOrder = order;
     });
   } finally {
