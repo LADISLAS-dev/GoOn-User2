@@ -1564,7 +1564,6 @@ export default function HomeScreen() {
     ...(isSuperAdmin ? [{ key: 'super-admin', icon: '🛡️', label: 'Super Admin', onPress: () => openScreenFromDrawer('SuperAdminCatalog') }] : []),
     ...(isSuperAdmin ? [{ key: 'support-admin', icon: '🎧', label: activeLanguage === 'fr' ? 'Administration Support' : 'Support administration', onPress: () => openScreenFromDrawer('SupportAdmin') }] : []),
     { key: 'dashboard', icon: '📊', label: t('drawerDashboard'), onPress: guardGuest(() => openScreenFromDrawer('AnalyticsDashboard')) },
-    { key: 'profile', icon: '👤', label: t('drawerProfile'), onPress: guardGuest(() => openScreenFromDrawer('Profile')) },
     { key: 'messages', icon: '💬', label: t('tabMessages'), onPress: guardGuest(openDrawerMessages) },
     {
       key: 'bookings',

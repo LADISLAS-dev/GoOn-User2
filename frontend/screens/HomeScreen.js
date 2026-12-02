@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import {
   AppState,
+  AccessibilityInfo,
   Alert,
   RefreshControl,
   KeyboardAvoidingView,
@@ -23,7 +24,7 @@ import {
   Linking,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { ArrowUpRight, CheckCheck, Newspaper, X } from 'lucide-react-native';
+import { ArrowRight, ArrowUpRight, CheckCheck, Newspaper, Search, X } from 'lucide-react-native';
 import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Swipeable } from 'react-native-gesture-handler';
@@ -38,9 +39,10 @@ import {
   createBanner,
   deleteBanner,
   deleteNotificationApi,
-  getAllCompanies,
+  discoverCompanies,
   getNotificationPreferencesApi,
   getRecommendedBusinesses,
+  getMyProAccess,
   getPublicMarketplaceListings,
   hideCompany,
   unhideCompany,
@@ -58,7 +60,8 @@ import { isCompanyPubliclyVisible } from '../utils/companyVisibility';
 import { getDemoMarketplaceListings } from '../utils/marketplaceDemoListings';
 import { useBusinessTypes } from '../hooks/useBusinessTypes';
 import { syncNearbyBusinessGeofences } from '../services/backgroundGeofencing';
-import BusinessDiscoveryFeed from '../components/BusinessDiscoveryFeed';
+import BusinessDiscoveryHomeSection from '../components/BusinessDiscoveryHomeSection';
+import FeaturedBusinessCarousel from '../components/FeaturedBusinessCarousel';
 import NotificationCard from '../components/NotificationCard';
 
 const { width } = Dimensions.get('window');
@@ -988,7 +991,7 @@ const CATEGORY_LABELS = {
 };
 
 const FEATURED_COLORS = ['#E8402A', C.purple, '#2ECC71', C.blue, '#F39C12', '#14B8A6', '#E11D48'];
-const FEATURED_COMPANIES_CACHE_KEY = '@goon:featured-companies-cache';
+const FEATURED_COMPANIES_CACHE_KEY = '@goon:popular-companies-cache:v1';
 const MARKETPLACE_SEEN_LISTINGS_KEY_PREFIX = __DEV__
   ? '@goon:marketplace-demo-seen-listings:v1:'
   : '@goon:marketplace-seen-listings:';
@@ -1051,12 +1054,13 @@ const compareFeaturedCompanies = (left, right) => {
 const normalizeFeaturedCompanies = (companies = []) => {
   return [...companies]
     .filter((company) => getCompanyPrimaryId(company))
-    .sort(compareFeaturedCompanies)
     .map((company, index) => ({
       id: getCompanyPrimaryId(company),
       name: getCompanyDisplayName(company) || 'Entreprise',
       color: FEATURED_COLORS[index % FEATURED_COLORS.length],
       logo: resolveCompanyLogo(company.logo),
+      location: String(company.city || company.location || ''),
+      coverage: company.serviceArea?.visibilityType || '',
     }));
 };
 
@@ -1299,24 +1303,6 @@ function CategoryCard({ item, onPress }) {
   );
 }
 
-// ─── Composant entreprise featured ────────────────────────────────────────────
-function FeaturedItem({ item, onPress }) {
-  return (
-    <TouchableOpacity style={styles.featuredItem} activeOpacity={0.8} onPress={onPress}>
-      <View style={[styles.featuredAvatar, { borderColor: item.color }]}>
-        {item.logo ? (
-          <Image source={{ uri: item.logo }} style={styles.featuredLogo} />
-        ) : (
-          <Text style={styles.featuredInitial}>
-            {item.name.slice(0, 1)}
-          </Text>
-        )}
-      </View>
-      <Text style={styles.featuredName} numberOfLines={1}>{item.name}</Text>
-    </TouchableOpacity>
-  );
-}
-
 function timeAgo(t, dateStr) {
   if (!dateStr) return '';
   const date = new Date(dateStr);
@@ -1424,8 +1410,24 @@ export default function HomeScreen() {
   const [notifOnlyUnread, setNotifOnlyUnread] = useState(true);
   const [notifPreview, setNotifPreview] = useState(true);
   const [featuredCompanies, setFeaturedCompanies] = useState([]);
+  const featuredResponseVersion = useRef(0);
+  const [reduceMotion, setReduceMotion] = useState(null);
+  const [screenReaderEnabled, setScreenReaderEnabled] = useState(null);
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((enabled) => { if (active) setReduceMotion(enabled); }).catch(() => { if (active) setReduceMotion(true); });
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => { if (active) setReduceMotion(enabled); });
+    let readerSubscription;
+    if (Platform.OS === 'web') setScreenReaderEnabled(false);
+    else {
+      AccessibilityInfo.isScreenReaderEnabled().then((enabled) => { if (active) setScreenReaderEnabled(enabled); }).catch(() => { if (active) setScreenReaderEnabled(true); });
+      readerSubscription = AccessibilityInfo.addEventListener('screenReaderChanged', (enabled) => { if (active) setScreenReaderEnabled(enabled); });
+    }
+    return () => { active = false; subscription.remove(); readerSubscription?.remove(); };
+  }, []);
   const [newMarketplaceCount, setNewMarketplaceCount] = useState(0);
   const [recommendedCompanies, setRecommendedCompanies] = useState([]);
+  const [discoveryLocation, setDiscoveryLocation] = useState(null);
   const [bannerAds, setBannerAds] = useState([]);
   const [refreshingHome, setRefreshingHome] = useState(false);
   const [bannerDetails, setBannerDetails] = useState(null);
@@ -1788,11 +1790,9 @@ export default function HomeScreen() {
 
   const loadFeaturedCompanies = useCallback(async () => {
     try {
-      const companies = await getAllCompanies();
-      const visibleCompanies = Array.isArray(companies)
-        ? companies.filter(isCompanyPubliclyVisible)
-        : [];
-      const normalized = normalizeFeaturedCompanies(visibleCompanies);
+      const result = await discoverCompanies({ section: 'trending', limit: 20 });
+      const normalized = normalizeFeaturedCompanies(result.data || []);
+      featuredResponseVersion.current += 1;
       setFeaturedCompanies(normalized);
 
       try {
@@ -1827,7 +1827,7 @@ export default function HomeScreen() {
           }
         }
       }
-      const companies = await getRecommendedBusinesses(8, coordinates);
+      const companies = await getRecommendedBusinesses(8, discoveryLocation || coordinates);
       setRecommendedCompanies((Array.isArray(companies) ? companies : [])
         .filter((company) => getCompanyPrimaryId(company))
         .map((company, index) => ({
@@ -1841,7 +1841,7 @@ export default function HomeScreen() {
       console.warn('load recommended businesses error:', error?.message || error);
       setRecommendedCompanies([]);
     }
-  }, [isGuest, isProMode]);
+  }, [discoveryLocation, isGuest, isProMode]);
 
   const hideRecommendedCompany = useCallback(async (company) => {
     const companyId = String(company?.id || '').trim();
@@ -1901,7 +1901,6 @@ export default function HomeScreen() {
     try {
       await Promise.all([
         loadFeaturedCompanies(),
-        loadRecommendedCompanies(),
         loadBanners(),
         fetchNotifications?.(),
       ]);
@@ -1910,15 +1909,16 @@ export default function HomeScreen() {
       homeRefreshInFlightRef.current = false;
       if (manual) setRefreshingHome(false);
     }
-  }, [loadFeaturedCompanies, loadRecommendedCompanies, loadBanners, fetchNotifications]);
+  }, [loadFeaturedCompanies, loadBanners, fetchNotifications]);
 
   useEffect(() => {
     let isMounted = true;
 
     const hydrateCachedCompanies = async () => {
+      const versionBeforeRead = featuredResponseVersion.current;
       try {
         const cached = await AsyncStorage.getItem(FEATURED_COMPANIES_CACHE_KEY);
-        if (!isMounted || !cached) return;
+        if (!isMounted || !cached || featuredResponseVersion.current !== versionBeforeRead) return;
 
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -2366,25 +2366,10 @@ export default function HomeScreen() {
     closeDrawer();
     setIsSwitchingMode(true);
     try {
-      const companyResponse = await api.get('/companies/me');
-      const companyId = String(companyResponse?.data?._id || '').trim();
-      if (!companyId) {
+      const { companyId, hasActiveSubscription } = await getMyProAccess();
+      if (!hasActiveSubscription) {
         setIsSwitchingMode(false);
-        navigation.navigate('CreateCompany');
-        return;
-      }
-
-      let subscription = null;
-      try {
-        const subscriptionResponse = await api.get(`/subscriptions/company/${companyId}`);
-        subscription = subscriptionResponse?.data?.data || null;
-      } catch (_) {
-        subscription = null;
-      }
-
-      if (!subscription || !['trialing', 'active'].includes(subscription.status)) {
-        setIsSwitchingMode(false);
-        navigation.navigate('SubscriptionPlan', { companyId });
+        navigation.navigate('SubscriptionPlan', companyId ? { companyId } : undefined);
         return;
       }
 
@@ -2395,14 +2380,17 @@ export default function HomeScreen() {
       }, MODE_SWITCH_GIF_DURATION_MS);
     } catch (_) {
       setIsSwitchingMode(false);
-      navigation.navigate('CreateCompany');
+      Alert.alert(
+        activeLanguage === 'fr' ? 'Accès Pro indisponible' : 'Pro access unavailable',
+        activeLanguage === 'fr' ? 'Impossible de vérifier votre accès pour le moment. Réessayez dans un instant.' : 'Unable to verify your access right now. Please try again shortly.',
+      );
     }
-  }, [closeDrawer, isGuest, navigation, isProMode, isSwitchingMode]);
+  }, [activeLanguage, closeDrawer, isGuest, navigation, isProMode, isSwitchingMode]);
 
   const drawerMainItems = [
     { key: 'home', icon: '🏠', label: t('drawerHome'), active: true, onPress: () => openScreenFromDrawer(isProMode ? 'ProHome' : 'UserHome') },
+    { key: 'discover-businesses', icon: '🔎', label: activeLanguage === 'fr' ? 'Découvrir des boutiques' : 'Discover businesses', onPress: () => openScreenFromDrawer('BusinessDiscovery') },
     { key: 'dashboard', icon: '📊', label: t('drawerDashboard'), onPress: () => openScreenFromDrawer('AnalyticsDashboard') },
-    { key: 'profile', icon: '👤', label: t('drawerProfile'), onPress: () => openScreenFromDrawer('Profile') },
     { key: 'payment-methods', icon: '💳', label: tr('drawerPaymentMethods', activeLanguage === 'fr' ? 'Mes cartes' : 'My cards'), onPress: () => openScreenFromDrawer('PaymentMethods') },
     { key: 'my-orders', icon: '🧾', label: tr('drawerMyOrders', activeLanguage === 'fr' ? 'Mes commandes' : 'My orders'), onPress: () => openScreenFromDrawer('MyOrders') },
     { key: 'messages', icon: '💬', label: t('tabMessages'), onPress: openDrawerMessages },
@@ -2492,6 +2480,9 @@ export default function HomeScreen() {
               <TouchableOpacity
                 style={[styles.drawerBottomItem, styles.drawerBottomItemPrimary]}
                 onPress={handleSwitchToProSpace}
+                disabled={isSwitchingMode}
+                accessibilityRole="button"
+                accessibilityState={{ busy: isSwitchingMode, disabled: isSwitchingMode }}
                 activeOpacity={0.85}
               >
                 <Text style={[styles.drawerBottomText, styles.drawerBottomTextPrimary]}>
@@ -3090,114 +3081,28 @@ export default function HomeScreen() {
           ))}
         </View>
 
-        {/* ── Entreprises en avant ── */}
-        <FlatList
-          data={featuredCompanies}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyExtractor={(item, index) => String(item?.id || `company-${index}`)}
-          renderItem={({ item }) => (
-            <FeaturedItem
-              item={item}
-              onPress={() => {
-                const companyId = String(item?.id || '').trim();
-                if (!companyId) {
-                  Alert.alert(
-                    homeText('invalidCompanyTitle', 'Erreur'),
-                    homeText('invalidCompanyBody', 'Entreprise invalide, impossible d\'ouvrir le detail.')
-                  );
-                  return;
-                }
+        {!isProMode && featuredCompanies.length && reduceMotion !== null && screenReaderEnabled !== null ? <FeaturedBusinessCarousel
+          items={featuredCompanies}
+          reduceMotion={reduceMotion}
+          screenReaderEnabled={screenReaderEnabled}
+          onOpenCompany={(companyId) => navigation.navigate('MainTabs', { screen: 'CompanyHome', params: { companyId, currentUserId: user?._id } })}
+        /> : null}
 
-                navigation.navigate('MainTabs', {
-                  screen: 'CompanyHome',
-                  params: {
-                    companyId,
-                    currentUserId: user?._id,
-                  },
-                });
-              }}
-            />
-          )}
-          style={styles.featuredList}
-          contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}
-          ListEmptyComponent={
-            <Text style={styles.featuredEmptyText}>{tr('noCompaniesYet', 'Aucune entreprise créée pour le moment.')}</Text>
-          }
-        />
-
-        {!isGuest && !isProMode ? (
-          <BusinessDiscoveryFeed
-            onOpenCompany={(companyId) => navigation.navigate('MainTabs', {
-              screen: 'CompanyHome',
-              params: { companyId, currentUserId: user?._id },
-            })}
-            onOpenLocation={(companyId) => navigation.navigate('BusinessLocation', { companyId })}
-            onOpenEvent={(eventId, item) => navigation.navigate('BusinessEventDetail', {
-              eventId,
-              targetId: eventId,
-              businessId: String(item.company?._id || ''),
-              companyName: item.company?.name || '',
-              language: activeLanguage === 'fr' ? 'fr' : 'en',
-              event: {
-                ...item.snapshot,
-                companyName: item.company?.name || '',
-              },
-            })}
-            onOpenPromotion={(promotionId) => navigation.navigate('PromotionDetail', {
-              promotionId,
-              source: 'discovery',
-            })}
-          />
-        ) : null}
-
-        {!isProMode && recommendedCompanies.length ? (
-          <View style={{ marginTop: 4 }}>
-            <View style={[styles.sectionTitleRow, { marginTop: 8 }]}>
-              <Text style={styles.sectionTitle}>{activeLanguage === 'fr' ? 'Recommandé pour vous' : 'Recommended for you'}</Text>
-              <View style={styles.sectionTitleLine} />
-            </View>
-            <FlatList
-              data={recommendedCompanies}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyExtractor={(item) => `recommendation-${item.id}`}
-              contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}
-              renderItem={({ item }) => {
-                const categoryLabel = localizedCategories.find((category) => String(category.id) === String(item.recommendation?.categoryId))?.label;
-                const reason = item.recommendation?.reason || (item.recommendation?.reasonType === 'shared_category'
-                  ? (activeLanguage === 'fr'
-                    ? `Dans une catégorie qui vous intéresse${categoryLabel ? ` · ${categoryLabel}` : ''}`
-                    : `In a category you are interested in${categoryLabel ? ` · ${categoryLabel}` : ''}`)
-                  : (activeLanguage === 'fr' ? 'Récemment publiée sur GoOn' : 'Recently published on GoOn'));
-                return (
-                  <View key={`recommendation-${item.id}`} style={{ width: 148, minHeight: 128, borderRadius: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E8E1D7' }}>
-                    <TouchableOpacity
-                      style={{ width: '100%', minHeight: 128, padding: 12, paddingTop: 24, alignItems: 'center' }}
-                      activeOpacity={0.85}
-                      onPress={() => navigation.navigate('MainTabs', { screen: 'CompanyHome', params: { companyId: item.id, currentUserId: user?._id } })}
-                      accessibilityRole="button"
-                    >
-                      <View style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, borderWidth: 2, borderColor: item.color, overflow: 'hidden', marginBottom: 8 }}>
-                        {item.logo ? <Image source={{ uri: item.logo }} style={{ width: 44, height: 44, borderRadius: 22 }} /> : <Text style={{ color: item.color, fontSize: 20, fontWeight: '800' }}>{item.name.slice(0, 1)}</Text>}
-                      </View>
-                      <Text style={styles.featuredName} numberOfLines={1}>{item.name}</Text>
-                      <Text style={{ color: C.textSecondary, fontSize: 9, lineHeight: 12, textAlign: 'center', marginTop: 4 }} numberOfLines={2}>{reason}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={{ position: 'absolute', top: 5, right: 5, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}
-                      onPress={() => hideRecommendedCompany(item)}
-                      accessibilityRole="button"
-                      accessibilityLabel={activeLanguage === 'fr' ? `Masquer ${item.name}` : `Hide ${item.name}`}
-                    >
-                      <X size={14} color={C.textSecondary} />
-                    </TouchableOpacity>
-                  </View>
-                );
-              }}
-            />
-          </View>
-        ) : null}
+        {!isProMode ? <BusinessDiscoveryHomeSection
+          highlightsOnly
+          onOpenCompany={(companyId) => navigation.navigate('MainTabs', { screen: 'CompanyHome', params: { companyId, currentUserId: user?._id } })}
+          onOpenDiscovery={() => navigation.navigate('BusinessDiscovery')}
+          onOpenLocation={(companyId) => navigation.navigate('BusinessLocation', { companyId })}
+          onOpenPromotion={(promotionId) => navigation.navigate('PromotionDetail', { promotionId, source: 'discovery' })}
+          onOpenEvent={(eventId, item) => navigation.navigate('BusinessEventDetail', {
+            eventId,
+            targetId: eventId,
+            businessId: String(item.company?._id || ''),
+            companyName: item.company?.name || '',
+            language: activeLanguage === 'fr' ? 'fr' : 'en',
+            event: { ...item.snapshot, companyName: item.company?.name || '' },
+          })}
+        /> : null}
 
         {/* ── Catégories ── */}
         <View style={styles.sectionTitleRow}>
@@ -3267,6 +3172,13 @@ export default function HomeScreen() {
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
+  discoverEntry: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, marginVertical: 16, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: '#E2D5F0', backgroundColor: '#FFFFFF' },
+  discoverEntryText: { flex: 1, color: '#2D1F40', fontSize: 16, fontWeight: '600' },
+  discoverEntryArrow: { color: C.purple, fontSize: 20 },
+  newBusinessItem: { width: 220, minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderWidth: 1, borderColor: '#E2E9E4', borderRadius: 8, backgroundColor: '#FFFFFF' },
+  newBusinessCopy: { flex: 1, minWidth: 0, gap: 5 },
+  newBusinessName: { color: '#202823', fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  newBusinessMeta: { color: '#718078', fontSize: 11, lineHeight: 16 },
   root:  { flex: 1, backgroundColor: C.bg },
   scroll:{ flex: 1 },
   scrollContent: { paddingBottom: 20 },
@@ -3316,7 +3228,7 @@ const styles = StyleSheet.create({
   },
 
   // Header
-  header:      { backgroundColor: C.purple },
+  header:      { backgroundColor: C.purple, borderBottomLeftRadius: 24, borderBottomRightRadius: 24, overflow: 'hidden' },
   headerInner: { flexDirection: 'row', 
     alignItems: 'center', 
     justifyContent: 'space-between', 
@@ -4254,7 +4166,7 @@ const styles = StyleSheet.create({
   },
 
   // Featured
-  featuredList: { marginTop: 16 },
+  featuredList: { marginTop: 16, height: 120, flexGrow: 0 },
   featuredItem: { alignItems: 'center', width: 60 },
   featuredAvatar: {
     width: 56, height: 56, borderRadius: 28,
@@ -4270,8 +4182,8 @@ const styles = StyleSheet.create({
 
   // Categories
   sectionTitleRow: {
-    marginTop: 24,
-    marginBottom: 14,
+    marginTop: 20,
+    marginBottom: 12,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',

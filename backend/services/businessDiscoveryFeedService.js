@@ -5,6 +5,7 @@ const BusinessFollower = require('../models/BusinessFollower');
 const UserBusinessInterestSignal = require('../models/UserBusinessInterestSignal');
 const BusinessActivityFeedEntry = require('../models/BusinessActivityFeedEntry');
 const UserHiddenBusiness = require('../models/UserHiddenBusiness');
+const { buildServiceAreaFilter } = require('../utils/serviceAreaFilter');
 const PromotionCoupon = require('../models/PromotionCoupon');
 const { buildCategoryAffinity } = require('./recommendationService');
 const { getCompanyModuleKeys } = require('./businessModuleService');
@@ -52,7 +53,7 @@ function createBusinessDiscoveryFeedService({
   now = () => new Date(),
 } = {}) {
   return {
-    async getPersonalizedFeed(firebaseUid, { limit = 20, latitude, longitude } = {}) {
+    async getPersonalizedFeed(firebaseUid, { limit = 20, latitude, longitude, city = '', state = '', country = '', respectServiceArea = false } = {}) {
       const user = await users.findOne({ firebaseUid }).select('_id').lean();
       if (!user) {
         const error = new Error('Authenticated user not found');
@@ -76,6 +77,7 @@ function createBusinessDiscoveryFeedService({
 
       const followedIds = new Set(followRows.map((row) => String(row.companyId || '')).filter(Boolean));
       const coordinates = isValidCoordinates(latitude, longitude) ? { latitude, longitude } : null;
+      const serviceAreaFilter = respectServiceArea ? buildServiceAreaFilter({ ...coordinates, city, state, country }) : null;
       const signalBusinessIds = [...new Set(signalRows.map((row) => String(row.businessId || '')).filter(Boolean))];
       const sourceIds = [...new Set([...followedIds, ...signalBusinessIds])];
       const sourceCompanies = sourceIds.length
@@ -110,7 +112,7 @@ function createBusinessDiscoveryFeedService({
           { isVerified: true },
           { isDraft: { $ne: true }, 'carouselImages.0': { $exists: true }, 'services.1': { $exists: true } },
         ],
-        ...(relevantConditions.length ? { $and: [{ $or: relevantConditions }] } : {}),
+        ...(serviceAreaFilter ? { $and: [serviceAreaFilter, { 'archive.archivedAt': null }] } : relevantConditions.length ? { $and: [{ $or: relevantConditions }] } : {}),
       }).select('_id name logo categoryId categoryIds businessTypeId enabledModules createdAt latitude longitude')
         .sort({ createdAt: -1, _id: -1 })
         .limit(MAX_CANDIDATE_COMPANIES)

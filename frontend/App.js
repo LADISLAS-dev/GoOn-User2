@@ -10,6 +10,7 @@ import { UserProvider } from './context/UserContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { LanguageProvider, LanguageContext } from './context/LanguageContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { DiscoveryLocationProvider } from './context/DiscoveryLocationContext';
 import AppNavigator from './navigation/AppNavigator';
 
 import { navigationRef } from './navigation/navigationRef';
@@ -94,7 +95,9 @@ export default function App() {
           <UserProvider>
             <NotificationProvider>
               <SafeAreaProvider>
+                <DiscoveryLocationProvider>
                 <AppNavigator ref={navigationRef} />
+                </DiscoveryLocationProvider>
               </SafeAreaProvider>
             </NotificationProvider>
           </UserProvider>

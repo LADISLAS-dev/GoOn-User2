@@ -4,6 +4,7 @@ const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 const { createRecommendationService } = require('../services/recommendationService');
 const { createNearbyBusinessService } = require('../services/nearbyBusinessService');
+const { normalizeCompanyLocationFields } = require('../services/companyDiscoveryService');
 
 const router = express.Router();
 const recommendationService = createRecommendationService();
@@ -77,7 +78,10 @@ router.get('/businesses', authMiddleware, async (req, res) => {
       }
       coordinates = { latitude, longitude };
     }
-    const data = await recommendationService.getBusinessRecommendations(req.user.uid, { limit, ...coordinates });
+    const areaContext = req.query.respectServiceArea === 'true'
+      ? { ...normalizeCompanyLocationFields(req.query), respectServiceArea: true }
+      : {};
+    const data = await recommendationService.getBusinessRecommendations(req.user.uid, { limit, ...coordinates, ...areaContext });
     return res.json({ success: true, data });
   } catch (error) {
     const status = Number.isInteger(error?.status) ? error.status : 500;

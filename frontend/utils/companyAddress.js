@@ -9,7 +9,16 @@ export async function prepareCompanyAddressForSave({ address, previousAddress, e
     return { address: text, coordinates: confirmed };
   }
   const result = await confirmCompanyAddress(text, isFrench);
-  return result ? { address: result.address, coordinates: { latitude: result.latitude, longitude: result.longitude } } : null;
+  return result ? {
+    address: result.address,
+    coordinates: { latitude: result.latitude, longitude: result.longitude },
+    locationFields: {
+      neighborhood: result.neighborhood,
+      city: result.city,
+      state: result.state,
+      country: result.country,
+    },
+  } : null;
 }
 
 export async function confirmCompanyAddress(address, isFrench) {
@@ -39,13 +48,20 @@ export async function confirmCompanyAddress(address, isFrench) {
     : String(place.name).trim();
   const formatted = [...new Set([street, place.city, place.region, place.postalCode, place.country].filter(Boolean))].join(', ');
 
+  const locationFields = {
+    neighborhood: String(place.district || place.subregion || place.suburb || '').trim(),
+    city: String(place.city || '').trim(),
+    state: String(place.region || '').trim(),
+    country: String(place.country || '').trim(),
+  };
+
   return new Promise((resolve) => {
     Alert.alert(
       isFrench ? 'Confirmer l’adresse' : 'Confirm address',
       formatted,
       [
         { text: isFrench ? 'Annuler' : 'Cancel', style: 'cancel', onPress: () => resolve(null) },
-        { text: isFrench ? 'Confirmer' : 'Confirm', onPress: () => resolve({ latitude, longitude, address: formatted }) },
+        { text: isFrench ? 'Confirmer' : 'Confirm', onPress: () => resolve({ latitude, longitude, address: formatted, ...locationFields }) },
       ],
       { cancelable: false },
     );

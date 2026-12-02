@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { useFocusEffect } from '@react-navigation/native';
 import { ArrowUpRight, BadgePercent, Percent } from 'lucide-react-native';
@@ -8,18 +8,19 @@ import { getEntryCopy } from './BusinessActivityFeed';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 
-export default function BusinessDiscoveryFeed({ onOpenCompany, onOpenEvent, onOpenLocation, onOpenPromotion }) {
+export default function BusinessDiscoveryFeed({ onOpenCompany, onOpenEvent, onOpenLocation, onOpenPromotion, locationContext = null, headingColor }) {
   const { activeLanguage } = useLanguage();
   const { colors } = useTheme();
   const isFrench = activeLanguage === 'fr';
   const [entries, setEntries] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { latitude, longitude, city, state, country, respectServiceArea } = locationContext || {};
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
-      let coordinates = null;
-      if (Platform.OS !== 'web') {
+      let coordinates = Number.isFinite(latitude) && Number.isFinite(longitude)
+        ? { latitude, longitude, city, state, country, respectServiceArea }
+        : null;
+      if (!coordinates && Platform.OS !== 'web') {
         const permission = await Location.getForegroundPermissionsAsync();
         if (permission.status === 'granted') {
           const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 5 * 60 * 1000 }).catch(() => null);
@@ -32,27 +33,24 @@ export default function BusinessDiscoveryFeed({ onOpenCompany, onOpenEvent, onOp
     } catch (error) {
       console.warn('personalized business feed failed:', error?.message || error);
       setEntries([]);
-    } finally {
-      setLoading(false);
     }
-  }, []);
+  }, [latitude, longitude, city, state, country, respectServiceArea]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  if (!loading && !entries.length) return null;
+  if (!entries.length) return null;
 
   return (
-    <View style={{ marginTop: 4, marginBottom: 4 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginHorizontal: 16, marginBottom: 9, gap: 8 }}>
-        <Text style={styles.sectionTitle}>{isFrench ? 'Pour vous' : 'For you'}</Text>
+    <View style={styles.section}>
+      <View style={styles.sectionHeading}>
+        <Text style={[styles.sectionTitle, { color: headingColor || colors.text }]}>{isFrench ? 'Pour vous' : 'For you'}</Text>
       </View>
-      {loading ? <ActivityIndicator size="small" color="#176B55" style={{ marginVertical: 12 }} /> : null}
       <FlatList
         data={entries}
         horizontal
         showsHorizontalScrollIndicator={false}
         keyExtractor={(entry) => String(entry._id)}
-        contentContainerStyle={{ paddingHorizontal: 16, gap: 9 }}
+        contentContainerStyle={styles.cards}
         renderItem={({ item }) => {
           const copy = getEntryCopy(item, isFrench);
           const isPromotion = item.eventType === 'PROMOTION_CREATED';
@@ -143,7 +141,10 @@ export default function BusinessDiscoveryFeed({ onOpenCompany, onOpenEvent, onOp
 }
 
 const styles = StyleSheet.create({
-  sectionTitle: { color: '#1A1A2E', fontSize: 17, fontWeight: '800' },
+  section: { marginTop: 20, marginBottom: 4 },
+  sectionHeading: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 16, marginBottom: 12, gap: 8 },
+  cards: { paddingHorizontal: 16, gap: 12 },
+  sectionTitle: { color: '#1A1A2E', fontSize: 17, lineHeight: 22, fontWeight: '800' },
   activityCard: { width: 235, height: 116, padding: 12, borderWidth: 1, borderRadius: 8 },
   activityHeader: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   activityCompany: { fontSize: 12, fontWeight: '800', flex: 1 },

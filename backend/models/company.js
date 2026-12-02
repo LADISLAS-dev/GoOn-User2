@@ -38,6 +38,16 @@ const aiContentDraftSchema = new mongoose.Schema({
   privacyPolicy: { type: String, default: '', trim: true, maxlength: 1200 },
 }, { _id: false });
 
+const serviceAreaSchema = new mongoose.Schema({
+  visibilityType: {
+    type: String,
+    enum: ['local', 'city', 'multi_city', 'state', 'national', 'global'],
+    default: 'local',
+  },
+  radiusKm: { type: Number, min: 1, max: 500, default: null },
+  cities: { type: [{ type: String, trim: true, maxlength: 80 }], default: [] },
+}, { _id: false });
+
 const companySchema = new mongoose.Schema(
   {
     name: { type: String, required: true },
@@ -46,6 +56,10 @@ const companySchema = new mongoose.Schema(
     email: String,
     website: String,
     location: String,
+    neighborhood: { type: String, trim: true, default: '', maxlength: 120 },
+    city: { type: String, trim: true, default: '', maxlength: 120 },
+    state: { type: String, trim: true, default: '', maxlength: 120 },
+    country: { type: String, trim: true, default: '', maxlength: 120 },
     openingHours: { type: String, trim: true, default: '', maxlength: 180 },
     businessTypeId: { type: String, trim: true, default: '' },
     aiContentDraft: { type: aiContentDraftSchema, default: undefined, select: false },
@@ -129,6 +143,20 @@ const companySchema = new mongoose.Schema(
     backgroundImage: String,
     latitude: Number,
     longitude: Number,
+    locationPoint: {
+      type: {
+        type: String,
+        enum: ['Point'],
+      },
+      coordinates: {
+        type: [Number],
+        validate: {
+          validator: (coordinates) => !coordinates?.length || coordinates.length === 2,
+          message: 'locationPoint must contain longitude and latitude.',
+        },
+      },
+    },
+    serviceArea: { type: serviceAreaSchema, default: () => ({}) },
     deliveryZones: {
       type: [{
         _id: false,
@@ -247,5 +275,55 @@ const companySchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+companySchema.index({ locationPoint: '2dsphere' }, { name: 'company_location_point_2dsphere' });
+companySchema.index({ latitude: 1, longitude: 1 }, { name: 'company_legacy_coordinates' });
+companySchema.index({ setupStatus: 1, createdAt: -1, _id: -1 }, { name: 'company_discovery_recent_status' });
+companySchema.index({ createdAt: -1, _id: -1 }, { name: 'company_discovery_recent' });
+companySchema.index({ businessTypeId: 1, createdAt: -1, _id: -1 }, { name: 'company_discovery_business_type_recent' });
+companySchema.index({ categoryId: 1, createdAt: -1, _id: -1 }, { name: 'company_discovery_category_recent' });
+companySchema.index({ categoryIds: 1, createdAt: -1, _id: -1 }, { name: 'company_discovery_categories_recent' });
+companySchema.index({
+  name: 'text',
+  location: 'text',
+  neighborhood: 'text',
+  city: 'text',
+  state: 'text',
+  country: 'text',
+  'serviceArea.cities': 'text',
+}, {
+  name: 'company_discovery_text',
+  weights: { name: 10, city: 8, neighborhood: 7, 'serviceArea.cities': 7, location: 5, state: 3, country: 2 },
+});
+
+companySchema.pre('validate', function syncLocationPoint() {
+  const latitude = Number(this.latitude);
+  const longitude = Number(this.longitude);
+  if (this.latitude != null && this.longitude != null
+    && Number.isFinite(latitude) && Math.abs(latitude) <= 90
+    && Number.isFinite(longitude) && Math.abs(longitude) <= 180) {
+    this.locationPoint = { type: 'Point', coordinates: [longitude, latitude] };
+  } else if (this.latitude == null || this.longitude == null) {
+    this.locationPoint = undefined;
+  }
+});
+
+companySchema.pre('findOneAndUpdate', function syncUpdatedLocationPoint() {
+  const update = this.getUpdate() || {};
+  const setValues = update.$set || update;
+  if (Object.prototype.hasOwnProperty.call(setValues, 'latitude')
+    || Object.prototype.hasOwnProperty.call(setValues, 'longitude')) {
+    const latitude = Number(setValues.latitude);
+    const longitude = Number(setValues.longitude);
+    if (setValues.latitude != null && setValues.longitude != null
+      && Number.isFinite(latitude) && Math.abs(latitude) <= 90
+      && Number.isFinite(longitude) && Math.abs(longitude) <= 180) {
+      setValues.locationPoint = { type: 'Point', coordinates: [longitude, latitude] };
+    } else if (setValues.latitude == null || setValues.longitude == null) {
+      setValues.locationPoint = null;
+    }
+    this.setUpdate(update);
+  }
+});
 
 module.exports = mongoose.model('Company', companySchema);

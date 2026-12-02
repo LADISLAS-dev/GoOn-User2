@@ -197,3 +197,28 @@ test('validated AI order reorders only the already filtered recommendation candi
   assert.deepEqual(results.map((item) => item._id), ['candidate-2', 'candidate-1']);
   assert.equal(results[0].recommendation.reason, 'AI reason 0');
 });
+
+for (const respectServiceArea of [true, false]) {
+  test(`recommendation coverage filtering is opt-in (${respectServiceArea})`, async () => {
+    let candidateFilter;
+    const service = createRecommendationService({
+      users: { findOne: () => query({ _id: 'user-1' }) },
+      signals: { find: () => query([]) },
+      categorySignals: { find: () => query([]) },
+      hiddenBusinesses: { find: () => query([]) },
+      followers: { find: () => query([]) },
+      employees: { find: () => query([]) },
+      companies: { find: (filter) => {
+        if (!filter.ownerId) candidateFilter = filter;
+        return query([]);
+      } },
+      explanations: { explain: async () => [] },
+    });
+    await service.getBusinessRecommendations('firebase-1', {
+      latitude: 32.7, longitude: -97.1, city: 'Arlington', country: 'United States', respectServiceArea,
+    });
+    const coverage = candidateFilter.$and.find((clause) => clause.$or?.some((part) => part['serviceArea.visibilityType'] === 'global'));
+    assert.equal(Boolean(coverage), respectServiceArea);
+    assert.equal(candidateFilter.$and.some((clause) => clause['archive.archivedAt'] === null), respectServiceArea);
+  });
+}

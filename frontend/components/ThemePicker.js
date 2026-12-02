@@ -1,20 +1,24 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { THEMES, useTheme } from '../context/ThemeContext';
+import { GOON_DESIGN_TOKENS } from '../constants/designTokens';
 
 const FIXED = { text: '#1A1A2E', muted: '#6B6472', border: '#E5D7F2', accent: '#8B2FC9', surface: '#FFFFFF', selected: '#F3E8FF' };
 
-export default function ThemePicker({ language = 'en' }) {
-  const { themeKey, setThemeKey } = useTheme();
+export default function ThemePicker({ language = 'en', embedded = false }) {
+  const { themeKey, setThemeKey, colors, isDark } = useTheme();
+  const palette = GOON_DESIGN_TOKENS.color[isDark ? 'dark' : 'light'];
   const isFrench = language === 'fr';
   return (
-    <View style={styles.card}>
+    <View style={embedded ? styles.embedded : styles.card}>
+      {!embedded ? <>
       <Text style={styles.title}>{isFrench ? 'Th\u00e8me' : 'Theme'}</Text>
       <Text style={styles.description}>
         {isFrench
           ? 'Change les couleurs du menu restaurant, du panier, du paiement et de Mes commandes.'
           : 'Changes the colors of the restaurant menu, cart, checkout and My orders.'}
       </Text>
+      </> : null}
       <View style={styles.grid}>
         {Object.entries(THEMES).map(([key, theme]) => {
           const selected = key === themeKey;
@@ -22,9 +26,10 @@ export default function ThemePicker({ language = 'en' }) {
           return (
             <TouchableOpacity
               key={key}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              style={[styles.option, selected && styles.optionSelected]}
+              accessibilityRole={embedded ? 'radio' : 'button'}
+              accessibilityLabel={theme.label[isFrench ? 'fr' : 'en']}
+              accessibilityState={embedded ? { checked: selected } : { selected }}
+              style={[styles.option, selected && styles.optionSelected, embedded && { borderRadius: 8, minHeight: 116, borderColor: selected ? colors.pink : palette.border, backgroundColor: selected ? colors.tint : palette.surface }]}
               onPress={() => setThemeKey(key)}
               activeOpacity={0.88}
             >
@@ -35,7 +40,7 @@ export default function ThemePicker({ language = 'en' }) {
                   <View style={[styles.previewLine, { backgroundColor: c.muted }]} />
                 </View>
               </View>
-              <Text style={[styles.label, selected && styles.labelSelected]} numberOfLines={1}>
+              <Text style={[styles.label, selected && styles.labelSelected, embedded && { color: selected ? colors.tintText : palette.text }]} numberOfLines={embedded ? 2 : 1}>
                 {selected ? '\u2713 ' : ''}{theme.label[isFrench ? 'fr' : 'en']}
               </Text>
             </TouchableOpacity>
@@ -47,6 +52,7 @@ export default function ThemePicker({ language = 'en' }) {
 }
 
 const styles = StyleSheet.create({
+  embedded: { paddingVertical: 16 },
   card: { padding: 16, borderRadius: 18, backgroundColor: FIXED.surface, borderWidth: 1, borderColor: FIXED.border, marginBottom: 16 },
   title: { color: FIXED.text, fontSize: 18, fontWeight: '800' },
   description: { color: FIXED.muted, fontSize: 13, marginTop: 4, marginBottom: 14 },

@@ -37,6 +37,9 @@ test('confirmed address returns its coordinates and formatted address', async ()
   assert.equal(result.latitude, 0);
   assert.equal(result.longitude, -95.3);
   assert.equal(result.address, '12 Main St, Houston, TX, 77001, USA');
+  assert.equal(result.city, 'Houston');
+  assert.equal(result.state, 'TX');
+  assert.equal(result.country, 'USA');
 });
 
 test('incomplete and ambiguous results cannot be confirmed', async () => {

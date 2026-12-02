@@ -9,6 +9,7 @@
     "test": "node --test",
     "test:profile": "node --test tests/profile-persistence.test.js",
     "push:audit": "node scripts/auditPushReadiness.js",
+    "discovery:backfill-location": "node scripts/backfillCompanyLocationPoint.js",
     "purge:test-data": "node scripts/purgeTestData.js",
     "purge:legacy-expo-tokens": "node scripts/purgeLegacyExpoTokens.js",
     "purge:legacy-expo-tokens:apply": "DRY_RUN=false CONFIRM_PURGE=YES_I_AM_SURE node scripts/purgeLegacyExpoTokens.js"

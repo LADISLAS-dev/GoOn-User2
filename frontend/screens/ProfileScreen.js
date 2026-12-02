@@ -4,13 +4,15 @@ import {
   Alert,
   Image,
   ScrollView,
-  SafeAreaView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { ArrowLeft } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { updateMyProfile } from '../services/api';
 import { auth } from '../services/firebase';
@@ -26,6 +28,9 @@ import {
 } from '../utils/profileUtils';
 import { useNavigation } from '@react-navigation/native';
 import AuthPromptModal from '../components/AuthPromptModal';
+import UserLocationSelector from '../components/UserLocationSelector';
+import { useTheme } from '../context/ThemeContext';
+import { GOON_DESIGN_TOKENS } from '../constants/designTokens';
 const PURPLE = '#8B2FC9';
 export default function ProfileScreen() {
   const navigation = useNavigation();
@@ -35,6 +40,8 @@ export default function ProfileScreen() {
     if (isGuest) setShowAuthPrompt(true);
   }, [isGuest]);
   const { t, activeLanguage } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const palette = GOON_DESIGN_TOKENS.color[isDark ? 'dark' : 'light'];
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [bio, setBio] = useState('');
@@ -147,9 +154,13 @@ export default function ProfileScreen() {
   };
   return (
     <>
-      <SafeAreaView style={styles.root}>
-        <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.title}>{t('profileTitle')}</Text>
+      <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top', 'bottom']}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <View style={styles.profileHeader}>
+          <TouchableOpacity style={[styles.backButton, { backgroundColor: palette.surface }]} onPress={() => navigation.goBack()} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Retour' : 'Back'}><ArrowLeft size={21} color={palette.text} /></TouchableOpacity>
+          <Text style={[styles.title, { color: palette.text, textAlign: 'left', flex: 1, marginBottom: 0 }]}>{t('profileTitle')}</Text>
+        </View>
         <TouchableOpacity style={styles.avatarWrap} onPress={pickAvatar} activeOpacity={0.85}>
           {resolveAvatarUri(avatar, API_URL) ? (
             <Image source={{ uri: resolveAvatarUri(avatar, API_URL) }} style={styles.avatar} />
@@ -162,38 +173,42 @@ export default function ProfileScreen() {
           )}
         </TouchableOpacity>
         <TouchableOpacity onPress={pickAvatar} activeOpacity={0.8}>
-          <Text style={styles.changeAvatarText}>{t('changeAvatar')}</Text>
+          <Text style={[styles.changeAvatarText, { color: colors.tintText }]}>{t('changeAvatar')}</Text>
         </TouchableOpacity>
-        <Text style={styles.label}>{t('profileName')}</Text>
+        <Text style={[styles.label, { color: palette.text }]}>{t('profileName')}</Text>
         <TextInput
           value={name}
           onChangeText={setName}
-          style={styles.input}
+          style={[styles.input, { backgroundColor: palette.surface, color: palette.text, borderColor: palette.border }]}
           placeholder={t('profileName')}
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor={palette.textMuted}
+          accessibilityLabel={t('profileName')}
         />
-        <Text style={styles.label}>{t('profileEmail')}</Text>
+        <Text style={[styles.label, { color: palette.text }]}>{t('profileEmail')}</Text>
         <TextInput
           value={email}
           onChangeText={setEmail}
-          style={styles.input}
+          style={[styles.input, { backgroundColor: palette.surface, color: palette.text, borderColor: palette.border }]}
           keyboardType="email-address"
           autoCapitalize="none"
           placeholder={t('profileEmail')}
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor={palette.textMuted}
+          accessibilityLabel={t('profileEmail')}
         />
-        <Text style={styles.label}>{t('profileBio')}</Text>
+        <Text style={[styles.label, { color: palette.text }]}>{t('profileBio')}</Text>
         <TextInput
           value={bio}
           onChangeText={setBio}
-          style={[styles.input, styles.bioInput]}
+          style={[styles.input, styles.bioInput, { backgroundColor: palette.surface, color: palette.text, borderColor: palette.border }]}
           placeholder={t('profileBio')}
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor={palette.textMuted}
+          accessibilityLabel={t('profileBio')}
           multiline
           textAlignVertical="top"
         />
+        <UserLocationSelector />
         <TouchableOpacity
-          style={[styles.saveBtn, saving && { opacity: 0.6 }]}
+          style={[styles.saveBtn, { backgroundColor: colors.pink }, saving && { opacity: 0.6 }]}
           onPress={onSave}
           disabled={saving}
         >
@@ -225,11 +240,16 @@ export default function ProfileScreen() {
   );
 }
 const styles = StyleSheet.create({
+  profileHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 16 },
+  backButton: { width: 44, height: 44, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   root: {
     flex: 1,
     backgroundColor: '#F8F0FF',
   },
   container: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
     paddingHorizontal: 20,
     paddingTop: 16,
     paddingBottom: 28,

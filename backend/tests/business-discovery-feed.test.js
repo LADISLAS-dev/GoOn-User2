@@ -150,3 +150,25 @@ test('personalized feed includes active coupons missing an activity entry withou
   assert.deepEqual(result[0].snapshot, { title: 'Spring cleaning', discountPercent: 20, currency: 'XOF' });
   assert.equal(result[0].snapshot.code, undefined);
 });
+
+for (const respectServiceArea of [true, false]) {
+  test(`personalized feed coverage filtering is opt-in (${respectServiceArea})`, async () => {
+    let candidateFilter;
+    const service = createBusinessDiscoveryFeedService({
+      users: { findOne: () => query({ _id: 'user-1' }) },
+      signals: { find: () => query([]) },
+      hiddenBusinesses: { find: () => query([]) },
+      followers: { find: () => query([]) },
+      employees: { find: () => query([]) },
+      companies: { find: (filter) => {
+        if (!filter.ownerId) candidateFilter = filter;
+        return query([]);
+      } },
+    });
+    await service.getPersonalizedFeed('firebase-1', {
+      latitude: 32.7, longitude: -97.1, city: 'Arlington', country: 'United States', respectServiceArea,
+    });
+    const coverage = candidateFilter.$and?.find((clause) => clause.$or?.some((part) => part['serviceArea.visibilityType'] === 'global'));
+    assert.equal(Boolean(coverage), respectServiceArea);
+  });
+}

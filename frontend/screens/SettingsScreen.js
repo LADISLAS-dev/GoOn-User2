@@ -6,19 +6,11 @@ import { useLanguage } from '../context/LanguageContext';
 import { useUser } from '../context/UserContext';
 import AuthPromptModal from '../components/AuthPromptModal';
 import ThemePicker from '../components/ThemePicker';
-const COLORS = {
-  background: '#F7F5F1',
-  surface: '#FFFFFF',
-  surfaceSoft: '#FCFBF8',
-  border: '#E8E1D7',
-  borderStrong: '#D8CDBF',
-  text: '#17161D',
-  textSoft: '#6F6A63',
-  textMuted: '#8F8980',
-  accent: '#8B2FC9',
-  accentDark: '#612090',
-  accentSoft: '#F3E9FB',
-};
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Globe, Info, Palette, UserRound } from 'lucide-react-native';
+import { StatusBar } from 'expo-status-bar';
+import Constants from 'expo-constants';
+import { THEMES, useTheme } from '../context/ThemeContext';
+import { GOON_DESIGN_TOKENS } from '../constants/designTokens';
 const SETTINGS_COPY = {
   fr: {
     systemLanguage: 'Langue du telephone',
@@ -79,14 +71,19 @@ const resolveLanguageCode = (language) => {
   const base = safe.split(/[-_]/)[0] || safe;
   return SETTINGS_COPY[base] ? base : 'en';
 };
-export default function SettingsScreen() {
+export default function SettingsScreen({ professional = false }) {
   const navigation = useNavigation();
-  const { isGuest } = useUser();
+  const { user, isGuest } = useUser();
+  const { colors, isDark, themeKey } = useTheme();
+  const palette = GOON_DESIGN_TOKENS.color[isDark ? 'dark' : 'light'];
+  const styles = createStyles(palette, colors);
   const { language, languagePreference, setLanguage, t, supportedLanguages } = useLanguage();
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
+  const [showLanguages, setShowLanguages] = useState(false);
+  const [showAppearance, setShowAppearance] = useState(false);
   useEffect(() => {
-    if (isGuest) setShowAuthPrompt(true);
-  }, [isGuest]);
+    if (isGuest && !professional) setShowAuthPrompt(true);
+  }, [isGuest, professional]);
   const activeLanguage = resolveLanguageCode(languagePreference === 'system' ? language : languagePreference || language);
   const settingsCopy = SETTINGS_COPY[activeLanguage] || SETTINGS_COPY.en;
   const LANG_CODE_TO_KEY = {
@@ -130,38 +127,40 @@ export default function SettingsScreen() {
   };
   const selectedLanguage = languagePreference || language;
   const languageOptions = ['system', ...(supportedLanguages || []).filter((code) => code !== 'system')];
-  const helperTextByLanguage = {
-    fr: 'Choisis la langue de l’interface.',
-    en: 'Choose the interface language.',
-    es: 'Elige el idioma de la interfaz.',
-    pt: 'Escolhe o idioma da interface.',
-    zh: '选择应用界面语言。',
-    hi: 'इंटरफ़ेस की भाषा चुनें।',
-    ar: 'اختر لغة الواجهة.',
-    bn: 'ইন্টারফেসের ভাষা নির্বাচন করুন।',
-    ru: 'Выберите язык интерфейса.',
-    ja: 'アプリの表示言語を選択してください。',
-    de: 'Wähle die Sprache der Oberfläche.',
-    id: 'Pilih bahasa antarmuka.',
-    ur: 'انٹرفیس کی زبان منتخب کریں۔',
-  };
-  const helperText = helperTextByLanguage[language] || 'Choose the interface language.';
+  const isFrench = activeLanguage === 'fr';
+  const currentTheme = THEMES[themeKey]?.label[isFrench ? 'fr' : 'en'] || themeKey;
   return (
     <>
-      <SafeAreaView style={styles.root}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
-          <Text style={styles.eyebrow}>{t('settingsTitle')}</Text>
-          <Text style={styles.title}>{t('language')}</Text>
-          <Text style={styles.subtitle}>{t('currentLanguage')}: {langLabel(language) || language}</Text>
-        </View>
-        <ThemePicker language={activeLanguage} />
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.sectionTitle}>{t('language')}</Text>
-            <Text style={styles.sectionDescription}>{helperText}</Text>
+          <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()} accessibilityRole="button" accessibilityLabel={isFrench ? 'Retour' : 'Back'}><ArrowLeft size={21} color={palette.text} /></TouchableOpacity>
+          <View style={styles.headerCopy}>
+            <Text style={styles.eyebrow}>{professional ? 'GOON PRO' : 'GOON'}</Text>
+            <Text style={styles.title}>{t('settingsTitle', isFrench ? 'Paramètres' : 'Settings')}</Text>
           </View>
-          <View style={styles.optionList}>
+        </View>
+        <Text style={styles.sectionTitle}>{t('account', isFrench ? 'Compte' : 'Account')}</Text>
+        <TouchableOpacity style={styles.settingRow} onPress={() => navigation.navigate('Profile')} accessibilityRole="button" accessibilityLabel={t('profile', isFrench ? 'Profil' : 'Profile')} activeOpacity={0.85}>
+          <View style={styles.iconSurface}><UserRound size={20} color={colors.tintText} /></View>
+          <View style={styles.rowCopy}>
+            <Text style={styles.rowTitle}>{t('profile', isFrench ? 'Profil' : 'Profile')}</Text>
+            <Text style={styles.rowValue} numberOfLines={1}>{user?.name || t('profileTitle')}</Text>
+          </View>
+          <ChevronRight size={18} color={palette.textMuted} />
+        </TouchableOpacity>
+
+        <Text style={styles.sectionTitle}>{t('preferences', isFrench ? 'Préférences' : 'Preferences')}</Text>
+        <TouchableOpacity style={styles.settingRow} onPress={() => setShowLanguages((current) => !current)} accessibilityRole="button" accessibilityState={{ expanded: showLanguages }} accessibilityLabel={t('language')} activeOpacity={0.85}>
+          <View style={styles.iconSurface}><Globe size={20} color={colors.tintText} /></View>
+          <View style={styles.rowCopy}>
+            <Text style={styles.rowTitle}>{t('language')}</Text>
+            <Text style={styles.rowValue}>{langLabel(selectedLanguage)}</Text>
+          </View>
+          {showLanguages ? <ChevronDown size={18} color={palette.textMuted} /> : <ChevronRight size={18} color={palette.textMuted} />}
+        </TouchableOpacity>
+        {showLanguages ? <View style={styles.optionList}>
             {languageOptions.map((code) => {
               const isSelected = selectedLanguage === code;
               return (
@@ -170,6 +169,9 @@ export default function SettingsScreen() {
                   style={[styles.optionRow, isSelected && styles.optionRowSelected]}
                   onPress={() => setLanguage(code)}
                   activeOpacity={0.88}
+                  accessibilityRole="radio"
+                  accessibilityLabel={langLabel(code)}
+                  accessibilityState={{ checked: isSelected }}
                 >
                   <View style={styles.optionLeft}>
                     <Text style={styles.flag}>{langFlag(code)}</Text>
@@ -182,13 +184,27 @@ export default function SettingsScreen() {
                       </Text>
                     </View>
                   </View>
-                  <View style={[styles.check, isSelected && styles.checkSelected]}>
-                    <View style={[styles.checkDot, isSelected && styles.checkDotSelected]} />
-                  </View>
+                  {isSelected ? <Check size={19} color={colors.tintText} /> : <View style={styles.checkSpace} />}
                 </TouchableOpacity>
               );
             })}
+          </View> : null}
+
+        <TouchableOpacity style={styles.settingRow} onPress={() => setShowAppearance((current) => !current)} accessibilityRole="button" accessibilityState={{ expanded: showAppearance }} accessibilityLabel={isFrench ? 'Apparence' : 'Appearance'} activeOpacity={0.85}>
+          <View style={styles.iconSurface}><Palette size={20} color={colors.tintText} /></View>
+          <View style={styles.rowCopy}>
+            <Text style={styles.rowTitle}>{isFrench ? 'Apparence' : 'Appearance'}</Text>
+            <Text style={styles.rowValue}>{currentTheme}</Text>
           </View>
+          {showAppearance ? <ChevronDown size={18} color={palette.textMuted} /> : <ChevronRight size={18} color={palette.textMuted} />}
+        </TouchableOpacity>
+        {showAppearance ? <ThemePicker language={activeLanguage} embedded /> : null}
+
+        <Text style={styles.sectionTitle}>Application</Text>
+        <View style={styles.settingRow}>
+          <View style={styles.iconSurface}><Info size={20} color={palette.textMuted} /></View>
+          <Text style={[styles.rowTitle, styles.rowCopy]}>{t('version', 'Version')}</Text>
+          <Text style={styles.rowValue}>{Constants.expoConfig?.version || '-'}</Text>
         </View>
       </ScrollView>
       <AuthPromptModal
@@ -211,142 +227,30 @@ export default function SettingsScreen() {
     </>
   );
 }
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  content: {
-    padding: 18,
-    paddingBottom: 28,
-  },
-  header: {
-    paddingVertical: 8,
-    marginBottom: 10,
-  },
-  eyebrow: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 1.2,
-    fontWeight: '800',
-    marginBottom: 8,
-  },
-  title: {
-    fontSize: 26,
-    lineHeight: 30,
-    fontWeight: '900',
-    color: COLORS.text,
-    letterSpacing: -0.5,
-  },
-  subtitle: {
-    marginTop: 6,
-    fontSize: 14,
-    color: COLORS.textSoft,
-    fontWeight: '600',
-  },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 22,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    shadowColor: '#281A11',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.04,
-    shadowRadius: 14,
-    elevation: 1,
-  },
-  cardHeader: {
-    marginBottom: 10,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginVertical: 16,
-  },
-  optionList: {
-    marginTop: 4,
-    gap: 8,
-  },
-  sectionTitle: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.9,
-    fontWeight: '800',
-  },
-  sectionDescription: {
-    marginTop: 5,
-    fontSize: 12,
-    color: COLORS.textSoft,
-    lineHeight: 18,
-  },
-  optionRow: {
-    backgroundColor: COLORS.surfaceSoft,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  optionRowSelected: {
-    backgroundColor: '#FBF7FF',
-    borderColor: COLORS.borderStrong,
-  },
-  optionLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  flag: {
-    fontSize: 20,
-    width: 26,
-    textAlign: 'center',
-  },
-  optionTextWrap: {
-    flex: 1,
-  },
-  optionText: {
-    fontSize: 15,
-    color: COLORS.text,
-    fontWeight: '800',
-    letterSpacing: -0.2,
-  },
-  optionTextSelected: {
-    color: COLORS.accentDark,
-  },
-  optionHint: {
-    marginTop: 2,
-    color: COLORS.textSoft,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  check: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: COLORS.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: 8,
-  },
-  checkSelected: {
-    borderColor: COLORS.accent,
-    backgroundColor: '#F5ECFF',
-  },
-  checkDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-    backgroundColor: 'transparent',
-  },
-  checkDotSelected: {
-    backgroundColor: COLORS.accent,
-  },
-});
+function createStyles(palette, colors) {
+  return StyleSheet.create({
+    root: { flex: 1, backgroundColor: palette.background },
+    content: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 20, paddingBottom: 32 },
+    header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 16, marginBottom: 8 },
+    headerCopy: { flex: 1, minWidth: 0, gap: 3 },
+    backButton: { width: 44, height: 44, borderRadius: 8, backgroundColor: palette.surface, alignItems: 'center', justifyContent: 'center' },
+    eyebrow: { color: colors.tintText, fontSize: 11, fontWeight: '700', lineHeight: 14 },
+    title: { color: palette.text, fontSize: 24, fontWeight: '700', lineHeight: 30 },
+    sectionTitle: { color: palette.textMuted, fontSize: 12, fontWeight: '600', paddingTop: 24, paddingBottom: 8 },
+    settingRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
+    iconSurface: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: palette.surfaceRaised },
+    rowCopy: { flex: 1, minWidth: 0, gap: 4 },
+    rowTitle: { color: palette.text, fontSize: 15, fontWeight: '600', lineHeight: 20 },
+    rowValue: { color: palette.textMuted, fontSize: 12, lineHeight: 18 },
+    optionList: { paddingVertical: 8 },
+    optionRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 8 },
+    optionRowSelected: { backgroundColor: colors.tint },
+    optionLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 },
+    flag: { fontSize: 20, width: 28, textAlign: 'center' },
+    optionTextWrap: { flex: 1, minWidth: 0 },
+    optionText: { color: palette.text, fontSize: 14, lineHeight: 20, fontWeight: '500' },
+    optionTextSelected: { color: colors.tintText, fontWeight: '600' },
+    optionHint: { color: palette.textMuted, fontSize: 11, lineHeight: 16, marginTop: 2 },
+    checkSpace: { width: 19, height: 19 },
+  });
+}

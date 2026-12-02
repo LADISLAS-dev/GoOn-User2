@@ -23,6 +23,10 @@ CLOUDINARY_API_KEY=your_api_key
 CLOUDINARY_API_SECRET=your_api_secret
 ```
 
+Le middleware vérifie toujours la signature, le projet destinataire et l'expiration des jetons Firebase. Le contrôle supplémentaire de révocation est optionnel (`FIREBASE_CHECK_REVOKED_TOKENS=true`) car il requiert que Firebase Admin puisse consulter les utilisateurs Firebase Auth ; un ID de projet seul ne suffit pas. Pour l'activer, configurer un fichier de compte de service monté via `FIREBASE_SERVICE_ACCOUNT_PATH`, les variables serveur `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY`, `FIREBASE_SERVICE_ACCOUNT_JSON`, ou des Application Default Credentials valides. Ne jamais placer ces secrets dans le frontend, Git ou une conversation.
+
+Les jetons invalides ou expirés sont refusés avec HTTP 401. Si le contrôle de révocation est activé, une panne de vérification refuse l'accès avec HTTP 503 et sans diagnostic interne dans la réponse. Avant de l'activer en production, vérifier une requête authentifiée avec les identifiants du serveur cible ainsi que le refus d'un jeton révoqué ; les tests unitaires simulés ne remplacent pas cette vérification.
+
 Les candidatures aux offres d'emploi nécessitent le stockage Cloudinary privé configuré côté backend. Les CV PDF ou TXT sont conservés comme documents authentifiés ; seuls les propriétaires et membres disposant de `marketplace:manage` peuvent les consulter via un lien temporaire. Les candidatures et CV associés sont supprimés lors de la suppression du compte candidat ou de l'entreprise. Les changements de statut sont internes à l'entreprise et n'envoient pas de notification au candidat.
 
 ### 2. Frontend (eas.json - Production)

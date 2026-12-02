@@ -9,6 +9,7 @@ const { normalizePagination } = require('../services/customerService');
 const { buildBusinessTimelineEntry } = require('../services/businessTimelineService');
 const { createBusinessAnalyticsService } = require('../services/businessAnalyticsService');
 const { createBusinessDiscoveryFeedService } = require('../services/businessDiscoveryFeedService');
+const { normalizeCompanyLocationFields } = require('../services/companyDiscoveryService');
 
 const businessAnalyticsService = createBusinessAnalyticsService();
 const businessDiscoveryFeedService = createBusinessDiscoveryFeedService();
@@ -38,7 +39,10 @@ router.get('/feed/personalized', authMiddleware, async (req, res) => {
       || !Number.isFinite(coordinates.longitude) || coordinates.longitude < -180 || coordinates.longitude > 180)) {
       return res.status(400).json({ error: 'Coordonnées invalides.' });
     }
-    const data = await businessDiscoveryFeedService.getPersonalizedFeed(req.user.uid, { limit, ...coordinates });
+    const areaContext = req.query.respectServiceArea === 'true'
+      ? { ...normalizeCompanyLocationFields(req.query), respectServiceArea: true }
+      : {};
+    const data = await businessDiscoveryFeedService.getPersonalizedFeed(req.user.uid, { limit, ...coordinates, ...areaContext });
     return res.json({ success: true, data });
   } catch (error) {
     const status = Number.isInteger(error?.status) ? error.status : 500;

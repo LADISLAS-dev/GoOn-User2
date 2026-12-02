@@ -7,7 +7,7 @@ import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
 import BusinessLogo from './BusinessLogo';
 
-function createOpenStreetMapHtml(listings, region, openListingLabel, viewerCoordinates, initialViewerCoordinates, viewerLabel, routeCoordinates, showBusinessIdentity) {
+function createOpenStreetMapHtml(listings, region, openListingLabel, viewerCoordinates, initialViewerCoordinates, viewerLabel, routeCoordinates, showBusinessIdentity, watchRegionChanges) {
   const markerData = listings.map((listing) => ({
     id: String(listing._id),
     latitude: Number(listing.coordinates.latitude),
@@ -26,6 +26,7 @@ function createOpenStreetMapHtml(listings, region, openListingLabel, viewerCoord
   const viewerData = JSON.stringify(viewerCoordinates || null);
   const initialViewerData = JSON.stringify(initialViewerCoordinates || null);
   const routeData = JSON.stringify(routeCoordinates.map((point) => [point.latitude, point.longitude]));
+  const watchRegionData = JSON.stringify(Boolean(watchRegionChanges));
 
   return `<!doctype html>
 <html>
@@ -44,9 +45,11 @@ function createOpenStreetMapHtml(listings, region, openListingLabel, viewerCoord
   const viewer=${viewerData};
   const initialViewer=${initialViewerData};
   const route=${routeData};
+  const watchRegion=${watchRegionData};
   const showIdentity=${JSON.stringify(showBusinessIdentity)};
   const map=L.map('map',{zoomControl:true}).setView([view[0],view[1]],Math.max(3,Math.min(15,Math.round(13-Math.log2(Math.max(view[2],0.08))))));
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+  if(watchRegion){map.on('moveend',function(){const bounds=map.getBounds();const center=map.getCenter();window.ReactNativeWebView.postMessage(JSON.stringify({type:'region',region:{latitude:center.lat,longitude:center.lng,latitudeDelta:bounds.getNorth()-bounds.getSouth(),longitudeDelta:bounds.getEast()-bounds.getWest()}}))})}
   points.forEach(function(point){
     const popup=document.createElement('div');
     const title=document.createElement('strong');
@@ -67,7 +70,7 @@ function createOpenStreetMapHtml(listings, region, openListingLabel, viewerCoord
       const logo=document.createElement('div');
       logo.className='business-marker-logo';
       logo.textContent=Array.from(point.title.trim())[0]?.toUpperCase() || 'G';
-      if(/^https?:\/\//i.test(point.logo)){
+      if(/^https?:\\/\\//i.test(point.logo)){
         const image=document.createElement('img');
         image.src=point.logo;
         image.alt='';
@@ -97,7 +100,7 @@ function createOpenStreetMapHtml(listings, region, openListingLabel, viewerCoord
 </html>`;
 }
 
-export default function MarketplaceMapView({ listings = [], region, onSelect, openListingLabel = 'Open listing', viewerCoordinates = null, viewerLabel = 'Your location', fitMarkers = false, routeCoordinates = [], showBusinessIdentity = false }) {
+export default function MarketplaceMapView({ listings = [], region, onSelect, onRegionChange, openListingLabel = 'Open listing', viewerCoordinates = null, viewerLabel = 'Your location', fitMarkers = false, routeCoordinates = [], showBusinessIdentity = false }) {
   const mapRef = useRef(null);
   const didInitialFitRef = useRef(false);
   const primaryKeyRef = useRef('');
@@ -111,6 +114,7 @@ export default function MarketplaceMapView({ listings = [], region, onSelect, op
     ? viewerCoordinates : null;
   const primaryListing = mapListings.find((listing) => listing.isPrimary) || null;
   const primaryKey = String(primaryListing?._id || '');
+  const watchRegionChanges = typeof onRegionChange === 'function';
 
   useEffect(() => {
     if (!initialViewer && viewer) setInitialViewer(viewer);
@@ -131,15 +135,15 @@ export default function MarketplaceMapView({ listings = [], region, onSelect, op
     return points;
   }, [primaryListing, initialViewer]);
 
-  const mapKey = JSON.stringify({
+  const mapKey = watchRegionChanges ? 'discovery' : JSON.stringify({
     hasRoute: routeCoordinates.length > 1,
     viewer: viewer ? [viewer.latitude, viewer.longitude] : null,
     showBusinessIdentity,
     listings: mapListings.map((listing) => [String(listing._id), listing.coordinates.latitude, listing.coordinates.longitude]),
   });
   const html = useMemo(
-    () => createOpenStreetMapHtml(mapListings, region, openListingLabel, viewer, initialViewer, viewerLabel, routeCoordinates, showBusinessIdentity),
-    [mapListings, openListingLabel, region, viewer, initialViewer, viewerLabel, routeCoordinates, showBusinessIdentity],
+    () => createOpenStreetMapHtml(mapListings, region, openListingLabel, viewer, initialViewer, viewerLabel, routeCoordinates, showBusinessIdentity, watchRegionChanges),
+    [mapListings, openListingLabel, region, viewer, initialViewer, viewerLabel, routeCoordinates, showBusinessIdentity, watchRegionChanges],
   );
 
   useEffect(() => {
@@ -155,14 +159,27 @@ export default function MarketplaceMapView({ listings = [], region, onSelect, op
         source={{ html }}
         originWhitelist={['*']}
         javaScriptEnabled
-        onMessage={(event) => onSelect?.(mapListings.find((listing) => String(listing._id) === event.nativeEvent.data))}
+        onMessage={(event) => {
+          const message = String(event.nativeEvent.data || '');
+          try {
+            const payload = JSON.parse(message);
+            const nextRegion = payload?.type === 'region' ? payload.region : null;
+            if (nextRegion && Number.isFinite(nextRegion.latitude) && Number.isFinite(nextRegion.longitude)) {
+              onRegionChange?.(nextRegion);
+              return;
+            }
+          } catch (_) {
+            // Marker selection messages remain plain listing IDs.
+          }
+          onSelect?.(mapListings.find((listing) => String(listing._id) === message));
+        }}
         style={styles.map}
       />
     );
   }
 
   return (
-    <MapView key={mapKey} ref={mapRef} style={styles.map} initialRegion={region} onMapReady={() => setReadyMapKey(mapKey)}>
+    <MapView key={mapKey} ref={mapRef} style={styles.map} initialRegion={region} onMapReady={() => setReadyMapKey(mapKey)} onRegionChangeComplete={onRegionChange}>
       {routeCoordinates.length > 1 ? <Polyline key="route" coordinates={routeCoordinates} strokeColor={GOON_DESIGN_TOKENS.color.brand} strokeWidth={5} /> : null}
       {viewer ? <Marker key="viewer" coordinate={viewer} title={viewerLabel} pinColor="#2979D1" /> : null}
       {mapListings.map((listing) => (

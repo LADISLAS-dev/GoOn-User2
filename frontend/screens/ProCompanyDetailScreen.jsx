@@ -37,6 +37,7 @@ import { TAG_ICONS } from "../components/menu/theme";
 import { AlertCircle, CalendarDays, CheckCircle2, ImagePlus, Mail, MapPin, Pencil, Phone, Plus, Scissors, Search, Trash2, X } from 'lucide-react-native';
 import { getBusinessContactErrors } from '../utils/businessContact';
 import BusinessHoursEditor from '../components/BusinessHoursEditor';
+import BusinessServiceAreaEditor from '../components/BusinessServiceAreaEditor';
 import AuthPromptModal from '../components/AuthPromptModal';
 import { auth } from '../services/firebase';
 import { API_URL, APP_DOWNLOAD_URLS } from '../env';
@@ -678,6 +679,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const [editPhone, setEditPhone] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editLocation, setEditLocation] = useState("");
+  const [editLocationDetails, setEditLocationDetails] = useState({ neighborhood: '', city: '', state: '', country: '' });
+  const [editServiceArea, setEditServiceArea] = useState({ visibilityType: 'local', radiusKm: null, cities: [] });
   const [editCoordinates, setEditCoordinates] = useState(null);
   const [locatingEditAddress, setLocatingEditAddress] = useState(false);
   const [editOpeningHours, setEditOpeningHours] = useState("");
@@ -1281,6 +1284,13 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setEditPhone(company?.phone || "");
     setEditEmail(company?.email || "");
     setEditLocation(company?.location || "");
+    setEditLocationDetails({
+      neighborhood: company?.neighborhood || '',
+      city: company?.city || '',
+      state: company?.state || '',
+      country: company?.country || '',
+    });
+    setEditServiceArea(company?.serviceArea || { visibilityType: 'local', radiusKm: null, cities: [] });
     setEditCoordinates(null);
     setEditOpeningHours(company?.openingHours || "");
     setEditWebsite(company?.website || "");
@@ -1302,6 +1312,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
       if (result) {
         setEditLocation(result.address);
         setEditCoordinates({ latitude: result.latitude, longitude: result.longitude });
+        setEditLocationDetails({ neighborhood: result.neighborhood || '', city: result.city || '', state: result.state || '', country: result.country || '' });
       }
     } catch (error) {
       Alert.alert(tr('error', 'Error'), error.message);
@@ -1350,6 +1361,9 @@ export default function CompanyDetailScreen({ route, navigation }) {
         preparedAddress = { address: editLocation.trim(), coordinates: null };
       }
       if (!preparedAddress) return;
+      const locationDetailsToSave = preparedAddress.locationFields
+        ? { ...editLocationDetails, ...preparedAddress.locationFields }
+        : editLocationDetails;
       const logo = isLocalAssetUri(editLogo) ? await uploadImage(companyId, editLogo) : editLogo;
       const backgroundImage = isLocalAssetUri(editBackgroundImage) ? await uploadImage(companyId, editBackgroundImage) : editBackgroundImage;
       const updated = await patchCompany(companyId, {
@@ -1360,6 +1374,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
         phone: editPhone.trim(),
         email: editEmail.trim(),
         location: preparedAddress.address,
+        ...locationDetailsToSave,
+        serviceArea: editServiceArea,
         openingHours: editOpeningHours.trim(),
         website: editWebsite.trim(),
         ...(preparedAddress.coordinates || {}),
@@ -2714,6 +2730,16 @@ export default function CompanyDetailScreen({ route, navigation }) {
                         <View style={[profileStyles.profileLocationStatus, profileStyles.profileLocationSuccess]}><MapPin size={16} color={profileSuccess} /><Text style={profileStyles.profileLocationSuccessText}>{activeLanguage === 'fr' ? 'Adresse localisée' : 'Address located'}</Text></View>
                       ) : null}
                       <BusinessHoursEditor key={`${companyId}:${editInfoModalVisible}`} value={editOpeningHours} onChange={setEditOpeningHours} isFrench={activeLanguage === 'fr'} isDark={isDark} palette={profilePalette} accent={profileAccent} disabled={editingSaving || locatingEditAddress} />
+                      <BusinessServiceAreaEditor
+                        location={editLocationDetails}
+                        onLocationChange={setEditLocationDetails}
+                        serviceArea={editServiceArea}
+                        onServiceAreaChange={setEditServiceArea}
+                        businessTypeId={company?.businessTypeId || company?.categoryIds?.[0] || company?.categoryId}
+                        isFrench={activeLanguage === 'fr'}
+                        disabled={editingSaving || locatingEditAddress}
+                        accentColor={profileAccent}
+                      />
                     </View>
 
                     <View style={profileStyles.profileEditorSection}>

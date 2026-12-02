@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { auth } from './firebase';
 import { API_URL } from '../env';
 import { isCompanyPubliclyVisible } from '../utils/companyVisibility';
+import { geocodeNativeDiscoveryAddress } from '../utils/discoveryLocation';
 
 const resolveExpoHost = () => {
   const hostUri =
@@ -433,6 +434,22 @@ export const getAllCompanies = async () => {
 export const getNearbyCompanies = async (coordinates) => {
   const res = await api.get('/companies/nearby', { params: coordinates });
   return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const searchDiscoveryLocations = async (address) => {
+  if (Platform.OS === 'ios') return geocodeNativeDiscoveryAddress(address);
+  const res = await api.post('/companies/discovery-location', { address });
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+};
+
+export const discoverCompanies = async (params = {}) => {
+  const res = await api.get('/companies/discover', { params });
+  return {
+    data: Array.isArray(res.data?.data) ? res.data.data : [],
+    nextCursor: res.data?.nextCursor || null,
+    hasMore: Boolean(res.data?.hasMore),
+    locationRequired: Boolean(res.data?.locationRequired),
+  };
 };
 
 export const getRecommendedBusinesses = async (limit = 10, coordinates = null) => {
@@ -1050,10 +1067,7 @@ export const getMyCompany = async () => {
 };
 
 export const getMyProAccess = async () => {
-  let accountSubscription = null;
-  try {
-    accountSubscription = await getAccountSubscription();
-  } catch (_) {}
+  const accountSubscription = await getAccountSubscription();
   const accountStatus = String(accountSubscription?.status || '').toLowerCase();
   if (accountStatus === 'active' || accountStatus === 'trialing') {
     return { companyId: '', subscription: accountSubscription, hasActiveSubscription: true };

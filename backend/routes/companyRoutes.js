@@ -45,6 +45,16 @@ const { businessEventEngine } = require('../services/businessEventEngine');
 const { removePublicationViews } = require('../services/publicationViewCleanup');
 const { getUniqueBusinessContentViews } = require('../services/publicationViewCounts');
 const { buildCoordinateFilter, distanceBetweenCoordinatesKm, isValidCoordinate } = require('../services/nearbyBusinessService');
+const {
+  createBusinessDiscoveryService,
+  normalizeCompanyLocationFields,
+  normalizeServiceArea,
+  parseCoordinatePair,
+} = require('../services/companyDiscoveryService');
+
+const businessDiscoveryService = createBusinessDiscoveryService();
+const { createDiscoveryLocationService } = require('../services/discoveryLocationService');
+const discoveryLocationService = createDiscoveryLocationService();
 
 function isCompanyPublic(company) {
   return company?.setupStatus === 'ready' || Boolean(company?.profileValidatedAt);
@@ -194,6 +204,58 @@ router.get('/nearby', async (req, res) => {
     return res.json({ success: true, data: nearby });
   } catch (error) {
     return res.status(500).json({ error: 'Impossible de charger les entreprises à proximité.' });
+  }
+});
+
+router.post('/discovery-location', async (req, res) => {
+  try {
+    const data = await discoveryLocationService.search(req.body?.address);
+    return res.json({ success: true, data });
+  } catch (error) {
+    return res.status(Number.isInteger(error?.status) ? error.status : 503).json({ error: error?.message || 'Recherche de localisation indisponible.' });
+  }
+});
+
+router.get('/discover', async (req, res) => {
+  try {
+    const userId = await resolveOwnerIdFromToken(req);
+    const rawQuery = String(req.query.q || '').trim().slice(0, 100);
+    let categoryId = String(req.query.categoryId || '').trim();
+    let query = rawQuery;
+    if (!categoryId && rawQuery) {
+      const escapedQuery = rawQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const matchingCategory = await BusinessType.findOne({
+        active: true,
+        $or: [
+          { key: new RegExp(`^${escapedQuery}$`, 'i') },
+          { 'labels.en': new RegExp(`^${escapedQuery}$`, 'i') },
+          { 'labels.fr': new RegExp(`^${escapedQuery}$`, 'i') },
+        ],
+      }).select('key').lean();
+      if (matchingCategory) {
+        categoryId = String(matchingCategory.key);
+        query = '';
+      }
+    }
+    const result = await businessDiscoveryService.discover({
+      section: req.query.section,
+      query,
+      categoryId,
+      latitude: req.query.latitude,
+      longitude: req.query.longitude,
+      radiusKm: req.query.radiusKm,
+      city: req.query.city,
+      state: req.query.state,
+      country: req.query.country,
+      cursor: req.query.cursor,
+      limit: req.query.limit,
+      userId,
+      respectServiceArea: req.query.respectServiceArea === 'true',
+    });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    const status = Number.isInteger(error?.status) ? error.status : 500;
+    return res.status(status).json({ error: error?.message || 'Impossible de charger la découverte.' });
   }
 });
 
@@ -501,6 +563,22 @@ router.post('/', authMiddleware, upload.array('images', 10), async (req, res) =>
     const aiContentDraft = requestedAiContentDraft
       ? { version: 1, source: 'ai', reviewed: false, ...normalizeBusinessContentDraft(requestedAiContentDraft) }
       : undefined;
+    let coordinates;
+    let locationFields;
+    let serviceArea;
+    try {
+      coordinates = parseCoordinatePair(latitude, longitude);
+      locationFields = normalizeCompanyLocationFields(req.body || {});
+      serviceArea = normalizeServiceArea(req.body?.serviceArea, {
+        businessTypeId: requestedBusinessTypeId || primaryCategoryId,
+        categoryIds: normalizedCategoryIds,
+        city: locationFields.city,
+        state: locationFields.state,
+        country: locationFields.country,
+      });
+    } catch (validationError) {
+      return res.status(validationError.status || 400).json({ error: validationError.message });
+    }
 
     const company = await Company.create({
       name,
@@ -509,8 +587,10 @@ router.post('/', authMiddleware, upload.array('images', 10), async (req, res) =>
       email,
       website,
       location: location || locationAddress,
-      latitude: latitude ? parseFloat(latitude) : undefined,
-      longitude: longitude ? parseFloat(longitude) : undefined,
+      ...locationFields,
+      latitude: coordinates?.latitude,
+      longitude: coordinates?.longitude,
+      serviceArea,
       businessTypeId: requestedBusinessTypeId || '',
       ...(aiContentDraft ? { aiContentDraft } : {}),
       platformConfig,
@@ -1348,7 +1428,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     // Vérifier la propriété
     // Ne pas dépendre de populate() ici: si la relation User est incomplète,
     // populate peut masquer ownerId et provoquer des faux "access denied".
-    const company = await Company.findById(id).select('ownerId categoryId categoryIds businessTypeId setupStatus profileValidatedAt location openingHours deliveryZones carouselImages galleryImages updatedAt archive');
+    const company = await Company.findById(id).select('ownerId categoryId categoryIds businessTypeId setupStatus profileValidatedAt location neighborhood city state country serviceArea openingHours deliveryZones carouselImages galleryImages updatedAt archive');
     if (!company) {
       return res.status(404).json({ error: 'Entreprise non trouvée' });
     }
@@ -1420,8 +1500,13 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       'email',
       'website',
       'location',
+      'neighborhood',
+      'city',
+      'state',
+      'country',
       'latitude',
       'longitude',
+      'serviceArea',
       'openingHours',
       'deliveryZones',
       'designPresetId',
@@ -1445,6 +1530,27 @@ router.patch('/:id', authMiddleware, async (req, res) => {
         filteredPayload[field] = payload[field];
       }
     });
+
+    try {
+      const locationFields = normalizeCompanyLocationFields(filteredPayload);
+      ['neighborhood', 'city', 'state', 'country'].forEach((field) => {
+        if (Object.prototype.hasOwnProperty.call(filteredPayload, field)) filteredPayload[field] = locationFields[field];
+      });
+      if (Object.prototype.hasOwnProperty.call(filteredPayload, 'serviceArea')) {
+        const locationForServiceArea = {
+          city: filteredPayload.city ?? company.city,
+          state: filteredPayload.state ?? company.state,
+          country: filteredPayload.country ?? company.country,
+        };
+        filteredPayload.serviceArea = normalizeServiceArea(filteredPayload.serviceArea, {
+          businessTypeId: company.businessTypeId || company.categoryId,
+          categoryIds: filteredPayload.categoryIds || company.categoryIds || [],
+          ...locationForServiceArea,
+        });
+      }
+    } catch (validationError) {
+      return res.status(validationError.status || 400).json({ error: validationError.message });
+    }
 
     const hasLatitude = Object.prototype.hasOwnProperty.call(filteredPayload, 'latitude');
     const hasLongitude = Object.prototype.hasOwnProperty.call(filteredPayload, 'longitude');

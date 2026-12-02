@@ -22,6 +22,7 @@ import ProLoginScreen           from "../screens/ProLoginScreen";
 import ProOnboardingScreen      from "../screens/ProOnboardingScreen";
 import ProRegisterScreen        from "../screens/ProRegisterScreen";
 import CategoryCompaniesScreen  from "../screens/CategoryCompaniesScreen";
+import BusinessDiscoveryScreen from "../screens/BusinessDiscoveryScreen";
 import ProCategoryCompaniesScreen from "../screens/ProCategoryCompaniesScreen";
 import CreateCompanyScreen      from "../screens/CreateCompanyScreen";
 import ProCreateCompanyScreen   from "../screens/ProCreateCompanyScreen";
@@ -797,6 +798,7 @@ export default function AppNavigator() {
     proAccessCheckInFlightRef.current = true;
     getMyProAccess()
       .then(({ companyId, hasActiveSubscription }) => {
+        if (!PROTECTED_PRO_ROUTE_NAMES.has(navigationRef.getCurrentRoute()?.name)) return;
         setProCompanyId(companyId);
         if (hasActiveSubscription) {
           setAppMode('pro');
@@ -818,6 +820,7 @@ export default function AppNavigator() {
         }
       })
       .catch(() => {
+        if (!PROTECTED_PRO_ROUTE_NAMES.has(navigationRef.getCurrentRoute()?.name)) return;
         setAppMode('user');
         setProAccessValidated(false);
         setProCompanyId('');
@@ -871,6 +874,7 @@ export default function AppNavigator() {
           initialParams={{ appMode: 'user' }}
         />
         <RootStack.Screen name="CategoryCompanies"  component={CategoryCompaniesComponent} />
+        <RootStack.Screen name="BusinessDiscovery" component={BusinessDiscoveryScreen} />
         <RootStack.Screen name="AllCompanies"       component={CategoryCompaniesComponent} />
         <RootStack.Screen name="CreateCompany"      component={CreateCompanyComponent}     />
         <RootStack.Screen name="MyCompany"          component={MyCompanyComponent}         />

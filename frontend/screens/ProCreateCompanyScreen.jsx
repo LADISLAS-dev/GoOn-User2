@@ -32,6 +32,7 @@ import { recommendBusinessDesignPresetId } from '../utils/businessDesignPresets'
 import CompanyDesignPicker from '../components/CompanyDesignPicker';
 import { getCompanyCategoryVisual } from '../components/CompanyCategoryVisual';
 import BusinessExperiencePicker from '../components/BusinessExperiencePicker';
+import BusinessServiceAreaEditor from '../components/BusinessServiceAreaEditor';
 import { createBusinessExperience, recommendBusinessLayout } from '../utils/businessExperienceLayouts';
 
 const C = {
@@ -186,6 +187,8 @@ export default function CreateCompanyScreen() {
   const [email, setEmail] = useState('');
   const [website, setWebsite] = useState('');
   const [location, setLocation] = useState('');
+  const [locationDetails, setLocationDetails] = useState({ neighborhood: '', city: '', state: '', country: '' });
+  const [serviceArea, setServiceArea] = useState({ visibilityType: 'local', radiusKm: null, cities: [] });
   const [backgroundImage, setBackgroundImage] = useState(null);
   const [categorySearch, setCategorySearch] = useState('');
   const [latitude, setLatitude] = useState('');
@@ -366,6 +369,7 @@ export default function CreateCompanyScreen() {
         setLocation(result.address);
         setLatitude(String(result.latitude));
         setLongitude(String(result.longitude));
+        setLocationDetails({ neighborhood: result.neighborhood || '', city: result.city || '', state: result.state || '', country: result.country || '' });
         setLocationAccuracy(null);
         setLocationUpdatedAt(new Date());
       }
@@ -414,6 +418,12 @@ export default function CreateCompanyScreen() {
             setLocation(detectedAddress);
             setLatitude(loc.coords.latitude.toString());
             setLongitude(loc.coords.longitude.toString());
+            setLocationDetails({
+              neighborhood: String(item.district || item.subregion || item.suburb || '').trim(),
+              city: String(item.city || '').trim(),
+              state: String(item.region || '').trim(),
+              country: String(item.country || '').trim(),
+            });
             setLocationAccuracy(Number.isFinite(loc.coords.accuracy) ? Math.round(loc.coords.accuracy) : null);
             setLocationUpdatedAt(new Date());
           } else {
@@ -550,11 +560,16 @@ export default function CreateCompanyScreen() {
         formData.append('backgroundImage', uploadedBackgroundUrl);
       }
       // Localisation
-      if (latitude && longitude) {
+      if (String(latitude).trim() !== '' && String(longitude).trim() !== '') {
         formData.append('latitude', parseFloat(latitude).toString());
         formData.append('longitude', parseFloat(longitude).toString());
         formData.append('locationAddress', locationValue);
       }
+      formData.append('neighborhood', locationDetails.neighborhood);
+      formData.append('city', locationDetails.city);
+      formData.append('state', locationDetails.state);
+      formData.append('country', locationDetails.country);
+      formData.append('serviceArea', JSON.stringify(serviceArea));
 
       const created = await createCompany(formData);
       const newCompanyId = created?._id || created?.id;
@@ -1045,6 +1060,17 @@ export default function CreateCompanyScreen() {
                 </View>
               </>
             )}
+            <View style={styles.fieldDivider} />
+            <BusinessServiceAreaEditor
+              location={locationDetails}
+              onLocationChange={setLocationDetails}
+              serviceArea={serviceArea}
+              onServiceAreaChange={setServiceArea}
+              businessTypeId={selectedCategoryIds[0] || defaultCategoryId}
+              isFrench={activeLanguage === 'fr'}
+              disabled={loading || locating}
+              accentColor={C.purple}
+            />
           </FieldCard>
 
           {/* Image de Background */}

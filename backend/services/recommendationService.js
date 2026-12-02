@@ -5,6 +5,7 @@ const Employee = require('../models/Employee');
 const UserBusinessInterestSignal = require('../models/UserBusinessInterestSignal');
 const UserCategoryInterestSignal = require('../models/UserCategoryInterestSignal');
 const UserHiddenBusiness = require('../models/UserHiddenBusiness');
+const { buildServiceAreaFilter } = require('../utils/serviceAreaFilter');
 const { calculateInterestScore, SCORE_WINDOW_DAYS } = require('./interestScoreService');
 const { createBusinessRecommendationExplanationService } = require('./businessRecommendationExplanationService');
 
@@ -94,7 +95,7 @@ function rankRecommendedBusinesses(candidates, affinity, excludedIds = [], limit
 
 function createRecommendationService({ users = User, companies = Company, employees = Employee, followers = BusinessFollower, signals = UserBusinessInterestSignal, categorySignals = UserCategoryInterestSignal, hiddenBusinesses = UserHiddenBusiness, explanations = createBusinessRecommendationExplanationService(), now = () => new Date() } = {}) {
   return {
-    async getBusinessRecommendations(firebaseUid, { limit = 10, latitude, longitude } = {}) {
+    async getBusinessRecommendations(firebaseUid, { limit = 10, latitude, longitude, city = '', state = '', country = '', respectServiceArea = false } = {}) {
       const user = await users.findOne({ firebaseUid }).select('_id language').lean();
       if (!user) {
         const error = new Error('Authenticated user not found');
@@ -137,6 +138,7 @@ function createRecommendationService({ users = User, companies = Company, employ
       }
       const categories = [...affinity.keys()];
       const coordinates = isValidCoordinates(latitude, longitude) ? { latitude, longitude } : null;
+      const serviceAreaFilter = respectServiceArea ? buildServiceAreaFilter({ ...coordinates, city, state, country }) : null;
 
       const publicConditions = [
         { setupStatus: 'ready' },
@@ -159,7 +161,7 @@ function createRecommendationService({ users = User, companies = Company, employ
         _id: { $nin: [...excludedIds, user._id] },
         $and: [
           { $or: publicConditions },
-          ...(relevantConditions.length ? [{ $or: relevantConditions }] : []),
+          ...(serviceAreaFilter ? [serviceAreaFilter, { 'archive.archivedAt': null }] : relevantConditions.length ? [{ $or: relevantConditions }] : []),
         ],
       };
       const candidates = await companies.find(publicFilter)

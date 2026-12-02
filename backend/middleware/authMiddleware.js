@@ -3,6 +3,18 @@ const User = require('../models/User');
 const DeletedAccount = require('../models/DeletedAccount');
 const crypto = require('crypto');
 const AUTH_DEBUG = process.env.AUTH_DEBUG === 'true';
+const CHECK_REVOKED_FIREBASE_TOKENS = process.env.FIREBASE_CHECK_REVOKED_TOKENS === 'true';
+const INVALID_TOKEN_CODES = new Set([
+  'auth/argument-error',
+  'auth/invalid-argument',
+  'auth/invalid-id-token',
+  'auth/id-token-expired',
+  'auth/id-token-revoked',
+  'auth/user-disabled',
+  'auth/user-not-found',
+  'auth/tenant-id-mismatch',
+  'auth/mismatching-tenant-id',
+]);
 
 const hashEmail = (value = '') => {
   const normalized = String(value || '').trim().toLowerCase();
@@ -20,7 +32,7 @@ module.exports = async (req, res, next) => {
     if (AUTH_DEBUG) {
       console.log('AUTH DEBUG: authorization header present?', !!raw);
     }
-    const token = raw?.split(' ')[1];
+    const token = typeof raw === 'string' ? raw.trim().match(/^Bearer +(\S+)$/i)?.[1] : undefined;
 
     if (!token) {
       if (AUTH_DEBUG) {
@@ -29,7 +41,7 @@ module.exports = async (req, res, next) => {
       return res.status(401).json({ error: 'No token provided' });
     }
 
-    const decodedToken = await admin.auth().verifyIdToken(token);
+    const decodedToken = await admin.auth().verifyIdToken(token, CHECK_REVOKED_FIREBASE_TOKENS);
 
     const normalizedEmail = String(decodedToken?.email || '').trim().toLowerCase();
     const normalizedEmailHash = hashEmail(normalizedEmail);
@@ -127,9 +139,9 @@ module.exports = async (req, res, next) => {
     if (AUTH_DEBUG) {
       console.error('AUTH DEBUG: verifyIdToken error:', err);
     }
-    res.status(401).json({
-      error: 'Invalid token',
-      details: err.message,
+    const invalidToken = INVALID_TOKEN_CODES.has(err?.code);
+    res.status(invalidToken ? 401 : 503).json({
+      error: invalidToken ? 'Invalid token' : 'Authentication temporarily unavailable',
     });
   }
 };
