@@ -1,6 +1,7 @@
 const CompanySubscription = require('../models/CompanySubscription');
 const AccountSubscription = require('../models/AccountSubscription');
 const Company = require('../models/company');
+const { effectiveSubscription } = require('./subscriptionGraceService');
 
 const ACTIVE_STATUSES = new Set(['trialing', 'active']);
 
@@ -20,7 +21,7 @@ async function getCompanyEntitlements(companyId) {
   if (!ACTIVE_STATUSES.has(String(subscription?.status || 'inactive'))) {
     const company = await Company.findById(companyId).select('ownerId').lean();
     if (company?.ownerId) {
-      const accountSubscription = await AccountSubscription.findOne({ userId: company.ownerId }).lean();
+      const accountSubscription = effectiveSubscription(await AccountSubscription.findOne({ userId: company.ownerId }).lean());
       if (ACTIVE_STATUSES.has(String(accountSubscription?.status || 'inactive'))) {
         subscription = accountSubscription;
       }

@@ -353,3 +353,58 @@ for (const file of ['ProfileScreen.js', 'ProProfileScreen.js']) {
     assert.equal(returned, true);
   });
 }
+test('admin grace form confirms the selected plan and sends a bounded duration without Stripe actions', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../admin-web/src/App.jsx'), 'utf8');
+  const ast = babel.parseSync(source, { babelrc: false, configFile: false, parserOpts: { plugins: ['jsx'] } });
+  let component;
+  require('@babel/traverse').default(ast, { FunctionDeclaration(declaration) {
+    if (declaration.node.id?.name === 'SubscriptionsPage') component = declaration.node;
+  } });
+  const code = babel.transformSync(`${source.slice(component.start, component.end)}; module.exports = SubscriptionsPage;`, { babelrc: false, configFile: false, plugins: [require.resolve('@babel/plugin-transform-react-jsx')] }).code;
+  const moduleUnderTest = { exports: {} };
+  const state = [];
+  let index = 0;
+  let confirmed = false;
+  let refreshed = 0;
+  const calls = [];
+  const scope = {
+    module: moduleUnderTest, React: { createElement: (type, props, ...children) => ({ type, props: props || {}, children }) },
+    useState: (initial) => { const position = index++; if (!(position in state)) state[position] = initial; return [state[position], (next) => { state[position] = typeof next === 'function' ? next(state[position]) : next; }]; },
+    useEffect: () => {}, useReload: () => [0, () => { refreshed += 1; }], previewMode: false,
+    PageHeading: 'PageHeading', MetricCard: 'MetricCard', ErrorBanner: 'ErrorBanner', EmptyState: 'EmptyState', LoadingLine: 'LoadingLine', StatusTag: 'StatusTag',
+    Plus: 'Plus', RefreshCw: 'RefreshCw', X: 'X', Save: 'Save', Search: 'Search', Activity: 'Activity', Check: 'Check', Clock3: 'Clock3', CreditCard: 'CreditCard',
+    number: String, humanize: String, shortDate: String, window: { confirm: () => confirmed },
+    apiRequest: async (...args) => { calls.push(args); return { success: true }; },
+  };
+  vm.runInNewContext(code, scope);
+  const tokenUser = { getIdToken: async () => 'test-token' };
+  const render = () => { index = 0; return moduleUnderTest.exports({ tokenUser }); };
+  let tree = render();
+  const heading = elements(tree, (node) => node.type === 'PageHeading')[0];
+  elements(heading.props.action, (node) => node.type === 'button' && node.children.includes(' Accorder une période de grâce'))[0].props.onClick();
+  const form = elements(render(), (node) => node.type === 'form')[0];
+  const update = (label, value) => {
+    const node = elements(elements(render(), (node) => node.type === 'form')[0], (node) => node.type === 'label' && node.children.includes(label))[0];
+    elements(node, (child) => child.type === 'input' || child.type === 'select')[0].props.onChange({ target: { value } });
+  };
+  assert.ok(form);
+  update('E-mail du compte GoOn', 'owner@example.test');
+  update('Formule', 'business');
+  update('Durée en jours', '14');
+  update('Motif administratif', 'Assistance commerciale');
+  const duration = elements(render(), (node) => node.type === 'input' && node.props.type === 'number')[0];
+  assert.equal(duration.props.min, 1);
+  assert.equal(duration.props.max, 90);
+  await elements(render(), (node) => node.type === 'form')[0].props.onSubmit({ preventDefault() {} });
+  assert.equal(calls.length, 0);
+  confirmed = true;
+  await elements(render(), (node) => node.type === 'form')[0].props.onSubmit({ preventDefault() {} });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], '/admin/subscriptions/grace');
+  assert.equal(calls[0][1].body.plan, 'business');
+  assert.equal(calls[0][1].body.days, 14);
+  assert.equal(calls[0][1].body.email, 'owner@example.test');
+  assert.equal(calls[0][1].method, 'POST');
+  assert.equal(refreshed, 1);
+  assert.equal(elements(render(), (node) => node.type === 'form').length, 0);
+});

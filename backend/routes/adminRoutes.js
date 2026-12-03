@@ -38,6 +38,7 @@ const { findActiveAssistanceSession } = require('../services/adminAssistanceServ
 const { planBusinessCategoryTransfer } = require('../services/businessCategoryTransferService');
 const { planBusinessArchive, planBusinessRestore } = require('../services/businessArchiveService');
 const { createCommunicationCampaign, getAudiencePreview } = require('../services/adminCommunicationService');
+const { normalizeGraceInput, effectiveSubscription } = require('../services/subscriptionGraceService');
 const { mediaUpload } = require('../middleware/upload');
 const { storeUploadedFile } = require('../services/mediaStorage');
 
@@ -986,7 +987,7 @@ router.get('/subscriptions', async (req, res) => {
         .limit(100)
         .lean(),
       AccountSubscription.find({})
-        .select('userId plan billingCycle status trialStartedAt trialEndsAt currentPeriodStart currentPeriodEnd cancelAtPeriodEnd cancelledAt lastInvoiceStatus createdAt updatedAt +stripeSubscriptionId')
+        .select('userId plan billingCycle status trialStartedAt trialEndsAt currentPeriodStart currentPeriodEnd cancelAtPeriodEnd cancelledAt lastInvoiceStatus gracePeriod createdAt updatedAt +stripeSubscriptionId')
         .populate('userId', 'name email')
         .sort({ updatedAt: -1 })
         .limit(100)
@@ -1003,6 +1004,8 @@ router.get('/subscriptions', async (req, res) => {
       })),
       ...accountSubscriptions.map(({ stripeSubscriptionId, ...subscription }) => ({
         ...subscription,
+        graceActive: Boolean(effectiveSubscription(subscription)?.complimentaryAccess),
+        effectivePlan: effectiveSubscription(subscription)?.plan,
         targetType: 'user',
         targetId: String(subscription.userId?._id || subscription.userId || ''),
         displayName: subscription.userId?.name || subscription.userId?.email || 'Compte utilisateur',
@@ -1014,6 +1017,49 @@ router.get('/subscriptions', async (req, res) => {
   } catch (error) {
     return res.status(500).json({ error: 'Impossible de charger les abonnements.' });
   }
+});
+
+router.post('/subscriptions/grace', async (req, res) => {
+  try {
+    const grace = normalizeGraceInput(req.body);
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Adresse e-mail du compte invalide.' });
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const user = await User.findOne({ email }).select('_id');
+    if (!user) return res.status(404).json({ error: 'Compte introuvable. Le bénéficiaire doit déjà avoir un compte GoOn.' });
+    const current = await AccountSubscription.findOne({ userId: user._id }).lean();
+    if (['active', 'trialing'].includes(current?.status)) return res.status(409).json({ error: 'Ce compte possède déjà un abonnement actif. La facturation reste inchangée.' });
+    const audit = { scope: 'platform', actorId, action: 'subscription.grace_grant', entityType: 'user', entityId: String(user._id), reason: grace.reason, changedFields: ['gracePeriod'], newValue: `${grace.plan}:${grace.endsAt.toISOString()}` };
+    if (!await logAuditEvent(req, { ...audit, action: 'subscription.grace_grant_attempt' })) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    const subscription = await AccountSubscription.findOneAndUpdate(
+      { userId: user._id, status: { $nin: ['active', 'trialing'] } },
+      { $set: { gracePeriod: { ...grace, grantedBy: actorId } }, $setOnInsert: { userId: user._id } },
+      { upsert: !current, new: true, runValidators: true, setDefaultsOnInsert: true },
+    );
+    if (!subscription) return res.status(409).json({ error: 'L’abonnement a changé. Actualisez avant de réessayer.' });
+    if (!await logAuditEvent(req, audit)) return res.status(500).json({ error: 'Accès accordé, mais son audit de résultat a échoué. Actualisez la liste avant de réessayer.' });
+    return res.json({ success: true, data: { userId: String(user._id), plan: grace.plan, endsAt: grace.endsAt } });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ error: 'Ce compte a été modifié. Actualisez avant de réessayer.' });
+    return res.status(error.status || 500).json({ error: error.status === 400 ? error.message : 'Impossible d’accorder la période de grâce.' });
+  }
+});
+
+router.delete('/subscriptions/grace/:userId', async (req, res) => {
+  try {
+    const userId = String(req.params.userId || '');
+    const reason = String(req.body?.reason || '').trim();
+    if (!mongoose.Types.ObjectId.isValid(userId) || reason.length < 8 || reason.length > 500) return res.status(400).json({ error: 'Compte ou motif invalide (8 à 500 caractères).' });
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const audit = { scope: 'platform', actorId, action: 'subscription.grace_revoke', entityType: 'user', entityId: userId, reason, changedFields: ['gracePeriod'] };
+    if (!await logAuditEvent(req, { ...audit, action: 'subscription.grace_revoke_attempt' })) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    const result = await AccountSubscription.updateOne({ userId, 'gracePeriod.endsAt': { $gt: new Date() }, 'gracePeriod.revokedAt': null }, { $set: { 'gracePeriod.revokedAt': new Date() } });
+    if (!result.matchedCount) return res.status(404).json({ error: 'Aucune période de grâce en cours.' });
+    if (!await logAuditEvent(req, audit)) return res.status(500).json({ error: 'Accès révoqué, mais son audit de résultat a échoué. Actualisez la liste.' });
+    return res.json({ success: true });
+  } catch (_) { return res.status(500).json({ error: 'Impossible de révoquer la période de grâce.' }); }
 });
 
 router.patch('/subscriptions/:targetType/:targetId/:action', async (req, res) => {

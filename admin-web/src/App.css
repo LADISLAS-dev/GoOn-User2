@@ -2163,6 +2163,8 @@ table td { color: #bbb7ce; border-bottom-color: rgba(180, 168, 220, .07); }
 .banner-admin-colors { display: flex; gap: 16px; }
 .banner-admin-colors input[type="color"] { width: 48px; padding: 2px; cursor: pointer; }
 .banner-admin-description { grid-column: 1 / -1; }
+.grace-reason-field { grid-column: 1 / -1; }
+.grace-plan-select { width: 100%; min-width: 0; height: 36px; padding: 0 9px; font: inherit; color: inherit; border: 1px solid #dce4df; border-radius: 6px; background: #fff; }
 .banner-admin-preview-section { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
 .banner-admin-visibility { flex: 1 1 160px; flex-direction: column; gap: 12px; }
 .banner-admin-preview-wrap { flex: 2 1 260px; min-width: 0; max-width: 440px; }

@@ -365,6 +365,7 @@ function SubscriptionsPage({ tokenUser }) {
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(!previewMode)
   const [revision, reload] = useReload()
+  const [graceForm, setGraceForm] = useState(null)
 
   useEffect(() => {
     if (previewMode) return undefined
@@ -377,11 +378,43 @@ function SubscriptionsPage({ tokenUser }) {
   }, [tokenUser, revision])
 
   const query = search.trim().toLowerCase()
-  const visibleItems = items.filter((item) => (!status || item.status === status)
-    && (!query || [item.displayName, item.accountName, item.plan, item.targetType].some((value) => String(value || '').toLowerCase().includes(query))))
-  const activeCount = items.filter((item) => ['active', 'trialing'].includes(item.status)).length
+  const visibleItems = items.filter((item) => (!status || (status === 'grace' ? item.graceActive : item.status === status))
+    && (!query || [item.displayName, item.accountName, item.plan, item.effectivePlan, item.targetType].some((value) => String(value || '').toLowerCase().includes(query))))
+  const activeCount = items.filter((item) => item.graceActive || ['active', 'trialing'].includes(item.status)).length
   const endingCount = items.filter((item) => item.cancelAtPeriodEnd).length
   const stripeCount = items.filter((item) => item.stripeManaged).length
+
+  async function saveGrace(event) {
+    event.preventDefault()
+    if (!graceForm || actionBusyId) return
+    if (!window.confirm(`Accorder ${graceForm.plan} pendant ${graceForm.days} jours à ${graceForm.email} ? Aucun paiement ne sera déclenché.`)) return
+    setActionBusyId('grace-grant')
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenUser.getIdToken()
+      await apiRequest('/admin/subscriptions/grace', { token, method: 'POST', body: { ...graceForm, days: Number(graceForm.days) } })
+      setGraceForm(null)
+      setNotice('Période de grâce accordée. Le compte peut accéder à GoOn Pro sans paiement jusqu’à son échéance.')
+      setLoading(true)
+      reload()
+    } catch (actionError) { setError(actionError.message) } finally { setActionBusyId('') }
+  }
+
+  async function revokeGrace(item) {
+    if (actionBusyId || actionReason.trim().length < 8) return
+    if (!window.confirm(`Révoquer la période de grâce de ${item.displayName} ? Son éventuel abonnement payant restera inchangé.`)) return
+    setActionBusyId(item.targetId)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenUser.getIdToken()
+      await apiRequest(`/admin/subscriptions/grace/${encodeURIComponent(item.targetId)}`, { token, method: 'DELETE', body: { reason: actionReason.trim() } })
+      setNotice('Période de grâce révoquée.')
+      setLoading(true)
+      reload()
+    } catch (actionError) { setError(actionError.message) } finally { setActionBusyId('') }
+  }
 
   async function changeSubscription(item) {
     const reason = actionReason.trim()
@@ -426,7 +459,17 @@ function SubscriptionsPage({ tokenUser }) {
   }
 
   return <>
-    <PageHeading eyebrow="REVENUE OPERATIONS" title="Subscriptions" description="Review account and business plans, billing state, and renewal dates." action={<button className="secondary-button" onClick={reload} disabled={loading}><RefreshCw size={15} /> Actualiser</button>} />
+    <PageHeading eyebrow="REVENUE OPERATIONS" title="Subscriptions" description="Review account and business plans, billing state, and renewal dates." action={<div className="page-heading-actions"><button className="primary-button" disabled={previewMode || Boolean(actionBusyId)} onClick={() => { setGraceForm({ email: '', plan: 'starter', days: 7, reason: '' }); setError(''); setNotice('') }}><Plus size={15} /> Accorder une période de grâce</button><button className="secondary-button" onClick={reload} disabled={loading || Boolean(actionBusyId)}><RefreshCw size={15} /> Actualiser</button></div>} />
+    {graceForm && <form className="catalog-type-editor" onSubmit={saveGrace}>
+      <div className="catalog-editor-heading"><b>Accès Pro temporaire sans paiement</b><button type="button" className="icon-button" title="Fermer" aria-label="Fermer la période de grâce" disabled={Boolean(actionBusyId)} onClick={() => setGraceForm(null)}><X size={15} /></button></div>
+      <div className="catalog-type-fields">
+        <label>E-mail du compte GoOn<input type="email" autoComplete="off" required maxLength={254} value={graceForm.email} onChange={(event) => setGraceForm({ ...graceForm, email: event.target.value })} /></label>
+        <label>Formule<select className="grace-plan-select" value={graceForm.plan} onChange={(event) => setGraceForm({ ...graceForm, plan: event.target.value })}><option value="starter">Starter</option><option value="growth">Growth</option><option value="business">Business</option></select></label>
+        <label>Durée en jours<input type="number" required min={1} max={90} step={1} value={graceForm.days} onChange={(event) => setGraceForm({ ...graceForm, days: event.target.value })} /></label>
+        <label className="grace-reason-field">Motif administratif<input required minLength={8} maxLength={500} value={graceForm.reason} onChange={(event) => setGraceForm({ ...graceForm, reason: event.target.value })} /></label>
+      </div>
+      <div className="catalog-editor-actions"><span /><button type="button" className="secondary-button" disabled={Boolean(actionBusyId)} onClick={() => setGraceForm(null)}>Annuler</button><button className="primary-button" disabled={Boolean(actionBusyId)}><Save size={15} /> {actionBusyId === 'grace-grant' ? 'En cours…' : 'Accorder l’accès'}</button></div>
+    </form>}
     <div className="metrics-grid">
       <MetricCard label="Total subscriptions" value={previewMode ? '—' : loading ? '…' : number(items.length)} note="Business and account plans" icon={Activity} tone="blue" />
       <MetricCard label="Active or trialing" value={previewMode ? '—' : loading ? '…' : number(activeCount)} note="Currently in service" icon={Check} tone="mint" />
@@ -434,11 +477,11 @@ function SubscriptionsPage({ tokenUser }) {
       <MetricCard label="Stripe managed" value={previewMode ? '—' : loading ? '…' : number(stripeCount)} note="Provider-managed plans" icon={CreditCard} tone="yellow" />
     </div>
     <section className="panel table-panel">
-      <div className="table-toolbar"><div className="table-count"><strong>{previewMode ? '—' : number(visibleItems.length)}</strong> subscriptions</div><div className="module-filters"><label className="module-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search account or plan" /></label><select aria-label="Filter by status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="trialing">Trialing</option><option value="past_due">Past due</option><option value="cancelled">Cancelled</option></select></div></div>
+      <div className="table-toolbar"><div className="table-count"><strong>{previewMode ? '—' : number(visibleItems.length)}</strong> subscriptions</div><div className="module-filters"><label className="module-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search account or plan" /></label><select aria-label="Filter by status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="grace">Période de grâce</option><option value="active">Active</option><option value="trialing">Trialing</option><option value="past_due">Past due</option><option value="cancelled">Cancelled</option></select></div></div>
       {error && !previewMode && <ErrorBanner message={error} onRetry={reload} />}
       {notice && <div className="success-notice" role="status">{notice}</div>}
       {previewMode ? <EmptyState title="Preview without data" text="Connect the admin API to review subscriptions." /> : <><label className="subscription-reason">Reason required for a subscription change<input value={actionReason} onChange={(event) => setActionReason(event.target.value)} minLength="8" maxLength="500" placeholder="Explain the requested change" /></label><div className="table-scroll"><table><thead><tr><th>ACCOUNT</th><th>PLAN</th><th>STATUS</th><th>BILLING</th><th>RENEWAL</th><th>PROVIDER</th><th>ACTION</th></tr></thead><tbody>
-        {visibleItems.map((item) => <tr key={`${item.targetType}-${item.targetId}`}><td><div className="module-primary-cell"><b>{item.displayName}</b><small>{item.targetType === 'company' ? 'Business' : 'Account'} · {item.accountName}</small></div></td><td><span className="type-label">{humanize(item.plan)}</span></td><td><StatusTag value={item.cancelAtPeriodEnd ? 'ending' : item.status} /></td><td>{humanize(item.billingCycle || '—')}</td><td>{shortDate(item.currentPeriodEnd || item.trialEndsAt)}</td><td>{item.stripeManaged ? <span className="status-tag good">Stripe</span> : <span className="status-tag">Manual</span>}</td><td>{item.stripeManaged && ['active', 'trialing'].includes(item.status) ? <button className="secondary-button" disabled={actionReason.trim().length < 8 || Boolean(actionBusyId)} onClick={() => changeSubscription(item)}>{actionBusyId === item.targetId ? 'Saving…' : item.cancelAtPeriodEnd ? 'Resume' : 'Cancel at period end'}</button> : <span className="table-subtle">No provider action</span>}</td></tr>)}
+        {visibleItems.map((item) => <tr key={`${item.targetType}-${item.targetId}`}><td><div className="module-primary-cell"><b>{item.displayName}</b><small>{item.targetType === 'company' ? 'Business' : 'Account'} · {item.accountName}</small></div></td><td><span className="type-label">{humanize(item.graceActive ? item.effectivePlan : item.plan)}</span></td><td>{item.graceActive ? <span className="status-tag good">Période de grâce</span> : <StatusTag value={item.cancelAtPeriodEnd ? 'ending' : item.status} />}</td><td>{item.graceActive ? 'Sans paiement' : humanize(item.billingCycle || '—')}</td><td>{shortDate(item.graceActive ? item.gracePeriod?.endsAt : item.currentPeriodEnd || item.trialEndsAt)}</td><td>{item.stripeManaged ? <span className="status-tag good">Stripe</span> : <span className="status-tag">Manual</span>}</td><td>{item.graceActive ? <button className="secondary-button" disabled={actionReason.trim().length < 8 || Boolean(actionBusyId)} onClick={() => revokeGrace(item)}>{actionBusyId === item.targetId ? 'En cours…' : 'Révoquer la grâce'}</button> : item.stripeManaged && ['active', 'trialing'].includes(item.status) ? <button className="secondary-button" disabled={actionReason.trim().length < 8 || Boolean(actionBusyId)} onClick={() => changeSubscription(item)}>{actionBusyId === item.targetId ? 'Saving…' : item.cancelAtPeriodEnd ? 'Resume' : 'Cancel at period end'}</button> : <span className="table-subtle">No provider action</span>}</td></tr>)}
         {loading && <tr><td colSpan="7"><LoadingLine /></td></tr>}
         {!loading && !error && !visibleItems.length && <tr><td colSpan="7"><EmptyState title="No subscriptions found" text="Adjust the search or status filter." /></td></tr>}
       </tbody></table></div></>}

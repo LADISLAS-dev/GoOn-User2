@@ -15,6 +15,7 @@ const AUDIT_ACTIONS = new Set([
   'sales_order.create', 'sales_order.confirm', 'sales_order.fulfill', 'sales_order.cancel', 'sales_order.payment',
   'sales_order.ready_attempt', 'sales_order.fulfill_attempt', 'sales_order.cancel_attempt', 'sales_order.confirm_attempt',
   'subscription.cancel', 'subscription.resume', 'subscription.cancel_attempt', 'subscription.resume_attempt',
+  'subscription.grace_grant', 'subscription.grace_grant_attempt', 'subscription.grace_revoke', 'subscription.grace_revoke_attempt',
   'delegation.create', 'delegation.update', 'delegation.revoke',
   'communication.send_attempt', 'communication.send',
   'banner.create_attempt', 'banner.create', 'banner.update_attempt', 'banner.update', 'banner.delete_attempt', 'banner.delete',
@@ -30,6 +31,7 @@ const PLATFORM_ACTIONS = new Set([
   'sales_order.confirm', 'sales_order.ready', 'sales_order.fulfill', 'sales_order.cancel',
   'sales_order.confirm_attempt', 'sales_order.ready_attempt', 'sales_order.fulfill_attempt', 'sales_order.cancel_attempt',
   'subscription.cancel', 'subscription.resume', 'subscription.cancel_attempt', 'subscription.resume_attempt',
+  'subscription.grace_grant', 'subscription.grace_grant_attempt', 'subscription.grace_revoke', 'subscription.grace_revoke_attempt',
   'user.access.update',
   'delegation.create', 'delegation.update', 'delegation.revoke',
   'communication.send_attempt', 'communication.send',
@@ -48,6 +50,7 @@ const AUDIT_FIELDS = new Set([
   'actorType', 'channel', 'tableNumber', 'tipRateBps', 'tipMinor', 'paymentMethod', 'paymentStatus', 'reference', 'description', 'status', 'cancelAtPeriodEnd', 'cancelledAt',
   'code', 'title', 'discountPercent', 'minSubtotalMinor', 'maxDiscountMinor', 'maxRedemptions', 'startsAt', 'expiresAt', 'applicableProductIds',
   'subtitle', 'ctaLabel', 'ctaUrl', 'mediaUrl', 'mediaType', 'bg', 'isActive', 'sortOrder', 'displayOptions',
+  'gracePeriod',
 ]);
 
 function buildAuditLogRecord(req, event) {
@@ -79,7 +82,7 @@ function buildAuditLogRecord(req, event) {
     entityType: event.entityType,
     entityId,
     ...(event.assistanceSessionId ? { assistanceSessionId: event.assistanceSessionId } : {}),
-    ...(['company.category_transfer_attempt', 'company.category_transfer'].includes(event.action)
+    ...(['company.category_transfer_attempt', 'company.category_transfer', 'subscription.grace_grant_attempt', 'subscription.grace_grant'].includes(event.action)
       ? { previousValue: String(event.previousValue || '').slice(0, 80), newValue: String(event.newValue || '').slice(0, 80) }
       : {}),
     ...(scope === 'platform' && event.reason

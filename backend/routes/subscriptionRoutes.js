@@ -5,6 +5,7 @@ const CompanySubscription = require('../models/CompanySubscription');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 const { resolveCompanyAccess } = require('../services/rbacService');
+const { effectiveSubscription } = require('../services/subscriptionGraceService');
 
 const router = express.Router();
 
@@ -39,6 +40,7 @@ function getStripe() {
 }
 
 function publicSubscription(subscription) {
+  subscription = effectiveSubscription(subscription);
   if (!subscription) return null;
   return {
     plan: subscription.plan,
@@ -51,6 +53,7 @@ function publicSubscription(subscription) {
     currentPeriodEnd: subscription.currentPeriodEnd || null,
     cancelAtPeriodEnd: Boolean(subscription.cancelAtPeriodEnd),
     cancelledAt: subscription.cancelledAt || null,
+    complimentaryAccess: Boolean(subscription.complimentaryAccess),
   };
 }
 

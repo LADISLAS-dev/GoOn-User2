@@ -24,6 +24,14 @@ Only grant access to fully trusted platform administrators. Implement scoped pla
 
 Rotate previously exposed credentials and coordinate repository-history cleanup before sharing repository access. Do not commit credentials, environment files or migration backups.
 
+## Temporary Pro access
+
+In **Subscriptions**, a Super Admin can choose **Accorder une periode de grace**, enter an existing GoOn account's email, choose Starter/Growth/Business, and grant 1 to 90 days with a required administrative reason. Access starts immediately and expires automatically, without creating a payment or changing Stripe billing or trial history. Already active or trialing account subscriptions cannot be replaced by a grace grant.
+
+The subscription list shows the grace plan and end date. To end it early, enter a reason in the subscription-change reason field and choose **Revoquer la grace**. Grants and revocations are recorded in the platform audit log, and mutations are refused when the initial audit cannot be saved. Beneficiaries sign in normally and reopen the Pro space to refresh their access. Private account suspension/deletion rules and business permissions are not bypassed.
+
+This feature requires deployment of both the admin site and the backend. A native app rebuild is not required for clients that already check `/subscriptions/account/me` before entering Pro.
+
 ## Local development
 
 Configure `.env.local` from `.env.example`, then run `npm ci` and `npm run dev`. Preview authentication is only available in development and never grants backend permissions.
