@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, LifeBuoy, Paperclip, Send } from 'lucide-react-native';
+import { ArrowLeft, Bell, Building2, ChevronDown, ChevronRight, ClipboardList, Compass, CreditCard, LifeBuoy, MessageCircle, PackageCheck, Paperclip, Search, Send, UserRound, X } from 'lucide-react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -26,9 +26,55 @@ const CATEGORY_KEYS = {
   professional: ['store', 'products', 'services', 'payment', 'business_profile', 'technical', 'general'],
 };
 
+const HELP_TOPICS = [
+  { key: 'all', icon: LifeBuoy, fr: 'Tout', en: 'All topics' },
+  { key: 'account', icon: UserRound, fr: 'Compte', en: 'Account' },
+  { key: 'discover', icon: Compass, fr: 'Découverte', en: 'Discover' },
+  { key: 'orders', icon: PackageCheck, fr: 'Commandes', en: 'Orders' },
+  { key: 'payments', icon: CreditCard, fr: 'Paiements', en: 'Payments' },
+  { key: 'professional', icon: Building2, fr: 'GoOn Pro', en: 'GoOn Pro' },
+  { key: 'notifications', icon: Bell, fr: 'Notifications', en: 'Notifications' },
+];
+
+const HELP_ARTICLES = [
+  {
+    id: 'edit-profile', topic: 'account', terms: 'profile name photo avatar settings',
+    fr: { title: 'Modifier mon profil', body: 'Ouvrez le menu, puis Paramètres > Profil pour modifier votre nom, votre photo et les informations de votre compte.' },
+    en: { title: 'Update my profile', body: 'Open the menu, then Settings > Profile to update your name, photo, and account details.' },
+  },
+  {
+    id: 'find-business', topic: 'discover', terms: 'search nearby location city store business',
+    fr: { title: 'Trouver un commerce près de moi', body: 'Utilisez la recherche sur l’accueil ou ouvrez Découvrir pour parcourir les commerces. Vous pouvez choisir une ville ou une zone depuis votre profil ou l’écran Découvrir.' },
+    en: { title: 'Find a business near me', body: 'Search from Home or open Discover to browse businesses. You can choose a city or area from your profile or the Discover screen.' },
+  },
+  {
+    id: 'track-order', topic: 'orders', terms: 'track delivery purchase status',
+    fr: { title: 'Suivre une commande', body: 'Ouvrez le menu puis Mes commandes. Sélectionnez une commande pour consulter les informations disponibles. Pour un problème précis, contactez le support avec sa référence.' },
+    en: { title: 'Track an order', body: 'Open the menu and choose My orders. Select an order to view its available details. For a specific issue, contact support and include the order reference.' },
+  },
+  {
+    id: 'payment-question', topic: 'payments', terms: 'charge refund card payment transaction',
+    fr: { title: 'Question sur un paiement ou un remboursement', body: 'Envoyez une demande au support depuis cette page. Choisissez Paiement ou Remboursement et ajoutez la référence de la commande ou du paiement si vous l’avez.' },
+    en: { title: 'Question about a payment or refund', body: 'Send a support request from this page. Choose Payment or Refund and include the order or payment reference if available.' },
+  },
+  {
+    id: 'manage-pro', topic: 'professional', terms: 'subscription billing cancel renewal plan',
+    fr: { title: 'Gérer mon abonnement GoOn Pro', body: 'Dans l’espace Pro, ouvrez Abonnement GoOn pour consulter votre formule. L’arrêt est programmé à la fin de la période en cours ; vous pouvez reprendre l’abonnement avant cette date.' },
+    en: { title: 'Manage my GoOn Pro subscription', body: 'In Pro, open GoOn Subscription to review your plan. Cancellation is scheduled for the end of the current period; you can resume before that date.' },
+  },
+  {
+    id: 'notifications', topic: 'notifications', terms: 'push alert notification settings',
+    fr: { title: 'Je ne reçois pas les notifications', body: 'Vérifiez que les notifications GoOn sont autorisées dans les réglages de votre appareil. Vous pouvez aussi ouvrir Notification Labs depuis le menu pour consulter le diagnostic.' },
+    en: { title: 'I am not receiving notifications', body: 'Check that GoOn notifications are allowed in your device settings. You can also open Notification Labs from the menu to review diagnostics.' },
+  },
+];
+
 const COPY = {
   fr: {
     title: 'Centre d’aide', subtitle: 'GoOn Support', newTicket: 'Nouvelle demande', subject: 'Sujet',
+    searchPlaceholder: 'Rechercher dans l’aide', welcome: 'Comment pouvons-nous vous aider ?', intro: 'Parcourez les réponses et contactez notre équipe si besoin.',
+    topics: 'Rubriques', popular: 'Questions fréquentes', searchResults: 'Résultats de recherche', noResults: 'Aucun article ne correspond. Essayez d’autres mots ou contactez le support.',
+    contactTitle: 'Besoin d’aide supplémentaire ?', contactDetail: 'Écrivez au support GoOn et suivez la réponse ici.', contactAction: 'Contacter le support', ticketsAction: 'Mes demandes',
     message: 'Décrivez votre problème', reference: 'Référence de commande ou paiement (facultatif)',
     send: 'Envoyer la demande', myTickets: 'Mes demandes', empty: 'Aucune demande pour le moment.',
     loading: 'Chargement…', loadError: 'Impossible de charger le Centre d’aide.', sendError: 'Impossible d’envoyer la demande.',
@@ -45,6 +91,9 @@ const COPY = {
   },
   en: {
     title: 'Help center', subtitle: 'GoOn Support', newTicket: 'New request', subject: 'Subject',
+    searchPlaceholder: 'Search help articles', welcome: 'How can we help?', intro: 'Browse answers or contact our team if you need more help.',
+    topics: 'Browse topics', popular: 'Popular questions', searchResults: 'Search results', noResults: 'No articles found. Try different words or contact support.',
+    contactTitle: 'Still need help?', contactDetail: 'Message GoOn Support and follow the reply here.', contactAction: 'Contact support', ticketsAction: 'My requests',
     message: 'Describe your issue', reference: 'Order or payment reference (optional)',
     send: 'Send request', myTickets: 'My requests', empty: 'No requests yet.', loading: 'Loading…',
     loadError: 'Unable to load the help center.', sendError: 'Unable to send your request.',
@@ -65,6 +114,7 @@ export default function SupportCenterScreen({ navigation, route }) {
   const { activeLanguage } = useLanguage();
   const audience = route?.params?.audience === 'professional' ? 'professional' : 'client';
   const copy = COPY[activeLanguage === 'fr' ? 'fr' : 'en'];
+  const [activeView, setActiveView] = useState(audience === 'professional' ? 'new-ticket' : 'home');
   const [companyId, setCompanyId] = useState(String(route?.params?.companyId || ''));
   const [tickets, setTickets] = useState([]);
   const [selectedTicket, setSelectedTicket] = useState(null);
@@ -77,11 +127,15 @@ export default function SupportCenterScreen({ navigation, route }) {
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
+  const [helpSearch, setHelpSearch] = useState('');
+  const [activeHelpTopic, setActiveHelpTopic] = useState('all');
+  const [expandedHelpArticle, setExpandedHelpArticle] = useState('');
 
   const loadTicketList = useCallback(async () => {
     if (isGuest) {
+      setTickets([]);
       setLoading(false);
-      setError(copy.login);
+      setError('');
       return;
     }
     if (audience === 'professional' && !companyId) {
@@ -119,7 +173,9 @@ export default function SupportCenterScreen({ navigation, route }) {
     return () => { active = false; };
   }, [audience, companyId, copy.noCompany, isGuest]);
 
-  useEffect(() => { loadTicketList(); }, [loadTicketList]);
+  useEffect(() => {
+    if (activeView === 'tickets') loadTicketList();
+  }, [activeView, loadTicketList]);
 
   useEffect(() => {
     const ticketId = String(route?.params?.ticketId || '').trim();
@@ -150,6 +206,25 @@ export default function SupportCenterScreen({ navigation, route }) {
   }, [isGuest, selectedTicket?._id, working]));
 
   const categories = useMemo(() => CATEGORY_KEYS[audience], [audience]);
+  const visibleHelpArticles = useMemo(() => {
+    const normalize = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const query = normalize(helpSearch).trim();
+    return HELP_ARTICLES.filter((article) => {
+      if (activeHelpTopic !== 'all' && article.topic !== activeHelpTopic) return false;
+      if (!query) return true;
+      const localizedArticle = article[activeLanguage === 'fr' ? 'fr' : 'en'];
+      return normalize(`${localizedArticle.title} ${localizedArticle.body} ${article.terms}`).includes(query);
+    });
+  }, [activeHelpTopic, activeLanguage, helpSearch]);
+
+  const openSupportView = (view) => {
+    if (isGuest) {
+      navigation.navigate('Login');
+      return;
+    }
+    setError('');
+    setActiveView(view);
+  };
 
   const chooseAttachment = async () => {
     try {
@@ -252,9 +327,143 @@ export default function SupportCenterScreen({ navigation, route }) {
       if (route?.params?.ticketId) navigation.setParams({ ticketId: undefined });
       return;
     }
+    if (activeView === 'tickets') {
+      setActiveView(audience === 'professional' ? 'new-ticket' : 'home');
+      setError('');
+      return;
+    }
+    if (audience === 'client' && activeView === 'new-ticket') {
+      setActiveView('home');
+      setError('');
+      return;
+    }
     if (navigation.canGoBack()) navigation.goBack();
     else navigation.navigate(audience === 'professional' ? 'ProHome' : 'UserHome');
   };
+
+  const ticketListSection = (
+    <View style={styles.listSection}>
+      <View style={styles.sectionHeading}>
+        <Text style={styles.sectionTitle}>{copy.myTickets}</Text>
+        <Pressable onPress={loadTicketList} accessibilityRole="button">
+          <Text style={styles.refreshText}>{activeLanguage === 'fr' ? 'Actualiser' : 'Refresh'}</Text>
+        </Pressable>
+      </View>
+      {loading ? <ActivityIndicator color={COLORS.accent} style={styles.loader} /> : null}
+      {!loading && !tickets.length ? <Text style={styles.emptyText}>{copy.empty}</Text> : null}
+      {tickets.map((ticket) => (
+        <Pressable key={String(ticket._id)} style={styles.ticketRow} onPress={async () => {
+          try { setSelectedTicket(await getSupportTicket(ticket._id)); }
+          catch (loadError) { setError(loadError?.response?.data?.error || copy.loadError); }
+        }}>
+          <View style={styles.ticketRowCopy}>
+            <Text style={styles.ticketRowSubject} numberOfLines={1}>{ticket.subject}</Text>
+            <Text style={styles.ticketMeta}>{copy.category[ticket.category] || ticket.category} · {copy.status[ticket.status] || ticket.status}</Text>
+          </View>
+          <Text style={styles.ticketDate}>{new Date(ticket.lastActivityAt || ticket.updatedAt).toLocaleDateString(activeLanguage === 'fr' ? 'fr-FR' : 'en-US')}</Text>
+        </Pressable>
+      ))}
+      {error ? <Text style={styles.errorText} accessibilityRole="alert">{error}</Text> : null}
+    </View>
+  );
+
+  const helpLanding = (
+    <ScrollView style={styles.scroll} contentContainerStyle={styles.helpContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <View style={styles.helpIntro}>
+        <Text style={styles.helpEyebrow}>{activeLanguage === 'fr' ? 'ASSISTANCE GOON' : 'GOON SUPPORT'}</Text>
+        <Text style={styles.helpWelcome}>{copy.welcome}</Text>
+        <Text style={styles.helpIntroText}>{copy.intro}</Text>
+        <View style={styles.helpSearchBox}>
+          <Search size={19} color={COLORS.muted} />
+          <TextInput
+            style={styles.helpSearchInput}
+            value={helpSearch}
+            onChangeText={(value) => { setHelpSearch(value); setExpandedHelpArticle(''); }}
+            placeholder={copy.searchPlaceholder}
+            placeholderTextColor={COLORS.muted}
+            accessibilityLabel={copy.searchPlaceholder}
+            returnKeyType="search"
+            clearButtonMode="never"
+          />
+          {helpSearch ? (
+            <Pressable onPress={() => { setHelpSearch(''); setExpandedHelpArticle(''); }} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Effacer la recherche' : 'Clear search'}>
+              <X size={17} color={COLORS.muted} />
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
+      <View style={styles.helpSection}>
+        <Text style={styles.helpSectionTitle}>{copy.topics}</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.helpTopicRow}>
+          {HELP_TOPICS.map((topic) => {
+            const TopicIcon = topic.icon;
+            const selected = activeHelpTopic === topic.key;
+            return (
+              <Pressable
+                key={topic.key}
+                style={[styles.helpTopicChip, selected && styles.helpTopicChipActive]}
+                onPress={() => setActiveHelpTopic(topic.key)}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+              >
+                <TopicIcon size={15} color={selected ? '#FFFFFF' : COLORS.accent} />
+                <Text style={[styles.helpTopicText, selected && styles.helpTopicTextActive]}>{activeLanguage === 'fr' ? topic.fr : topic.en}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      <View style={styles.helpSection}>
+        <View style={styles.sectionHeading}>
+          <Text style={styles.helpSectionTitle}>{helpSearch.trim() ? copy.searchResults : copy.popular}</Text>
+          <Text style={styles.helpResultCount}>{visibleHelpArticles.length}</Text>
+        </View>
+        {visibleHelpArticles.length ? (
+          <View style={styles.helpArticleList}>
+            {visibleHelpArticles.map((article, index) => {
+              const articleCopy = article[activeLanguage === 'fr' ? 'fr' : 'en'];
+              const articleTopic = HELP_TOPICS.find((topic) => topic.key === article.topic);
+              const expanded = expandedHelpArticle === article.id;
+              return (
+                <View key={article.id} style={[styles.helpArticle, index === visibleHelpArticles.length - 1 && styles.helpArticleLast]}>
+                  <Pressable
+                    style={styles.helpArticleTrigger}
+                    onPress={() => setExpandedHelpArticle(expanded ? '' : article.id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded }}
+                  >
+                    <View style={styles.helpArticleCopy}>
+                      <Text style={styles.helpArticleTopic}>{activeLanguage === 'fr' ? articleTopic?.fr : articleTopic?.en}</Text>
+                      <Text style={styles.helpArticleTitle}>{articleCopy.title}</Text>
+                    </View>
+                    {expanded ? <ChevronDown size={18} color={COLORS.accent} /> : <ChevronRight size={18} color={COLORS.muted} />}
+                  </Pressable>
+                  {expanded ? <Text style={styles.helpArticleAnswer}>{articleCopy.body}</Text> : null}
+                </View>
+              );
+            })}
+          </View>
+        ) : <Text style={styles.helpNoResults}>{copy.noResults}</Text>}
+      </View>
+
+      <View style={styles.helpContactSection}>
+        <Text style={styles.helpContactHeading}>{copy.contactTitle}</Text>
+        <Text style={styles.helpContactDetail}>{copy.contactDetail}</Text>
+        <Pressable style={styles.helpContactAction} onPress={() => openSupportView('new-ticket')} accessibilityRole="button">
+          <MessageCircle size={18} color="#FFFFFF" />
+          <Text style={styles.helpContactActionText}>{copy.contactAction}</Text>
+          <ChevronRight size={18} color="#FFFFFF" />
+        </Pressable>
+        <Pressable style={styles.helpTicketsAction} onPress={() => openSupportView('tickets')} accessibilityRole="button">
+          <ClipboardList size={17} color={COLORS.accent} />
+          <Text style={styles.helpTicketsActionText}>{copy.ticketsAction}</Text>
+          <ChevronRight size={17} color={COLORS.muted} />
+        </Pressable>
+      </View>
+    </ScrollView>
+  );
 
   const ticketHeader = (
     <View style={styles.header}>
@@ -286,12 +495,7 @@ export default function SupportCenterScreen({ navigation, route }) {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       {ticketHeader}
-      {isGuest ? (
-        <View style={styles.messageState}>
-          <Text style={styles.messageStateText}>{copy.login}</Text>
-          <Pressable style={styles.primaryButton} onPress={() => navigation.navigate('Login')}><Text style={styles.primaryButtonText}>{activeLanguage === 'fr' ? 'Se connecter' : 'Sign in'}</Text></Pressable>
-        </View>
-      ) : selectedTicket ? (
+      {selectedTicket ? (
         <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.ticketHeading}>
             <Text style={styles.ticketSubject}>{selectedTicket.subject}</Text>
@@ -320,10 +524,26 @@ export default function SupportCenterScreen({ navigation, route }) {
           ) : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
         </ScrollView>
+      ) : activeView === 'home' ? (
+        helpLanding
+      ) : isGuest ? (
+        <View style={styles.messageState}>
+          <Text style={styles.messageStateText}>{copy.login}</Text>
+          <Pressable style={styles.primaryButton} onPress={() => navigation.navigate('Login')}><Text style={styles.primaryButtonText}>{activeLanguage === 'fr' ? 'Se connecter' : 'Sign in'}</Text></Pressable>
+        </View>
+      ) : activeView === 'tickets' ? (
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          {ticketListSection}
+        </ScrollView>
       ) : (
         <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.formSection}>
-            <Text style={styles.sectionTitle}>{copy.newTicket}</Text>
+            <View style={styles.sectionHeading}>
+              <Text style={styles.sectionTitle}>{copy.newTicket}</Text>
+              <Pressable onPress={() => openSupportView('tickets')} accessibilityRole="button">
+                <Text style={styles.refreshText}>{copy.myTickets}</Text>
+              </Pressable>
+            </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryRow}>
               {categories.map((key) => (
                 <Pressable key={key} style={[styles.categoryChip, category === key && styles.categoryChipActive]} onPress={() => setCategory(key)}>
@@ -340,24 +560,6 @@ export default function SupportCenterScreen({ navigation, route }) {
             <Pressable style={[styles.primaryButton, (working || subject.trim().length < 4 || description.trim().length < 10 || loading) && styles.disabledButton]} onPress={submitTicket} disabled={working || subject.trim().length < 4 || description.trim().length < 10 || loading}>
               {working ? <ActivityIndicator color="#FFFFFF" /> : <><Send size={16} color="#FFFFFF" /><Text style={styles.primaryButtonText}>{copy.send}</Text></>}
             </Pressable>
-          </View>
-
-          <View style={styles.listSection}>
-            <View style={styles.sectionHeading}><Text style={styles.sectionTitle}>{copy.myTickets}</Text><Pressable onPress={loadTicketList}><Text style={styles.refreshText}>{activeLanguage === 'fr' ? 'Actualiser' : 'Refresh'}</Text></Pressable></View>
-            {loading ? <ActivityIndicator color={COLORS.accent} style={styles.loader} /> : null}
-            {!loading && !tickets.length ? <Text style={styles.emptyText}>{copy.empty}</Text> : null}
-            {tickets.map((ticket) => (
-              <Pressable key={String(ticket._id)} style={styles.ticketRow} onPress={async () => {
-                try { setSelectedTicket(await getSupportTicket(ticket._id)); }
-                catch (loadError) { setError(loadError?.response?.data?.error || copy.loadError); }
-              }}>
-                <View style={styles.ticketRowCopy}>
-                  <Text style={styles.ticketRowSubject} numberOfLines={1}>{ticket.subject}</Text>
-                  <Text style={styles.ticketMeta}>{copy.category[ticket.category] || ticket.category} · {copy.status[ticket.status] || ticket.status}</Text>
-                </View>
-                <Text style={styles.ticketDate}>{new Date(ticket.lastActivityAt || ticket.updatedAt).toLocaleDateString(activeLanguage === 'fr' ? 'fr-FR' : 'en-US')}</Text>
-              </Pressable>
-            ))}
           </View>
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
         </ScrollView>
@@ -376,6 +578,37 @@ const styles = StyleSheet.create({
   subtitle: { color: COLORS.muted, fontSize: 12, marginTop: 2 },
   scroll: { flex: 1 },
   content: { padding: 16, gap: 16, maxWidth: 820, width: '100%', alignSelf: 'center' },
+  helpContent: { padding: 16, paddingBottom: 32, gap: 22, maxWidth: 820, width: '100%', alignSelf: 'center' },
+  helpIntro: { gap: 8 },
+  helpEyebrow: { color: COLORS.accent, fontSize: 11, fontWeight: '900' },
+  helpWelcome: { color: COLORS.ink, fontSize: 24, lineHeight: 30, fontWeight: '900' },
+  helpIntroText: { color: COLORS.muted, fontSize: 14, lineHeight: 20 },
+  helpSearchBox: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, marginTop: 8, borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, backgroundColor: COLORS.surface },
+  helpSearchInput: { flex: 1, minWidth: 0, color: COLORS.ink, fontSize: 14, paddingVertical: 10 },
+  helpSection: { gap: 11 },
+  helpSectionTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '900' },
+  helpResultCount: { color: COLORS.muted, fontSize: 12, fontWeight: '700' },
+  helpTopicRow: { gap: 8, paddingVertical: 2 },
+  helpTopicChip: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, borderWidth: 1, borderColor: COLORS.border, borderRadius: 20, backgroundColor: COLORS.surface },
+  helpTopicChipActive: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
+  helpTopicText: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
+  helpTopicTextActive: { color: '#FFFFFF' },
+  helpArticleList: { overflow: 'hidden', borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, backgroundColor: COLORS.surface },
+  helpArticle: { borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  helpArticleLast: { borderBottomWidth: 0 },
+  helpArticleTrigger: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11 },
+  helpArticleCopy: { flex: 1, gap: 3 },
+  helpArticleTopic: { color: COLORS.accent, fontSize: 10, fontWeight: '800' },
+  helpArticleTitle: { color: COLORS.ink, fontSize: 14, lineHeight: 19, fontWeight: '700' },
+  helpArticleAnswer: { color: COLORS.inkSoft, fontSize: 13, lineHeight: 20, paddingHorizontal: 14, paddingBottom: 14 },
+  helpNoResults: { color: COLORS.muted, fontSize: 13, lineHeight: 20, paddingVertical: 16 },
+  helpContactSection: { gap: 8, padding: 14, borderRadius: 12, backgroundColor: COLORS.accentSoft },
+  helpContactHeading: { color: COLORS.ink, fontSize: 15, fontWeight: '900' },
+  helpContactDetail: { color: COLORS.muted, fontSize: 12, lineHeight: 18 },
+  helpContactAction: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 12, marginTop: 4, borderRadius: 8, backgroundColor: COLORS.accent },
+  helpContactActionText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', flex: 1 },
+  helpTicketsAction: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 2 },
+  helpTicketsActionText: { flex: 1, color: COLORS.accent, fontSize: 13, fontWeight: '800' },
   formSection: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, padding: 16, gap: 10 },
   sectionTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '800' },
   categoryRow: { gap: 8, paddingVertical: 2 },

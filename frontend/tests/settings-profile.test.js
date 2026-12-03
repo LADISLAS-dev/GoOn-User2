@@ -175,6 +175,17 @@ for (const file of ['HomeScreen.js', 'ProHomeScreen.js']) {
   });
 }
 
+test('user drawer opens the searchable Help center and keeps support actions reachable', () => {
+  const homeSource = fs.readFileSync(path.join(__dirname, '../screens/HomeScreen.js'), 'utf8');
+  const supportSource = fs.readFileSync(path.join(__dirname, '../screens/SupportCenterScreen.js'), 'utf8');
+  assert.match(homeSource, /key: 'support-center'/);
+  assert.match(homeSource, /openScreenFromDrawer\('SupportCenter', \{ audience: 'client' \}\)/);
+  assert.match(supportSource, /const HELP_ARTICLES =/);
+  assert.match(supportSource, /value=\{helpSearch\}/);
+  assert.match(supportSource, /openSupportView\('new-ticket'\)/);
+  assert.match(supportSource, /openSupportView\('tickets'\)/);
+});
+
 function load(file, modules) {
   const code = babel.transformSync(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), {
     babelrc: false, configFile: false,

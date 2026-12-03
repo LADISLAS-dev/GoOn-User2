@@ -2406,6 +2406,12 @@ export default function HomeScreen() {
       label: tr('drawerNotificationLabs', 'Notification Labs'),
       onPress: () => openScreenFromDrawer('NotificationLabs'),
     },
+    {
+      key: 'support-center',
+      icon: '🛟',
+      label: activeLanguage === 'fr' ? 'Centre d’aide' : 'Help center',
+      onPress: () => openScreenFromDrawer('SupportCenter', { audience: 'client' }),
+    },
     { key: 'settings', icon: '⚙️', label: t('drawerSettings'), onPress: () => openScreenFromDrawer('Settings') },
   ];
 
@@ -2446,7 +2452,7 @@ export default function HomeScreen() {
               <View style={styles.drawerHeroGlowB} />
             </View>
 
-            <View style={styles.drawerMenuSection}>
+            <ScrollView style={styles.drawerMenuScroll} contentContainerStyle={styles.drawerMenuSection} showsVerticalScrollIndicator={false}>
               {drawerMainItems.map((item) => (
                 <TouchableOpacity
                   key={item.key}
@@ -2460,7 +2466,7 @@ export default function HomeScreen() {
                   </Text>
                 </TouchableOpacity>
               ))}
-            </View>
+            </ScrollView>
 
             <View style={styles.drawerBottomSection}>
               <TouchableOpacity
@@ -3371,8 +3377,10 @@ const styles = StyleSheet.create({
   drawerMenuSection: {
     paddingHorizontal: 12,
     paddingTop: 12,
+    paddingBottom: 12,
     gap: 6,
   },
+  drawerMenuScroll: { flex: 1 },
   drawerMenuItem: {
     flexDirection: 'row',
     alignItems: 'center',
