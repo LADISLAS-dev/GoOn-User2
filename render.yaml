@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: goon-admin
+    runtime: static
+    rootDir: admin-web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: VITE_API_URL
+        value: https://goon-user.onrender.com
+      - key: VITE_PREVIEW_AUTH
+        value: "false"
+      - key: VITE_FIREBASE_API_KEY
+        sync: false
+      - key: VITE_FIREBASE_AUTH_DOMAIN
+        value: goone6-549f8.firebaseapp.com
+      - key: VITE_FIREBASE_PROJECT_ID
+        value: goone6-549f8
+      - key: VITE_FIREBASE_APP_ID
+        sync: false
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache

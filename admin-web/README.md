@@ -1,4 +1,34 @@
-# React + Vite
+# GoOn Control Room
+
+## Deploy on Render
+
+Use the repository's `render.yaml` with Render **New > Blueprint**, or create a separate **Static Site**:
+
+- Repository: `LADISLAS-dev/GoOn-User2`, branch `main`.
+- Root directory: `admin-web`.
+- Build command: `npm ci && npm run build`.
+- Publish directory: `dist`.
+- Node: `22.14.0` or a compatible supported LTS version.
+
+Do not replace the existing `goon-user` backend service. The new site calls `https://goon-user.onrender.com`.
+
+Set public build variables from `.env.example`, using the Firebase Web configuration in Firebase project settings. Never put MongoDB, Cloudinary, Stripe, OpenAI or service-account secrets in `VITE_*`: these variables are visible in browser bundles. Builds reject preview authentication, missing Firebase configuration and non-HTTPS/local backend URLs.
+
+After deploying, add the actual site domain to Firebase **Authentication > Settings > Authorized domains**. Enable Email/Password sign-in if necessary. Rebuild after changing `VITE_*` variables.
+
+## Team access
+
+Each operator must use an individual Firebase account. Both the console and backend currently require Super Admin authorization: a verified `superAdmin` claim or a UID in the backend's `SUPER_ADMIN_UIDS` allowlist. Business team roles in Admin team do not provide restricted access to this entire console.
+
+Only grant access to fully trusted platform administrators. Implement scoped platform roles before onboarding restricted support operators. Test an authorized account and an ordinary account: the ordinary account must be denied by `/admin/access` and protected endpoints. Never share a login.
+
+Rotate previously exposed credentials and coordinate repository-history cleanup before sharing repository access. Do not commit credentials, environment files or migration backups.
+
+## Local development
+
+Configure `.env.local` from `.env.example`, then run `npm ci` and `npm run dev`. Preview authentication is only available in development and never grants backend permissions.
+
+## Tooling
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
