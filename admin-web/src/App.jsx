@@ -1,10 +1,10 @@
 import { useEffect, useState, useRef } from 'react'
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import {
-  Activity, AlertTriangle, BatteryFull, Bell, Building2, CalendarDays, Check,
+  Activity, AlertTriangle, ArrowRight, BatteryFull, Bell, Building2, CalendarDays, Check,
   ChevronDown, ChevronLeft, ChevronRight, CircleDashed, Clock3, CreditCard, FileText, Headset, Heart, Home, LayoutDashboard,
   Eye, LockKeyhole, LogOut, MapPin, MessageCircle, Package, RefreshCw, Search, Send, ShieldCheck, ShoppingBag, SlidersHorizontal,
-  UserCog, UserRound, Users, Wifi, X, ArrowUpRight, Plus, Copy, KeyRound, Save, Paperclip, ShoppingCart,
+  UserCog, UserRound, Users, Wifi, X, ArrowUpRight, Plus, Copy, KeyRound, Save, Paperclip, ShoppingCart, Image, Pencil, Trash2,
 } from 'lucide-react'
 import { API_BASE, apiRequest, queryString, uploadAttachment } from './api'
 import { auth, firebaseConfigured } from './firebase'
@@ -14,7 +14,7 @@ import { getProductCatalogCategoryId } from '../../frontend/utils/businessTypes.
 import { formatVehicleRentalPrice, getVehicleRentalCardImage, getVehicleRentalKind, getVehicleRentalVocabulary, isVehicleRentalCompany } from '../../frontend/utils/vehicleRentalPresentation.js'
 import './App.css'
 
-const previewMode = import.meta.env.VITE_PREVIEW_AUTH === 'true'
+const previewMode = import.meta.env.DEV && import.meta.env.VITE_PREVIEW_AUTH === 'true'
 const previewUser = previewMode ? {
   uid: 'local-preview',
   email: 'aperçu@goon.local',
@@ -27,6 +27,7 @@ const navigation = [
   { id: 'businesses', label: 'Businesses', icon: Building2, available: true },
   { id: 'payments', label: 'Payments', icon: CreditCard, available: true },
   { id: 'catalog', label: 'Catalog', icon: Package, available: true },
+  { id: 'banners', label: 'Home banners', icon: Image, available: true },
   { id: 'support', label: 'Support', icon: Headset, available: true },
   { id: 'audit', label: 'Audit log', icon: FileText, available: true },
   { id: 'users', label: 'User accounts', icon: Users, available: true },
@@ -232,6 +233,7 @@ function App() {
           {section === 'subscriptions' && <SubscriptionsPage tokenUser={user} />}
           {section === 'payments' && <PaymentsPage tokenUser={user} />}
           {section === 'catalog' && <CatalogPage tokenUser={user} />}
+          {section === 'banners' && <BannersPage tokenUser={user} />}
           {section === 'support' && <SupportPage key={supportTicketNavigation} tokenUser={user} initialTicketId={supportTicketId} initialPriority={supportPriorityNavigation} />}
           {section === 'audit' && <AuditPage tokenUser={user} />}
           {section === 'users' && <UsersPage tokenUser={user} onOpenBusiness={(companyId) => { setBusinessNavigationId(companyId); setSection('businesses') }} />}
@@ -441,6 +443,122 @@ function SubscriptionsPage({ tokenUser }) {
         {!loading && !error && !visibleItems.length && <tr><td colSpan="7"><EmptyState title="No subscriptions found" text="Adjust the search or status filter." /></td></tr>}
       </tbody></table></div></>}
     </section>
+  </>
+}
+
+function BannersPage({ tokenUser }) {
+  const [banners, setBanners] = useState([])
+  const [draft, setDraft] = useState(null)
+  const [loading, setLoading] = useState(!previewMode)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [revision, reload] = useReload()
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenUser.getIdToken().then((token) => apiRequest('/admin/banners', { token }))
+      .then((result) => { if (active) { setBanners(result.data || []); setError('') } })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, revision])
+
+  function editBanner(item) {
+    setError('')
+    setNotice('')
+    setDraft({ _id: item?._id || '', title: item?.title || '', subtitle: item?.subtitle || '', description: item?.description || '', price: item?.price || '', ctaLabel: item?.ctaLabel || 'Découvrir', ctaUrl: item?.ctaUrl || '', mediaUrl: item?.mediaUrl || '', mediaType: item?.mediaType || 'none', bg: item?.bg?.length >= 2 ? item.bg.slice(0, 2) : ['#2d1b69', '#7b2fbe'], isActive: item?.isActive !== false, sortOrder: item?.sortOrder ?? 0, displayOptions: Object.fromEntries(['title', 'subtitle', 'price', 'button', 'media'].map((field) => [field, item?.displayOptions?.[field] !== false])) })
+  }
+
+  async function uploadMedia(event) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setBusy(true)
+    setError('')
+    try {
+      const token = await tokenUser.getIdToken()
+      const result = await uploadAttachment('/admin/communications/media', { token, file, fieldName: 'media' })
+      const media = result.data
+      const mediaUrl = media.url.startsWith('/') ? `${API_BASE}${media.url}` : media.url
+      setDraft((current) => current && ({ ...current, mediaUrl, mediaType: media.mediaType }))
+    } catch (uploadError) { setError(uploadError.message) } finally { setBusy(false); event.target.value = '' }
+  }
+
+  async function saveBanner(event) {
+    event.preventDefault()
+    if (!draft || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const { _id, ...body } = draft
+      const token = await tokenUser.getIdToken()
+      await apiRequest(_id ? `/admin/banners/${encodeURIComponent(_id)}` : '/admin/banners', { token, method: _id ? 'PATCH' : 'POST', body })
+      setDraft(null)
+      setNotice(_id ? 'Publicité modifiée.' : 'Publicité ajoutée.')
+      setLoading(true)
+      reload()
+    } catch (saveError) { setError(saveError.message) } finally { setBusy(false) }
+  }
+
+  async function deleteBanner(item) {
+    if (busy || !window.confirm(`Supprimer la publicité « ${item.title} » ?`)) return
+    setBusy(true)
+    setError('')
+    try {
+      const token = await tokenUser.getIdToken()
+      await apiRequest(`/admin/banners/${encodeURIComponent(item._id)}`, { token, method: 'DELETE' })
+      if (draft?._id === item._id) setDraft(null)
+      setNotice('Publicité supprimée.')
+      setLoading(true)
+      reload()
+    } catch (deleteError) { setError(deleteError.message) } finally { setBusy(false) }
+  }
+
+  return <>
+    <PageHeading eyebrow="ACCUEIL" title="Publicités de l’accueil" description="Gérez les bannières du carrousel." action={<div className="page-heading-actions"><button className="primary-button" onClick={() => editBanner(null)} disabled={previewMode || busy}><Plus size={15} /> Ajouter</button><button className="secondary-button" onClick={() => { setLoading(true); reload() }} disabled={previewMode || loading || busy}><RefreshCw size={15} /> Actualiser</button></div>} />
+    {error && <ErrorBanner message={error} onRetry={() => setError('')} />}
+    {notice && <div className="success-notice" role="status">{notice}</div>}
+    {draft && <form className="catalog-type-editor banner-admin-editor" onSubmit={saveBanner}>
+      <div className="catalog-editor-heading"><b>{draft._id ? 'Modifier la publicité' : 'Nouvelle publicité'}</b><button type="button" className="icon-button" aria-label="Fermer" title="Fermer" disabled={busy} onClick={() => setDraft(null)}><X size={15} /></button></div>
+      <div className="catalog-type-fields banner-admin-fields">
+        <label>Titre<input required maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
+        <label>Sous-titre<input maxLength={180} value={draft.subtitle} onChange={(event) => setDraft({ ...draft, subtitle: event.target.value })} /></label>
+        <label>Prix<input maxLength={80} value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} /></label>
+        <label>Ordre d’affichage<input type="number" min="0" max="10000" step="1" required value={draft.sortOrder} onChange={(event) => setDraft({ ...draft, sortOrder: event.target.value })} /></label>
+        <label>Texte du bouton<input maxLength={40} value={draft.ctaLabel} onChange={(event) => setDraft({ ...draft, ctaLabel: event.target.value })} /></label>
+        <label>Lien du détail<input type="url" maxLength={500} value={draft.ctaUrl} onChange={(event) => setDraft({ ...draft, ctaUrl: event.target.value })} /></label>
+        <label>Image ou vidéo<input type="file" accept="image/*,video/*" disabled={busy} onChange={uploadMedia} /></label>
+        <label>URL du média<input value={draft.mediaUrl} onChange={(event) => setDraft({ ...draft, mediaUrl: event.target.value })} /></label>
+        <label>Type de média<select value={draft.mediaType} onChange={(event) => setDraft({ ...draft, mediaType: event.target.value })}><option value="none">Aucun</option><option value="image">Image</option><option value="video">Vidéo</option></select></label>
+        <div className="banner-admin-colors"><label>Fond<input type="color" value={/^#[0-9a-f]{6}$/i.test(draft.bg[0]) ? draft.bg[0] : '#2d1b69'} onChange={(event) => setDraft({ ...draft, bg: [event.target.value, draft.bg[1]] })} /></label><label>Accent<input type="color" value={/^#[0-9a-f]{6}$/i.test(draft.bg[1]) ? draft.bg[1] : '#7b2fbe'} onChange={(event) => setDraft({ ...draft, bg: [draft.bg[0], event.target.value] })} /></label></div>
+        <label className="banner-admin-description">Description<textarea maxLength={3000} rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
+      </div>
+      <div className="banner-admin-preview-section">
+        <fieldset className="catalog-module-picker banner-admin-visibility">
+          <legend>Éléments de l’aperçu</legend>
+          {[['title', 'Titre'], ['subtitle', 'Sous-titre'], ['price', 'Prix'], ['button', 'Bouton'], ['media', 'Image ou vidéo']].map(([field, label]) => <label key={field}><input type="checkbox" checked={draft.displayOptions[field]} onChange={(event) => setDraft({ ...draft, displayOptions: { ...draft.displayOptions, [field]: event.target.checked } })} /> {label}</label>)}
+        </fieldset>
+        <div className="banner-admin-preview-wrap">
+          <h3>Aperçu</h3>
+          <div className="banner-admin-preview" style={{ backgroundColor: draft.bg[0], '--banner-accent': draft.bg[1] }}>
+            {draft.displayOptions.media && draft.mediaUrl && draft.mediaType === 'image' ? <img className="banner-admin-preview-media" src={resolvePreviewImage(draft.mediaUrl)} alt="Média publicitaire" /> : null}
+            {draft.displayOptions.media && draft.mediaUrl && draft.mediaType === 'video' ? <video className="banner-admin-preview-media" src={resolvePreviewImage(draft.mediaUrl)} muted autoPlay loop playsInline /> : null}
+            {draft.displayOptions.media && draft.mediaUrl && draft.mediaType !== 'none' ? <div className="banner-admin-preview-overlay" /> : null}
+            <div className="banner-admin-preview-content">
+              {(draft.displayOptions.title && draft.title) || (draft.displayOptions.subtitle && draft.subtitle) ? <div className="banner-admin-preview-text">{draft.displayOptions.title && draft.title ? <b>{draft.title}</b> : null}{draft.displayOptions.subtitle && draft.subtitle ? <span>{draft.subtitle}</span> : null}</div> : null}
+              <div className="banner-admin-preview-bottom">{draft.displayOptions.price && draft.price ? <span className="banner-admin-preview-price">{draft.price}</span> : null}{draft.displayOptions.button ? <span className="banner-admin-preview-button">{draft.ctaLabel || 'Découvrir'} <ArrowRight size={15} /></span> : null}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="catalog-editor-actions"><label className="catalog-active-toggle"><input type="checkbox" checked={draft.isActive} onChange={(event) => setDraft({ ...draft, isActive: event.target.checked })} /> Visible dans l’accueil</label><span /><button type="button" className="secondary-button" disabled={busy} onClick={() => setDraft(null)}>Annuler</button><button className="primary-button" disabled={busy}><Save size={15} /> {busy ? 'En cours…' : 'Enregistrer'}</button></div>
+    </form>}
+    <section className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>PUBLICITÉ</th><th>MÉDIA</th><th>STATUT</th><th>ORDRE</th><th>PROPRIÉTAIRE</th><th>ACTIONS</th></tr></thead><tbody>
+      {banners.map((item) => <tr key={item._id}><td><div className="module-primary-cell"><b>{item.title}</b><small>{item.subtitle || '—'}</small></div></td><td>{item.mediaType === 'none' ? 'Aucun' : item.mediaType === 'video' ? 'Vidéo' : 'Image'}</td><td><StatusTag value={item.isActive ? 'active' : 'inactive'} /></td><td>{item.sortOrder ?? 0}</td><td>{item.ownerId?.name || item.ownerId?.email || '—'}</td><td><div className="catalog-row-actions"><button type="button" className="icon-button" title="Modifier" aria-label={`Modifier ${item.title}`} disabled={busy} onClick={() => editBanner(item)}><Pencil size={15} /></button><button type="button" className="icon-button" title="Supprimer" aria-label={`Supprimer ${item.title}`} disabled={busy} onClick={() => deleteBanner(item)}><Trash2 size={15} /></button></div></td></tr>)}
+      {loading && <tr><td colSpan="6"><LoadingLine /></td></tr>}
+      {!loading && !banners.length && <tr><td colSpan="6">Aucune publicité.</td></tr>}
+    </tbody></table></div></section>
   </>
 }
 

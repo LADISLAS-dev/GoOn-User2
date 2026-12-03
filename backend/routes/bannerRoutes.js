@@ -29,8 +29,10 @@ const normalizeBanner = (banner) => ({
   ctaUrl: banner.ctaUrl || '',
   mediaUrl: banner.mediaUrl || '',
   mediaType: banner.mediaType || 'none',
+  displayOptions: Object.fromEntries(['title', 'subtitle', 'price', 'button', 'media'].map((field) => [field, banner.displayOptions?.[field] !== false])),
   bg: Array.isArray(banner.bg) && banner.bg.length >= 2 ? banner.bg : ['#2D1B69', '#7B2FBE'],
   isActive: banner.isActive !== false,
+  sortOrder: banner.sortOrder || 0,
   createdAt: banner.createdAt,
   updatedAt: banner.updatedAt,
 });
@@ -104,10 +106,13 @@ router.post('/upload-media', authMiddleware, mediaUpload.single('media'), async 
 
 router.get('/', async (req, res) => {
   try {
-    const data = await Banner.find({ isActive: true })
-      .populate('ownerId', 'name email avatar')
-      .sort({ createdAt: -1 })
-      .limit(50);
+    const data = await Banner.aggregate([
+      { $match: { isActive: true } },
+      { $addFields: { sortOrder: { $ifNull: ['$sortOrder', 0] } } },
+      { $sort: { sortOrder: 1, createdAt: -1, _id: -1 } },
+      { $limit: 50 },
+    ]);
+    await Banner.populate(data, { path: 'ownerId', select: 'name email avatar' });
 
     return res.json({ banners: data.map(normalizeBanner) });
   } catch (err) {
@@ -142,6 +147,7 @@ router.post('/', authMiddleware, async (req, res) => {
 
     const bg = sanitizeBg(req.body?.bg);
     if (bg) payload.bg = bg;
+    if (req.body?.displayOptions !== undefined) payload.displayOptions = req.body.displayOptions;
 
     const created = await Banner.create(payload);
     const populated = await Banner.findById(created._id).populate('ownerId', 'name email avatar');
@@ -185,6 +191,11 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       }
     }
     if (req.body?.isActive !== undefined) banner.isActive = req.body.isActive !== false;
+    if (req.body?.displayOptions !== undefined) {
+      for (const field of ['title', 'subtitle', 'price', 'button', 'media']) {
+        if (req.body.displayOptions?.[field] !== undefined) banner.set(`displayOptions.${field}`, req.body.displayOptions[field]);
+      }
+    }
 
     const bg = sanitizeBg(req.body?.bg);
     if (bg) banner.bg = bg;

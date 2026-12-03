@@ -1,6 +1,8 @@
 const express = require('express');
 const fs = require('fs').promises;
 const AuditLog = require('../models/AuditLog');
+const Banner = require('../models/Banner');
+const PublicationView = require('../models/PublicationView');
 const SupportTicket = require('../models/SupportTicket');
 const AdminAssistanceSession = require('../models/AdminAssistanceSession');
 const AdminCommunicationCampaign = require('../models/AdminCommunicationCampaign');
@@ -47,6 +49,16 @@ router.get('/access', authMiddleware, (req, res) => {
 
 router.use(superAdminMiddleware);
 
+router.get('/banners', async (req, res) => {
+  try {
+    const banners = await Banner.find({}).populate('ownerId', 'name email').sort({ createdAt: -1 }).lean();
+    banners.sort((first, second) => (first.sortOrder || 0) - (second.sortOrder || 0));
+    return res.json({ success: true, data: banners });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger les publicités.' });
+  }
+});
+
 async function getAdminActorId(req, res) {
   const user = await User.findOne({ firebaseUid: req.user?.uid }).select('_id');
   if (!user) {
@@ -55,6 +67,62 @@ async function getAdminActorId(req, res) {
   }
   return user._id;
 }
+
+const bannerFields = ['title', 'subtitle', 'description', 'price', 'ctaLabel', 'ctaUrl', 'mediaUrl', 'mediaType', 'bg', 'isActive', 'sortOrder', 'displayOptions'];
+
+async function saveAdminBanner(req, res) {
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const editing = Boolean(req.params.bannerId);
+    if (editing && !mongoose.Types.ObjectId.isValid(req.params.bannerId)) return res.status(400).json({ error: 'Identifiant de publicité invalide.' });
+    const banner = editing ? await Banner.findById(req.params.bannerId) : new Banner({ ownerId: actorId });
+    if (!banner) return res.status(404).json({ error: 'Publicité introuvable.' });
+    const changedFields = bannerFields.filter((field) => Object.prototype.hasOwnProperty.call(req.body || {}, field));
+    for (const field of changedFields) banner[field] = req.body[field];
+    if (!Array.isArray(banner.bg) || banner.bg.length !== 2 || !banner.bg.every((color) => /^#[0-9a-f]{6}$/i.test(color))) return res.status(400).json({ error: 'Les couleurs doivent être au format hexadécimal.' });
+    for (const field of ['ctaUrl', 'mediaUrl']) {
+      const value = String(banner[field] || '').trim();
+      if (value && !(field === 'mediaUrl' && value.startsWith('/uploads/'))) {
+        try {
+          const url = new URL(value);
+          if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid protocol');
+        } catch (_) { return res.status(400).json({ error: 'Le lien doit être une URL HTTP ou HTTPS valide.' }); }
+      }
+    }
+    if (banner.mediaType !== 'none' && !banner.mediaUrl) return res.status(400).json({ error: 'Ajoutez un média ou choisissez « Aucun ».' });
+    await banner.validate();
+    const action = editing ? 'banner.update' : 'banner.create';
+    const auditEvent = { scope: 'platform', actorId, action, entityType: 'banner', entityId: String(banner._id), changedFields };
+    if (!await logAuditEvent(req, { ...auditEvent, action: `${action}_attempt` })) return res.status(503).json({ error: 'Journal d’audit indisponible.' });
+    await banner.save();
+    await logAuditEvent(req, auditEvent);
+    return res.status(editing ? 200 : 201).json({ success: true, data: banner });
+  } catch (error) {
+    if (error.name === 'ValidationError' || error.name === 'CastError') return res.status(400).json({ error: 'Données de publicité invalides.' });
+    return res.status(500).json({ error: 'Impossible d’enregistrer la publicité.' });
+  }
+}
+
+router.post('/banners', saveAdminBanner);
+router.patch('/banners/:bannerId', saveAdminBanner);
+router.delete('/banners/:bannerId', async (req, res) => {
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    if (!mongoose.Types.ObjectId.isValid(req.params.bannerId)) return res.status(400).json({ error: 'Identifiant de publicité invalide.' });
+    const banner = await Banner.findById(req.params.bannerId);
+    if (!banner) return res.status(404).json({ error: 'Publicité introuvable.' });
+    const auditEvent = { scope: 'platform', actorId, action: 'banner.delete', entityType: 'banner', entityId: String(banner._id) };
+    if (!await logAuditEvent(req, { ...auditEvent, action: 'banner.delete_attempt' })) return res.status(503).json({ error: 'Journal d’audit indisponible.' });
+    await Banner.deleteOne({ _id: banner._id });
+    await PublicationView.deleteMany({ kind: 'banner', publicationId: banner._id }).catch((error) => console.error('Banner view cleanup failed:', error.message));
+    await logAuditEvent(req, auditEvent);
+    return res.json({ success: true });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de supprimer la publicité.' });
+  }
+});
 
 router.post('/assistance-sessions', async (req, res) => {
   try {

@@ -17,10 +17,11 @@ const AUDIT_ACTIONS = new Set([
   'subscription.cancel', 'subscription.resume', 'subscription.cancel_attempt', 'subscription.resume_attempt',
   'delegation.create', 'delegation.update', 'delegation.revoke',
   'communication.send_attempt', 'communication.send',
+  'banner.create_attempt', 'banner.create', 'banner.update_attempt', 'banner.update', 'banner.delete_attempt', 'banner.delete',
 ]);
 
 const AUDIT_ENTITY_TYPES = new Set([
-  'customer', 'user', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'moderation_report', 'appointment', 'product', 'promotion_coupon', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment', 'company', 'ai_action_proposal', 'platform_delegation', 'communication_campaign',
+  'customer', 'user', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'moderation_report', 'appointment', 'product', 'promotion_coupon', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment', 'company', 'ai_action_proposal', 'platform_delegation', 'communication_campaign', 'banner',
 ]);
 
 const PLATFORM_ACTIONS = new Set([
@@ -32,6 +33,7 @@ const PLATFORM_ACTIONS = new Set([
   'user.access.update',
   'delegation.create', 'delegation.update', 'delegation.revoke',
   'communication.send_attempt', 'communication.send',
+  'banner.create_attempt', 'banner.create', 'banner.update_attempt', 'banner.update', 'banner.delete_attempt', 'banner.delete',
 ]);
 
 const AUDIT_FIELDS = new Set([
@@ -45,6 +47,7 @@ const AUDIT_FIELDS = new Set([
   'invoiceNumber', 'customerId', 'subtotalMinor', 'taxMinor', 'totalMinor', 'paidMinor', 'amountMinor', 'method',
   'actorType', 'channel', 'tableNumber', 'tipRateBps', 'tipMinor', 'paymentMethod', 'paymentStatus', 'reference', 'description', 'status', 'cancelAtPeriodEnd', 'cancelledAt',
   'code', 'title', 'discountPercent', 'minSubtotalMinor', 'maxDiscountMinor', 'maxRedemptions', 'startsAt', 'expiresAt', 'applicableProductIds',
+  'subtitle', 'ctaLabel', 'ctaUrl', 'mediaUrl', 'mediaType', 'bg', 'isActive', 'sortOrder', 'displayOptions',
 ]);
 
 function buildAuditLogRecord(req, event) {

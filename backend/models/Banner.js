@@ -16,6 +16,13 @@ const bannerSchema = new mongoose.Schema(
     ctaUrl: { type: String, trim: true, maxlength: 500, default: '' },
     mediaUrl: { type: String, trim: true, default: '' },
     mediaType: { type: String, enum: ['image', 'video', 'none'], default: 'none' },
+    displayOptions: {
+      title: { type: Boolean, default: true },
+      subtitle: { type: Boolean, default: true },
+      price: { type: Boolean, default: true },
+      button: { type: Boolean, default: true },
+      media: { type: Boolean, default: true },
+    },
     bg: {
       type: [String],
       default: ['#2D1B69', '#7B2FBE'],
@@ -25,6 +32,7 @@ const bannerSchema = new mongoose.Schema(
       },
     },
     isActive: { type: Boolean, default: true },
+    sortOrder: { type: Number, min: 0, max: 10000, default: 0 },
   },
   { timestamps: true }
 );
