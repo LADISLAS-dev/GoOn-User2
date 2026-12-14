@@ -300,7 +300,11 @@ async function shutdown(signal = 'SIGTERM', exitCode = 0) {
 const startServer = async () => {
   if (String(process.env.NODE_ENV || '').toLowerCase() === 'production') {
     assertEncryptionConfigured();
-    if (!allowedOrigins().length) throw new Error('CORS_ORIGINS must list the production web origins.');
+    // The mobile app sends no Origin header, so an empty allowlist only blocks browsers.
+    // Warn instead of refusing to start, so an API-only deploy still serves the app.
+    if (!allowedOrigins().length) {
+      structuredLogger.warn('CORS_ORIGINS is empty: browser requests will be rejected until web origins are set.');
+    }
   }
   await connectDB();
   try {
