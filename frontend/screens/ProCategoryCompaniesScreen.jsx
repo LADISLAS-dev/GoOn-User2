@@ -273,7 +273,6 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
   onDelete,
   index,
   isLast,
-  scrollY,
   currentUser,
   isFrench,
 }) {
@@ -283,30 +282,6 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
 
   // 🎯 État pour le menu long press
   const [showActionMenu, setShowActionMenu] = React.useState(false);
-
-  const inputRange = [
-    (index - 1) * CARD_STACK_STEP,
-    index * CARD_STACK_STEP,
-    (index + 1) * CARD_STACK_STEP,
-  ];
-
-  const scrollScale = scrollY.interpolate({
-    inputRange,
-    outputRange: [0.96, 1, 0.3],
-    extrapolate: 'clamp',
-  });
-
-  const scrollOpacity = scrollY.interpolate({
-    inputRange,
-    outputRange: [0.85, 1, 0.85],
-    extrapolate: 'clamp',
-  });
-
-  const scrollTranslateY = scrollY.interpolate({
-    inputRange,
-    outputRange: [2, 0, -2],
-    extrapolate: 'clamp',
-  });
 
   useEffect(() => {
     Animated.parallel([
@@ -368,12 +343,9 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
     <Animated.View
       style={[
         {
-          opacity: Animated.multiply(opacityAnim, scrollOpacity),
-          transform: [
-            { scale: Animated.multiply(scaleAnim, scrollScale) },
-            { translateY: scrollTranslateY },
-          ],
-          marginBottom: isLast ? 0 : -CARD_OVERLAP,
+          opacity: opacityAnim,
+          transform: [{ scale: scaleAnim }],
+          marginBottom: isLast ? 0 : 14,
           zIndex: index,
           elevation: index,
         },
@@ -429,14 +401,7 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
       )}
 
       {/* Card Content */}
-      <Animated.View
-        style={{
-          transform: [
-            { scale: Animated.multiply(scaleAnim, scrollScale) },
-            { translateY: scrollTranslateY },
-          ],
-        }}
-      >
+      <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
         <TouchableOpacity
           activeOpacity={1}
           onPressIn={handlePressIn}
@@ -596,7 +561,6 @@ export default function CategoryCompaniesScreen() {
   const [editingSaving, setEditingSaving] = useState(false);
   const [mediaUploading, setMediaUploading] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
-  const scrollY = useRef(new Animated.Value(0)).current;
   const listRef = useRef(null);
   const imagePicker = useLazyImagePicker();
 
@@ -733,12 +697,10 @@ export default function CategoryCompaniesScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      // Ensure card stack animation starts from a stable state on every screen re-entry.
-      scrollY.setValue(0);
       requestAnimationFrame(() => {
         listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
       });
-    }, [scrollY])
+          }, [])
   );
 
   useEffect(() => {
@@ -1106,7 +1068,7 @@ export default function CategoryCompaniesScreen() {
           </Text>
         </View>
       ) : (
-        <Animated.FlatList
+        <FlatList
           ref={listRef}
           data={filteredCompanies}
           renderItem={({ item, index }) => (
@@ -1119,7 +1081,6 @@ export default function CategoryCompaniesScreen() {
               onDelete={deleteCompany}
               index={index}
               isLast={index === filteredCompanies.length - 1}
-              scrollY={scrollY}
               currentUser={user}
               isFrench={activeLanguage === 'fr'}
             />
@@ -1129,11 +1090,6 @@ export default function CategoryCompaniesScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
-          onScroll={Animated.event(
-            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-            { useNativeDriver: true }
-          )}
-          scrollEventThrottle={16}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           ListFooterComponent={<View style={styles.listFooterSpacer} />}
         />

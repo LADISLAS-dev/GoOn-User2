@@ -7,11 +7,11 @@ import {
   SafeAreaView,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import GoonSwitch from '../components/GoonSwitch';
 import * as Notifications from 'expo-notifications';
 import * as Location from 'expo-location';
 import { syncNearbyBusinessGeofences, stopNearbyBusinessGeofences } from '../services/backgroundGeofencing';
@@ -60,7 +60,7 @@ function OptionRow({ label, hint, value, onChange, disabled = false }) {
         <Text style={styles.optionLabel}>{label}</Text>
         {hint ? <Text style={styles.optionHint}>{hint}</Text> : null}
       </View>
-      <Switch
+      <GoonSwitch
         trackColor={{ false: '#CBD5E1', true: '#C4B5FD' }}
         thumbColor={value ? C.accent : '#FFFFFF'}
         value={Boolean(value)}

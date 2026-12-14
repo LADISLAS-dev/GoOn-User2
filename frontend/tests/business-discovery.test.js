@@ -65,18 +65,20 @@ function createModules() {
     } } },
     'expo-status-bar': { StatusBar: 'StatusBar' },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
-    'lucide-react-native': Object.fromEntries(['ArrowLeft', 'ArrowRight', 'List', 'LocateFixed', 'Map', 'MapPin', 'RotateCcw', 'Search', 'Shapes', 'X', 'Navigation2', 'Pause', 'Play'].map((name) => [name, name])),
+    'lucide-react-native': Object.fromEntries(['ArrowLeft', 'ArrowRight', 'Compass', 'List', 'LocateFixed', 'Map', 'MapPin', 'RotateCcw', 'Search', 'Shapes', 'X', 'Navigation2', 'Pause', 'Play'].map((name) => [name, name])),
     '../context/LanguageContext': { useLanguage: () => ({ activeLanguage: 'en' }) },
     '../hooks/useBusinessTypes': { useBusinessTypes: () => [] },
-    '../services/api': { getRecommendedBusinesses: async () => [] },
+    '../services/api': { getRecommendedBusinesses: async () => [], subscribeOfflineApiCache: () => () => {} },
     '../services/firebase': { auth: { currentUser: null } },
     '../components/MarketplaceMapView': { __esModule: true, default: 'MarketplaceMapView' },
     '../components/BusinessLogo': { __esModule: true, default: 'BusinessLogo' },
     '../components/UserLocationSelector': { __esModule: true, default: 'UserLocationSelector' },
     '../components/BusinessDiscoveryHomeSection': { __esModule: true, default: 'BusinessDiscoveryHomeSection' },
+    '../components/BannerDetailsContent': { __esModule: true, default: 'BannerDetailsContent' },
     './UserLocationSelector': { __esModule: true, default: 'UserLocationSelector' },
     './FollowedBusinessStrip': { __esModule: true, default: 'FollowedBusinessStrip' },
     './BusinessDiscoveryFeed': { __esModule: true, default: 'BusinessDiscoveryFeed' },
+    './PromotionCard': { __esModule: true, default: 'PromotionCard', PROMOTION_CARD_WIDTH: 300, PROMOTION_CARD_HEIGHT: 128 },
     './BusinessLogo': { __esModule: true, default: 'BusinessLogo' },
     '../context/UserContext': { useUser: () => ({ isGuest: true, user: null }) },
     '../context/DiscoveryLocationContext': { useDiscoveryLocation: () => ({ location: null, ready: true, selectLocation: async () => {} }) },
@@ -406,6 +408,29 @@ for (const isGuest of [true, false]) {
   });
 }
 
+for (const language of ['fr', 'en']) {
+  for (const highlightsOnly of [true, false]) {
+    test(`discovery shortcut names its destination on Home and retains search on Discover (${language}, home=${highlightsOnly})`, () => {
+      const modules = createModules();
+      modules['../context/LanguageContext'].useLanguage = () => ({ activeLanguage: language });
+      const Component = loadComponent('components/BusinessDiscoveryHomeSection.js', modules);
+      const opened = [];
+      const tree = Component({ highlightsOnly, onOpenDiscovery: (params) => opened.push(params) });
+      const button = tree.children[0];
+      const expected = highlightsOnly
+        ? (language === 'fr' ? 'Découvrir les entreprises' : 'Discover businesses')
+        : (language === 'fr' ? 'Boutique, ville ou catégorie' : 'Business, city, or category');
+      assert.equal(button.children[1].children[0], expected);
+      assert.equal(button.children[0].type, highlightsOnly ? 'Compass' : 'Search');
+      assert.equal(button.children[2].type, 'ArrowRight');
+      if (highlightsOnly) assert.equal(button.props.accessibilityLabel, expected);
+      button.props.onPress();
+      assert.equal(opened[0].initialView, 'list');
+      assert.equal(opened[0].query, '');
+    });
+  }
+}
+
 test('global search does not transmit the saved discovery center', () => {
   const modules = createModules();
   const effects = [];
@@ -574,7 +599,7 @@ test('home keeps search and feed without rendering or fetching recommendations',
   modules['../services/api'].getRecommendedBusinesses = async () => { calls.push('recommendations'); return []; };
   const Component = loadComponent('components/BusinessDiscoveryHomeSection.js', modules);
   const tree = Component({ highlightsOnly: true });
-  assert.ok(findElement(tree, (node) => node.props.accessibilityLabel === 'Search businesses or a city'));
+  assert.ok(findElement(tree, (node) => node.props.accessibilityLabel === 'Discover businesses'));
   assert.ok(findElement(tree, (node) => node.type === 'BusinessDiscoveryFeed'));
   assert.equal(findElement(tree, (node) => node.type === 'FollowedBusinessStrip'), null);
   assert.equal(findElement(tree, (node) => node.props.title === 'Near you'), null);
@@ -592,7 +617,7 @@ test('home search and feed inherit the home background even with a dark theme', 
   const Component = loadComponent('components/BusinessDiscoveryHomeSection.js', modules);
   const tree = Component({ highlightsOnly: true });
   assert.equal(tree.props.style.some((style) => style.backgroundColor), false);
-  const search = findElement(tree, (node) => node.props.accessibilityLabel === 'Search businesses or a city');
+  const search = findElement(tree, (node) => node.props.accessibilityLabel === 'Discover businesses');
   assert.equal(search.props.style.backgroundColor, '#FFFFFF');
   assert.equal(search.props.style.minHeight, 48);
   assert.equal(search.props.style.marginHorizontal, 16);

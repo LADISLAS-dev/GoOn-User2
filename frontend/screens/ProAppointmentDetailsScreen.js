@@ -18,6 +18,25 @@ import {
   Linking,
 } from 'react-native';
 import {
+  AlertCircle,
+  Building2,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CircleX,
+  Clock3,
+  FileText,
+  MapPin,
+  MessageCircle,
+  Phone,
+  Sparkles,
+  Tag,
+  Video,
+  X,
+} from 'lucide-react-native';
+import {
   getAppointmentById,
   updateAppointmentStatus,
   getAppointmentAppreciations,
@@ -29,44 +48,52 @@ import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
 // ─── Palette ─────────────────────────────────────────────────────────────────
 const C = {
-  bg: '#F2F2F7',
+  bg: '#F7F5F1',
   card: '#FFFFFF',
-  separator: '#C6C6C8',
-  label: '#6D6D72',
-  primary: '#007AFF',
-  primaryLight: '#E5F1FF',
-  success: '#34C759',
-  successLight: '#E9F8EE',
-  danger: '#FF3B30',
-  dangerLight: '#FFEEED',
-  warning: '#FF9500',
-  warningLight: '#FFF4E5',
-  purple: '#5856D6',
-  purpleLight: '#EEEEFF',
-  gray: '#8E8E93',
-  grayLight: '#F2F2F7',
-  textPrimary: '#000000',
-  textSecondary: '#6D6D72',
-  textTertiary: '#AEAEB2',
+  border: '#ECE7E0',
+  separator: '#EFEAE3',
+  label: '#6B6875',
+  primary: '#7C3AED',
+  primaryLight: '#F3EEFF',
+  success: '#15803D',
+  successLight: '#E8F6EE',
+  danger: '#C2410C',
+  dangerLight: '#FDF0E9',
+  warning: '#B45309',
+  warningLight: '#FDF3E3',
+  purple: '#6D28D9',
+  purpleLight: '#F1ECFE',
+  gray: '#78757F',
+  grayLight: '#F1EEEA',
+  textPrimary: '#17161D',
+  textSecondary: '#6B6875',
+  textTertiary: '#9A94A6',
 };
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 const STATUS_CONFIG = {
-  pending:   { labelKey: 'statusPending',   color: C.warning, bg: C.warningLight, icon: '🕐' },
-  accepted:  { labelKey: 'statusAccepted',  color: C.success, bg: C.successLight, icon: '✅' },
-  rejected:  { labelKey: 'statusRejected',  color: C.danger,  bg: C.dangerLight,  icon: '❌' },
-  completed: { labelKey: 'statusCompleted', color: C.purple,  bg: C.purpleLight,  icon: '🎉' },
-  cancelled: { labelKey: 'statusCancelled', color: C.gray,    bg: C.grayLight,    icon: '🚫' },
+  pending:   { labelKey: 'statusPending',   color: C.warning, bg: C.warningLight, Icon: Clock3 },
+  accepted:  { labelKey: 'statusAccepted',  color: C.success, bg: C.successLight, Icon: CheckCircle2 },
+  rejected:  { labelKey: 'statusRejected',  color: C.danger,  bg: C.dangerLight,  Icon: CircleX },
+  completed: { labelKey: 'statusCompleted', color: C.purple,  bg: C.purpleLight,  Icon: Sparkles },
+  cancelled: { labelKey: 'statusCancelled', color: C.gray,    bg: C.grayLight,    Icon: X },
 };
 
 const TYPE_CONFIG = {
-  video:     { labelKey: 'typeVideo',     icon: '📹' },
-  in_person: { labelKey: 'typeInPerson',  icon: '🏢' },
-  phone:     { labelKey: 'typePhone',     icon: '📞' },
-  message:   { labelKey: 'typeMessage',   icon: '💬' },
-  appointment: { labelKey: 'appointmentsTitle', icon: '📅' },
-  booking:   { labelKey: 'appointmentsTitle', icon: '📅' },
+  video:     { labelKey: 'typeVideo',     Icon: Video },
+  in_person: { labelKey: 'typeInPerson',  Icon: Building2 },
+  phone:     { labelKey: 'typePhone',     Icon: Phone },
+  message:   { labelKey: 'typeMessage',   Icon: MessageCircle },
+  appointment: { labelKey: 'appointmentsTitle', Icon: CalendarDays },
+  booking:   { labelKey: 'appointmentsTitle', Icon: CalendarDays },
 };
+
+// '1 day' / '2 days' instead of the raw 'day(s)' marker.
+function pluralizeDays(count, language) {
+  const value = Number(count) || 0;
+  if (language === 'fr') return `${value} ${value === 1 ? 'jour' : 'jours'}`;
+  return `${value} ${value === 1 ? 'day' : 'days'}`;
+}
 
 const PRIORITY_CONFIG = {
   low:    { labelKey: 'priorityLow',    color: C.success },
@@ -190,10 +217,10 @@ function RowSeparator() {
   return <View style={styles.separator} />;
 }
 
-function InfoRow({ icon, label, value, valueColor }) {
+function InfoRow({ Icon, label, value, valueColor }) {
   return (
     <View style={styles.infoRow}>
-      <Text style={styles.infoIcon}>{icon}</Text>
+      {Icon ? <Icon size={18} color={C.textTertiary} strokeWidth={2} /> : null}
       <Text style={styles.infoLabel}>{label}</Text>
       <Text style={[styles.infoValue, valueColor && { color: valueColor }]}>{value || '—'}</Text>
     </View>
@@ -204,7 +231,7 @@ function CompletedBanner({ senderName }) {
   const { t } = useLanguage();
   return (
     <View style={styles.completedBanner}>
-      <Text style={styles.completedEmoji}>🎉</Text>
+      <Sparkles size={28} color={C.purple} strokeWidth={2} />
       <Text style={styles.completedTitle}>{t('appointmentFinalizedTitle', 'Rendez-vous finalisé')}</Text>
       <Text style={styles.completedSub}>{t('appointmentFinalizedTitle', 'Rendez-vous finalisé')} · {senderName}</Text>
     </View>
@@ -553,8 +580,10 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
   }
 
   const statusCfg   = { ...STATUS_CONFIG[data.status] || STATUS_CONFIG.pending, label: t((STATUS_CONFIG[data.status] || STATUS_CONFIG.pending).labelKey) };
-  const typeCfgRaw  = TYPE_CONFIG[data.type] || { labelKey: null, icon: '📅' };
+  const typeCfgRaw  = TYPE_CONFIG[data.type] || { labelKey: null, Icon: CalendarDays };
   const typeCfg     = { ...typeCfgRaw, label: typeCfgRaw.labelKey ? t(typeCfgRaw.labelKey) : (data.type || '—') };
+  const StatusIcon  = statusCfg.Icon || Clock3;
+  const TypeIcon    = typeCfg.Icon || CalendarDays;
   const priorityCfgRaw = PRIORITY_CONFIG[data.priority] || PRIORITY_CONFIG.normal;
   const priorityCfg = { ...priorityCfgRaw, label: t(priorityCfgRaw.labelKey) };
   const displayDate = formatDisplayDate(data.date, activeLanguage);
@@ -645,7 +674,7 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     {
       key: 'video',
       visible: data.type === 'video' || Boolean(videoMeetingUrl),
-      icon: '📹',
+      Icon: Video,
       label: t('joinVideoCall', 'Join video call'),
       sublabel: videoMeetingUrl ? t('openVideoCallInApp', 'Open the video conference in the app') : t('videoLinkUnavailable', 'Link unavailable'),
       tone: 'primary',
@@ -655,7 +684,7 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     {
       key: 'phone',
       visible: data.type === 'phone' || Boolean(companyPhone),
-      icon: '📞',
+      Icon: Phone,
       label: t('callLabel', 'Call'),
       sublabel: companyPhone ? `${t('phoneLabel', 'Number')}: ${companyPhone}` : t('phoneUnavailable', 'Number unavailable'),
       tone: 'success',
@@ -678,7 +707,7 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     {
       key: 'message',
       visible: data.type === 'message' || Boolean(otherParticipantId),
-      icon: '💬',
+      Icon: MessageCircle,
       label: tr('openConversation', { fr: 'Ouvrir la conversation', en: 'Open conversation', es: 'Abrir conversacion', pt: 'Abrir conversa', zh: '打开对话', hi: 'बातचीत खोलें', ar: 'افتح المحادثة', bn: 'কথোপকথন খুলুন', ru: 'Открыть диалог', ja: '会話を開く', de: 'Konversation offnen', id: 'Buka percakapan', ur: 'گفتگو کھولیں' }),
       sublabel: `${tr('chatWith', { fr: 'Discuter avec', en: 'Chat with', es: 'Chatear con', pt: 'Conversar com', zh: '与其聊天', hi: 'इनसे चैट करें', ar: 'الدردشة مع', bn: 'এর সাথে চ্যাট করুন', ru: 'Чат с', ja: '次の相手とチャット', de: 'Chatten mit', id: 'Mengobrol dengan', ur: 'کے ساتھ چیٹ کریں' })} ${otherParticipantName}`,
       tone: 'neutral',
@@ -726,24 +755,28 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
 
         {/* Nav Bar */}
         <View style={styles.navBar}>
-          <TouchableOpacity
-            onPress={() => navigation.goBack()}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <Text style={styles.navBack}>{t('navBack', '‹ Retour')}</Text>
-          </TouchableOpacity>
-          <Text style={styles.navTitle}>{t('appointmentsTitle', 'Rendez-vous')}</Text>
-          {/* Bouton annuler dans la nav si possible */}
-          {canCancel ? (
+          <View style={styles.navSide}>
             <TouchableOpacity
-              onPress={() => setShowCancelSheet(true)}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={styles.navBackRow}
+              onPress={() => navigation.goBack()}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             >
-              <Text style={styles.navCancel}>{t('cancelLabel', 'Annuler')}</Text>
+              <ChevronLeft size={22} color={C.primary} strokeWidth={2.4} />
+              <Text style={styles.navBack}>{String(t('navBack', 'Retour')).replace(/^[‹<\s]+/, '')}</Text>
             </TouchableOpacity>
-          ) : (
-            <View style={{ width: 60 }} />
-          )}
+          </View>
+          <Text style={styles.navTitle} numberOfLines={1}>{t('appointmentsTitle', 'Rendez-vous')}</Text>
+          {/* Bouton annuler dans la nav si possible */}
+          <View style={[styles.navSide, styles.navSideRight]}>
+            {canCancel ? (
+              <TouchableOpacity
+                onPress={() => setShowCancelSheet(true)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Text style={styles.navCancel}>{t('cancelLabel', 'Annuler')}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         </View>
 
         <ScrollView
@@ -754,13 +787,37 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
         >
           {/* ── Hero ── */}
           <View style={styles.heroCard}>
-            <View style={[styles.statusBadge, { backgroundColor: statusCfg.bg }]}>
-              <Text style={[styles.statusText, { color: statusCfg.color }]}>
-                {statusCfg.icon}{'  '}{statusCfg.label}
-              </Text>
+            <View style={styles.heroTopRow}>
+              <View style={[styles.statusBadge, { backgroundColor: statusCfg.bg }]}>
+                <StatusIcon size={14} color={statusCfg.color} strokeWidth={2.4} />
+                <Text style={[styles.statusText, { color: statusCfg.color }]}>{statusCfg.label}</Text>
+              </View>
+              {data.totalMinor > 0 ? (
+                <Text style={styles.heroPrice}>{(data.totalMinor / 100).toFixed(2)} {data.currency || 'USD'}</Text>
+              ) : null}
             </View>
             <Text style={styles.heroTitle}>{data.title || tr('appointmentsTitle', { fr: 'Rendez-vous', en: 'Appointments', ja: '予約' })}</Text>
-            <Text style={styles.heroMetaText}>{typeCfg.icon}{'  '}{typeCfg.label}</Text>
+            <View style={styles.heroMetaRow}>
+              <TypeIcon size={16} color={C.textSecondary} strokeWidth={2} />
+              <Text style={styles.heroMetaText}>{typeCfg.label}</Text>
+            </View>
+            <View style={styles.heroDivider} />
+            <View style={styles.heroInfoRow}>
+              <CalendarDays size={17} color={C.textSecondary} strokeWidth={2} />
+              <Text style={styles.heroInfoText}>{displayDate}</Text>
+            </View>
+            <View style={styles.heroInfoRow}>
+              <Clock3 size={17} color={C.textSecondary} strokeWidth={2} />
+              <Text style={styles.heroInfoText}>{displayTime}</Text>
+            </View>
+            {senderName ? (
+              <View style={styles.heroInfoRow}>
+                <View style={styles.heroAvatar}>
+                  <Text style={styles.heroAvatarText}>{initials || '?'}</Text>
+                </View>
+                <Text style={styles.heroInfoText} numberOfLines={1}>{senderName}</Text>
+              </View>
+            ) : null}
           </View>
 
           {data.serviceSelection?.name ? (
@@ -814,7 +871,10 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                   </>
                 ) : null}
                 {data.rentalDetails.rentalDays ? (
-                  <Text style={styles.serviceSelectionMeta}>{data.rentalDetails.rentalDays} {tr('rentalDaysLabel', { fr: 'jour(s)', en: 'day(s)' })}{data.totalMinor > 0 ? ` · ${(data.totalMinor / 100).toFixed(2)} ${data.currency || 'USD'}` : ''}</Text>
+                  <Text style={styles.serviceSelectionMeta}>
+                    {pluralizeDays(data.rentalDetails.rentalDays, activeLanguage)}
+                    {data.totalMinor > 0 ? ` · ${(data.totalMinor / 100).toFixed(2)} ${data.currency || 'USD'}` : ''}
+                  </Text>
                 ) : null}
               </Card>
             </>
@@ -953,7 +1013,10 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
 
           {isCancelled && (
             <View style={styles.cancelledBanner}>
-              <Text style={styles.cancelledTitle}>🚫  {t('cancelledTitle', 'Appointment cancelled')}</Text>
+              <View style={styles.answeredRow}>
+                <X size={18} color={C.gray} strokeWidth={2.4} />
+                <Text style={styles.cancelledTitle}>{t('cancelledTitle', 'Appointment cancelled')}</Text>
+              </View>
               {data.cancellationReason ? (
                 <View style={styles.cancelledReasonBox}>
                   <Text style={styles.cancelledReasonLabel}>{t('cancellationReason', 'Cancellation reason')}</Text>
@@ -982,20 +1045,20 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
           {/* ── Détails ── */}
           <SectionLabel text={t('detailsSection', 'Details')} />
           <Card>
-            <InfoRow icon="🧾" label={t('infoSubject', 'Objet')}    value={data.title || t('appointmentsTitle', 'Rendez-vous')} />
+            <InfoRow Icon={FileText} label={t('infoSubject', 'Objet')}    value={data.title || t('appointmentsTitle', 'Rendez-vous')} />
             <RowSeparator />
-            <InfoRow icon="📅" label={t('infoDate', 'Date')}         value={displayDate} />
+            <InfoRow Icon={CalendarDays} label={t('infoDate', 'Date')}         value={displayDate} />
             <RowSeparator />
-            <InfoRow icon="🕐" label={t('infoTime', 'Heure')}        value={displayTime} />
+            <InfoRow Icon={Clock3} label={t('infoTime', 'Heure')}        value={displayTime} />
             <RowSeparator />
-            <InfoRow icon="⏱"  label={t('infoDuration', 'Durée')}   value={data.duration || '—'} />
+            <InfoRow Icon={Clock3} label={t('infoDuration', 'Durée')}   value={data.duration || '—'} />
             <RowSeparator />
-            <InfoRow icon="📍" label={t('infoLocation', 'Lieu')}     value={data.location || t('locationNotSpecified', 'Non précisé')} />
+            <InfoRow Icon={MapPin} label={t('infoLocation', 'Lieu')}     value={data.location || t('locationNotSpecified', 'Non précisé')} />
             <RowSeparator />
-            <InfoRow icon="🧩" label={t('infoType', 'Type')}         value={`${typeCfg.icon} ${typeCfg.label}`} />
+            <InfoRow Icon={Tag} label={t('infoType', 'Type')}         value={typeCfg.label} />
             <RowSeparator />
             <InfoRow
-              icon="🚩"
+              Icon={AlertCircle}
               label={t('infoPriority', 'Priorité')}
               value={priorityCfg.label}
               valueColor={priorityCfg.color}
@@ -1024,13 +1087,17 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                         action.tone === 'success' && styles.quickActionIconSuccess,
                         action.tone === 'neutral' && styles.quickActionIconNeutral,
                       ]}>
-                        <Text style={styles.quickActionIcon}>{action.icon}</Text>
+                        <action.Icon
+                          size={17}
+                          strokeWidth={2.2}
+                          color={action.tone === 'primary' ? C.primary : action.tone === 'success' ? C.success : C.textSecondary}
+                        />
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.quickActionLabel}>{action.label}</Text>
                         <Text style={styles.quickActionSubLabel}>{action.sublabel}</Text>
                       </View>
-                      <Text style={styles.quickActionChevron}>›</Text>
+                      <ChevronRight size={20} color={C.textTertiary} strokeWidth={2} />
                     </TouchableOpacity>
                   </React.Fragment>
                 ))}
@@ -1067,7 +1134,12 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                 >
                   {updating
                     ? <ActivityIndicator color="#fff" size="small" />
-                    : <Text style={styles.actionBtnText}>✓{'  '}{t('validateBtn', 'Valider')}</Text>
+                    : (
+                      <View style={styles.actionBtnInner}>
+                        <Check size={18} color="#FFFFFF" strokeWidth={2.6} />
+                        <Text style={styles.actionBtnText}>{t('validateBtn', 'Valider')}</Text>
+                      </View>
+                    )
                   }
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -1078,7 +1150,12 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                 >
                   {updating
                     ? <ActivityIndicator color={C.danger} size="small" />
-                    : <Text style={[styles.actionBtnText, { color: C.danger }]}>✕{'  '}{t('rejectBtn', 'Refuser')}</Text>
+                    : (
+                      <View style={styles.actionBtnInner}>
+                        <CircleX size={18} color={C.danger} strokeWidth={2.4} />
+                        <Text style={[styles.actionBtnText, { color: C.danger }]}>{t('rejectBtn', 'Refuser')}</Text>
+                      </View>
+                    )
                   }
                 </TouchableOpacity>
               </View>
@@ -1090,7 +1167,10 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                   disabled={updating}
                   activeOpacity={0.75}
                 >
-                  <Text style={styles.actionBtnText}>📹{'  '}{tr('joinVideoCall', { fr: 'Passer en appel video', en: 'Join video call', ja: 'ビデオ通話に参加' })}</Text>
+                  <View style={styles.actionBtnInner}>
+                    <Video size={18} color="#FFFFFF" strokeWidth={2.2} />
+                    <Text style={styles.actionBtnText}>{tr('joinVideoCall', { fr: 'Passer en appel video', en: 'Join video call', ja: 'ビデオ通話に参加' })}</Text>
+                  </View>
                 </TouchableOpacity>
               )}
             </>
@@ -1107,7 +1187,10 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                   disabled={updating}
                   activeOpacity={0.75}
                 >
-                  <Text style={styles.actionBtnText}>📹{'  '}{tr('joinVideoCall', { fr: 'Passer en appel video', en: 'Join video call', ja: 'ビデオ通話に参加' })}</Text>
+                  <View style={styles.actionBtnInner}>
+                    <Video size={18} color="#FFFFFF" strokeWidth={2.2} />
+                    <Text style={styles.actionBtnText}>{tr('joinVideoCall', { fr: 'Passer en appel video', en: 'Join video call', ja: 'ビデオ通話に参加' })}</Text>
+                  </View>
                 </TouchableOpacity>
               )}
               <TouchableOpacity
@@ -1118,7 +1201,12 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
               >
                 {updating
                   ? <ActivityIndicator color={C.purple} size="small" />
-                  : <Text style={[styles.actionBtnText, { color: C.purple }]}>🎉{'  '}{tr('markAsCompleted', { fr: 'Marquer comme finalise', en: 'Mark as completed', ja: '完了としてマーク' })}</Text>
+                  : (
+                    <View style={styles.actionBtnInner}>
+                      <Sparkles size={18} color={C.purple} strokeWidth={2.2} />
+                      <Text style={[styles.actionBtnText, { color: C.purple }]}>{tr('markAsCompleted', { fr: 'Marquer comme finalise', en: 'Mark as completed', ja: '完了としてマーク' })}</Text>
+                    </View>
+                  )
                 }
               </TouchableOpacity>
             </>
@@ -1127,9 +1215,12 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
           {/* ── Refusé ── */}
           {isRejected && (
             <View style={[styles.answeredBanner, { backgroundColor: C.dangerLight }]}>
-              <Text style={[styles.answeredText, { color: C.danger }]}>
-                ❌{'  '}{tr('youRejectedAppointment', { fr: 'Vous avez refuse ce rendez-vous.', en: 'You have rejected this appointment.', ja: 'この予約を拒否しました。' })}
-              </Text>
+              <View style={styles.answeredRow}>
+                <CircleX size={18} color={C.danger} strokeWidth={2.4} />
+                <Text style={[styles.answeredText, { color: C.danger }]}>
+                  {tr('youRejectedAppointment', { fr: 'Vous avez refuse ce rendez-vous.', en: 'You have rejected this appointment.', ja: 'この予約を拒否しました。' })}
+                </Text>
+              </View>
             </View>
           )}
 
@@ -1162,23 +1253,41 @@ const styles = StyleSheet.create({
   // Nav
   navBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 16, paddingVertical: 12,
+    paddingHorizontal: 12, paddingVertical: 10,
     backgroundColor: C.bg,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.separator,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border,
   },
-  navBack:   { fontSize: 17, color: C.primary },
-  navTitle:  { fontSize: 17, fontWeight: '600', color: C.textPrimary },
-  navCancel: { fontSize: 17, color: C.danger },
+  navSide: { width: 92, flexDirection: 'row', alignItems: 'center' },
+  navSideRight: { justifyContent: 'flex-end' },
+  navBackRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  navBack:   { fontSize: 16, color: C.primary, fontWeight: '600' },
+  navTitle:  { flex: 1, fontSize: 16, fontWeight: '800', color: C.textPrimary, textAlign: 'center', letterSpacing: -0.2 },
+  navCancel: { fontSize: 15, color: C.danger, fontWeight: '700' },
 
   // Hero
   heroCard: {
-    backgroundColor: C.card, marginHorizontal: 16, marginTop: 20,
-    borderRadius: 16, padding: 20, alignItems: 'center', gap: 10,
+    backgroundColor: C.card, marginHorizontal: 16, marginTop: 16,
+    borderRadius: 18, padding: 18, gap: 8,
+    borderWidth: 1, borderColor: C.border,
   },
-  statusBadge:  { paddingHorizontal: 14, paddingVertical: 5, borderRadius: 20 },
-  statusText:   { fontSize: 13, fontWeight: '600' },
-  heroTitle:    { fontSize: 22, fontWeight: '700', color: C.textPrimary, textAlign: 'center' },
-  heroMetaText: { fontSize: 14, color: C.textSecondary },
+  heroTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  statusBadge: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999,
+  },
+  statusText:   { fontSize: 12, fontWeight: '700', letterSpacing: 0.2 },
+  heroPrice:    { fontSize: 15, fontWeight: '800', color: C.textPrimary },
+  heroTitle:    { fontSize: 26, fontWeight: '800', color: C.textPrimary, letterSpacing: -0.5, lineHeight: 32, marginTop: 2 },
+  heroMetaRow:  { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  heroMetaText: { fontSize: 14, color: C.textSecondary, fontWeight: '500' },
+  heroDivider:  { height: 1, backgroundColor: C.border, marginVertical: 10 },
+  heroInfoRow:  { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 4 },
+  heroInfoText: { flex: 1, fontSize: 15, color: C.textPrimary },
+  heroAvatar: {
+    width: 26, height: 26, borderRadius: 13,
+    backgroundColor: C.primaryLight, alignItems: 'center', justifyContent: 'center',
+  },
+  heroAvatarText: { fontSize: 11, fontWeight: '800', color: C.primary },
   serviceSelectionRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   serviceSelectionImage: { width: 82, height: 82, borderRadius: 10, backgroundColor: C.grayLight },
   serviceSelectionCopy: { flex: 1, gap: 4 },
@@ -1222,19 +1331,22 @@ const styles = StyleSheet.create({
 
   // Section
   sectionLabel: {
-    fontSize: 12, fontWeight: '500', color: C.label,
-    letterSpacing: 0.5, marginTop: 24, marginBottom: 8, marginHorizontal: 20,
+    fontSize: 11, fontWeight: '700', color: C.label,
+    letterSpacing: 1, marginTop: 22, marginBottom: 8, marginHorizontal: 20,
   },
 
   // Card
-  card: { backgroundColor: C.card, borderRadius: 12, marginHorizontal: 16, overflow: 'hidden' },
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator, marginLeft: 52 },
+  card: {
+    backgroundColor: C.card, borderRadius: 18, marginHorizontal: 16, overflow: 'hidden',
+    borderWidth: 1, borderColor: C.border,
+  },
+  separator: { height: 1, backgroundColor: C.border, marginLeft: 16 },
 
   // Info row
-  infoRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 13, gap: 12 },
+  infoRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, gap: 10 },
   infoIcon:  { fontSize: 18, width: 24, textAlign: 'center' },
-  infoLabel: { flex: 1, fontSize: 15, color: C.textPrimary },
-  infoValue: { fontSize: 15, color: C.textSecondary, maxWidth: 160, textAlign: 'right' },
+  infoLabel: { flex: 1, fontSize: 15, color: C.textSecondary },
+  infoValue: { fontSize: 15, color: C.textPrimary, fontWeight: '600', maxWidth: 175, textAlign: 'right', lineHeight: 20 },
 
   // Quick actions
   quickActionRow: {
@@ -1255,6 +1367,8 @@ const styles = StyleSheet.create({
   quickActionIconSuccess: { backgroundColor: C.successLight },
   quickActionIconNeutral: { backgroundColor: C.grayLight },
   quickActionIcon: { fontSize: 17 },
+  answeredRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  actionBtnInner: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   quickActionLabel: {
     fontSize: 15,
     fontWeight: '600',
@@ -1418,14 +1532,14 @@ const styles = StyleSheet.create({
 
   // Actions
   actionsRow:    { flexDirection: 'row', marginHorizontal: 16, gap: 12 },
-  actionBtn:     { flex: 1, paddingVertical: 14, borderRadius: 12, alignItems: 'center', justifyContent: 'center', minHeight: 50 },
-  actionBtnFull: { marginHorizontal: 16, paddingVertical: 14, borderRadius: 12, alignItems: 'center', justifyContent: 'center', minHeight: 50 },
+  actionBtn:     { flex: 1, paddingVertical: 14, borderRadius: 16, alignItems: 'center', justifyContent: 'center', minHeight: 52 },
+  actionBtnFull: { marginHorizontal: 16, paddingVertical: 14, borderRadius: 16, alignItems: 'center', justifyContent: 'center', minHeight: 52 },
   actionAccept:  { backgroundColor: C.success },
   actionRefuse:  { backgroundColor: C.card, borderWidth: 1.5, borderColor: C.danger },
   actionVideo:   { backgroundColor: C.primary },
   actionComplete:{ backgroundColor: C.purpleLight, borderWidth: 1.5, borderColor: C.purple },
   actionDisabled:{ opacity: 0.5 },
-  actionBtnText: { fontSize: 16, fontWeight: '600', color: '#FFFFFF' },
+  actionBtnText: { fontSize: 16, fontWeight: '700', color: '#FFFFFF' },
 
   answeredBanner: { marginHorizontal: 16, borderRadius: 12, padding: 16, alignItems: 'center' },
   answeredText:   { fontSize: 15, fontWeight: '500' },

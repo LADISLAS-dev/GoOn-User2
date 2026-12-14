@@ -47,14 +47,17 @@ export default function CheckoutScreen({
         {fulfillmentType === 'dine_in' ? (
           <>
             <Text style={styles.title}>{copy.tableHeading}</Text>
-            <TextInput value={tableNumber} onChangeText={setTableNumber} placeholder={copy.table} placeholderTextColor={COLORS.muted} style={inputStyle} />
+            <Text style={styles.fieldLabel}>{copy.table}</Text>
+            <TextInput value={tableNumber} onChangeText={setTableNumber} placeholderTextColor={COLORS.muted} style={inputStyle} />
           </>
         ) : null}
 
         <Text style={styles.title}>{copy.contactHeading}</Text>
         {missingContact ? <Text style={styles.inlineError}>{error}</Text> : null}
-        <TextInput value={customerName} onChangeText={setCustomerName} placeholder={copy.name} placeholderTextColor={COLORS.muted} style={inputStyle} />
-        <TextInput value={customerPhone} onChangeText={setCustomerPhone} placeholder={copy.phone} placeholderTextColor={COLORS.muted} keyboardType="phone-pad" style={inputStyle} />
+        <Text style={styles.fieldLabel}>{copy.name}</Text>
+        <TextInput value={customerName} onChangeText={setCustomerName} placeholderTextColor={COLORS.muted} autoComplete="name" style={inputStyle} />
+        <Text style={styles.fieldLabel}>{copy.phone}</Text>
+        <TextInput value={customerPhone} onChangeText={setCustomerPhone} placeholderTextColor={COLORS.muted} keyboardType="phone-pad" autoComplete="tel" style={inputStyle} />
 
         <Text style={styles.title}>{copy.couponCode}</Text>
         <View style={styles.couponRow}>
@@ -67,7 +70,7 @@ export default function CheckoutScreen({
         <View style={styles.tips}>
           {TIP_OPTIONS.map((rate) => (
             <TouchableOpacity key={rate} accessibilityRole="button" accessibilityState={{ selected: tipRateBps === rate }} style={[styles.tip, tipRateBps === rate && styles.tipActive]} onPress={() => setTipRateBps(rate)}>
-              <Text style={[styles.tipText, tipRateBps === rate && styles.tipTextActive]}>{rate / 100} %</Text>
+              <Text style={[styles.tipText, tipRateBps === rate && styles.tipTextActive]}>{rate === 0 ? (copy.tipNone || 'No tip') : `${rate / 100} %`}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -106,7 +109,7 @@ export default function CheckoutScreen({
             </TouchableOpacity>
           </View>
         ) : null}
-        <Text style={styles.hint}>{online ? copy.secureCheckout : copy.payOnSite}</Text>
+        {online ? <Text style={styles.hint}>{copy.secureCheckout}</Text> : null}
 
         <Text style={styles.title}>{copy.details}</Text>
         <View style={styles.detailRow}><Text style={styles.detailLabel}>{copy.itemsCount(itemCount)}</Text></View>
@@ -131,10 +134,11 @@ export default function CheckoutScreen({
 }
 
 const createStyles = (COLORS) => StyleSheet.create({
-  content: { paddingHorizontal: 16, paddingBottom: 24 },
+  content: { paddingHorizontal: 16, paddingBottom: 32 },
   clear: { color: COLORS.pink, fontSize: 14, fontWeight: '700' },
   title: { color: COLORS.text, fontSize: 16, fontWeight: '800', marginTop: 18, marginBottom: 10 },
-  input: { minHeight: 46, paddingHorizontal: 14, marginBottom: 8, borderRadius: 12, backgroundColor: COLORS.surfaceRaised, color: COLORS.text, fontSize: 14 },
+  fieldLabel: { color: COLORS.muted, fontSize: 12, fontWeight: '700', marginBottom: 6 },
+  input: { minHeight: 46, paddingHorizontal: 14, marginBottom: 12, borderRadius: 12, backgroundColor: COLORS.surfaceRaised, color: COLORS.text, fontSize: 14 },
   couponRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   couponInput: { flex: 1, minHeight: 44, paddingHorizontal: 14, borderRadius: 12, backgroundColor: COLORS.surfaceRaised, color: COLORS.text, fontSize: 14 },
   couponButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: COLORS.surfaceRaised, borderWidth: 1, borderColor: COLORS.border },

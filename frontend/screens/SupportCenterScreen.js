@@ -1,11 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, Bell, Building2, ChevronDown, ChevronRight, ClipboardList, Compass, CreditCard, LifeBuoy, MessageCircle, PackageCheck, Paperclip, Search, Send, UserRound, X } from 'lucide-react-native';
+import { StatusBar } from 'expo-status-bar';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
+import { ArrowLeft, Bell, Building2, ClipboardList, Compass, CreditCard, LifeBuoy, MessageCircle, Minus, PackageCheck, Paperclip, Plus, Search, SearchX, Send, UserRound, X } from 'lucide-react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
+import { GOON_DESIGN_TOKENS } from '../constants/designTokens';
+import { auth } from '../services/firebase';
+import { API_URL } from '../env';
 import {
   createSupportTicket,
   getMyCompany,
@@ -15,11 +22,6 @@ import {
   replyToSupportTicket,
   uploadSupportTicketAttachment,
 } from '../services/api';
-
-const COLORS = {
-  background: '#F6F5F7', surface: '#FFFFFF', ink: '#19171D', muted: '#77727E',
-  border: '#E3E0E7', accent: '#176B55', accentSoft: '#E5F2ED', danger: '#B42318',
-};
 
 const CATEGORY_KEYS = {
   client: ['account', 'order', 'payment', 'refund', 'store', 'general'],
@@ -44,8 +46,8 @@ const HELP_ARTICLES = [
   },
   {
     id: 'find-business', topic: 'discover', terms: 'search nearby location city store business',
-    fr: { title: 'Trouver un commerce près de moi', body: 'Utilisez la recherche sur l’accueil ou ouvrez Découvrir pour parcourir les commerces. Vous pouvez choisir une ville ou une zone depuis votre profil ou l’écran Découvrir.' },
-    en: { title: 'Find a business near me', body: 'Search from Home or open Discover to browse businesses. You can choose a city or area from your profile or the Discover screen.' },
+    fr: { title: 'Trouver un commerce près de moi', body: 'Sur l’accueil, ouvrez Découvrir les entreprises pour parcourir les commerces. Vous pouvez choisir une ville ou une zone depuis votre profil ou l’écran Découvrir.' },
+    en: { title: 'Find a business near me', body: 'On Home, open Discover businesses to browse businesses. You can choose a city or area from your profile or the Discover screen.' },
   },
   {
     id: 'track-order', topic: 'orders', terms: 'track delivery purchase status',
@@ -112,6 +114,23 @@ const COPY = {
 export default function SupportCenterScreen({ navigation, route }) {
   const { user, isGuest } = useUser();
   const { activeLanguage } = useLanguage();
+  const { colors: themeColors, isDark } = useTheme();
+  const tokens = GOON_DESIGN_TOKENS.color[isDark ? 'dark' : 'light'];
+  const COLORS = {
+    background: themeColors.background || tokens.background,
+    surface: themeColors.surface || tokens.surface,
+    surfaceRaised: themeColors.surfaceRaised || tokens.surfaceRaised,
+    border: themeColors.border || tokens.border,
+    ink: themeColors.text || tokens.text,
+    inkSoft: themeColors.muted || tokens.textMuted,
+    muted: themeColors.muted || tokens.textMuted,
+    accent: themeColors.pink || GOON_DESIGN_TOKENS.color.brand,
+    accentSoft: themeColors.tint || tokens.surfaceRaised,
+    accentText: themeColors.tintText || (isDark ? tokens.text : GOON_DESIGN_TOKENS.color.brandPressed),
+    onAccent: GOON_DESIGN_TOKENS.color.light.surface,
+    danger: isDark ? tokens.text : GOON_DESIGN_TOKENS.color.danger,
+  };
+  const styles = createStyles(COLORS);
   const audience = route?.params?.audience === 'professional' ? 'professional' : 'client';
   const copy = COPY[activeLanguage === 'fr' ? 'fr' : 'en'];
   const [activeView, setActiveView] = useState(audience === 'professional' ? 'new-ticket' : 'home');
@@ -124,12 +143,13 @@ export default function SupportCenterScreen({ navigation, route }) {
   const [reference, setReference] = useState('');
   const [reply, setReply] = useState('');
   const [attachment, setAttachment] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [helpSearch, setHelpSearch] = useState('');
   const [activeHelpTopic, setActiveHelpTopic] = useState('all');
   const [expandedHelpArticle, setExpandedHelpArticle] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
 
   const loadTicketList = useCallback(async () => {
     if (isGuest) {
@@ -206,6 +226,7 @@ export default function SupportCenterScreen({ navigation, route }) {
   }, [isGuest, selectedTicket?._id, working]));
 
   const categories = useMemo(() => CATEGORY_KEYS[audience], [audience]);
+  const ticketSubmitDisabled = isGuest || working || subject.trim().length < 4 || description.trim().length < 10 || loading || (audience === 'professional' && !companyId);
   const visibleHelpArticles = useMemo(() => {
     const normalize = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const query = normalize(helpSearch).trim();
@@ -314,8 +335,40 @@ export default function SupportCenterScreen({ navigation, route }) {
 
   const openAttachment = async (message, file) => {
     try {
-      const result = await getSupportTicketAttachmentDownload(selectedTicket._id, message._id, file._id);
-      if (result?.url) await Linking.openURL(result.url);
+      const path = `/support/tickets/${encodeURIComponent(selectedTicket._id)}/messages/${encodeURIComponent(message._id)}/attachments/${encodeURIComponent(file._id)}/download`;
+      const filename = String(file.name || `piece-jointe.${file.format || 'bin'}`).replace(/[\\/:*?"<>|\r\n]/g, '_');
+
+      if (Platform.OS === 'web') {
+        const result = await getSupportTicketAttachmentDownload(selectedTicket._id, message._id, file._id);
+        const objectUrl = URL.createObjectURL(result.data);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+        return;
+      }
+
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error(copy.loadError);
+      const baseDirectory = FileSystem.cacheDirectory || FileSystem.documentDirectory;
+      if (!baseDirectory) throw new Error(copy.loadError);
+      const destination = `${baseDirectory}support-${Date.now()}-${filename}`;
+      const result = await FileSystem.downloadAsync(`${API_URL.replace(/\/$/, '')}${path}`, destination, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (result.status < 200 || result.status >= 300) {
+        await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+        throw new Error(copy.loadError);
+      }
+
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(result.uri, { dialogTitle: filename, mimeType: file.mimeType });
+      } else {
+        await Linking.openURL(result.uri);
+      }
     } catch (downloadError) {
       setError(downloadError?.response?.data?.error || downloadError?.message || copy.loadError);
     }
@@ -370,10 +423,8 @@ export default function SupportCenterScreen({ navigation, route }) {
   const helpLanding = (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.helpContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       <View style={styles.helpIntro}>
-        <Text style={styles.helpEyebrow}>{activeLanguage === 'fr' ? 'ASSISTANCE GOON' : 'GOON SUPPORT'}</Text>
         <Text style={styles.helpWelcome}>{copy.welcome}</Text>
-        <Text style={styles.helpIntroText}>{copy.intro}</Text>
-        <View style={styles.helpSearchBox}>
+        <View style={[styles.helpSearchBox, searchFocused && styles.helpSearchBoxFocused]}>
           <Search size={19} color={COLORS.muted} />
           <TextInput
             style={styles.helpSearchInput}
@@ -384,35 +435,54 @@ export default function SupportCenterScreen({ navigation, route }) {
             accessibilityLabel={copy.searchPlaceholder}
             returnKeyType="search"
             clearButtonMode="never"
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
           />
           {helpSearch ? (
-            <Pressable onPress={() => { setHelpSearch(''); setExpandedHelpArticle(''); }} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Effacer la recherche' : 'Clear search'}>
+            <Pressable style={styles.helpSearchClear} onPress={() => { setHelpSearch(''); setExpandedHelpArticle(''); }} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Effacer la recherche' : 'Clear search'}>
               <X size={17} color={COLORS.muted} />
             </Pressable>
           ) : null}
         </View>
       </View>
 
+      <View style={styles.helpQuickActions}>
+        <Pressable style={styles.helpContactAction} onPress={() => openSupportView('new-ticket')} accessibilityRole="button" accessibilityLabel={copy.contactAction}>
+          <MessageCircle size={20} color={COLORS.onAccent} />
+          <Text style={styles.helpContactActionText}>{copy.contactAction}</Text>
+        </Pressable>
+        <Pressable style={styles.helpTicketsAction} onPress={() => openSupportView('tickets')} accessibilityRole="button" accessibilityLabel={copy.ticketsAction}>
+          <ClipboardList size={20} color={COLORS.accentText} />
+          <Text style={styles.helpTicketsActionText}>{copy.ticketsAction}</Text>
+        </Pressable>
+      </View>
+
       <View style={styles.helpSection}>
-        <Text style={styles.helpSectionTitle}>{copy.topics}</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.helpTopicRow}>
-          {HELP_TOPICS.map((topic) => {
+        <View style={styles.sectionHeading}>
+          <Text style={styles.helpSectionTitle}>{copy.topics}</Text>
+          <Pressable style={styles.helpAllTopics} onPress={() => { setActiveHelpTopic('all'); setExpandedHelpArticle(''); }} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Toutes les rubriques' : 'All topics'} accessibilityState={{ selected: activeHelpTopic === 'all' }}>
+            <Text style={[styles.helpAllTopicsText, activeHelpTopic === 'all' && styles.helpAllTopicsTextActive]}>{activeLanguage === 'fr' ? 'Tout' : 'All'}</Text>
+          </Pressable>
+        </View>
+        <View style={styles.helpTopicGrid}>
+          {HELP_TOPICS.filter((topic) => topic.key !== 'all').map((topic) => {
             const TopicIcon = topic.icon;
             const selected = activeHelpTopic === topic.key;
             return (
               <Pressable
                 key={topic.key}
                 style={[styles.helpTopicChip, selected && styles.helpTopicChipActive]}
-                onPress={() => setActiveHelpTopic(topic.key)}
+                onPress={() => { setActiveHelpTopic(topic.key); setExpandedHelpArticle(''); }}
                 accessibilityRole="button"
+                accessibilityLabel={activeLanguage === 'fr' ? topic.fr : topic.en}
                 accessibilityState={{ selected }}
               >
-                <TopicIcon size={15} color={selected ? '#FFFFFF' : COLORS.accent} />
-                <Text style={[styles.helpTopicText, selected && styles.helpTopicTextActive]}>{activeLanguage === 'fr' ? topic.fr : topic.en}</Text>
+                <TopicIcon size={20} color={COLORS.accentText} />
+                <Text style={[styles.helpTopicText, selected && styles.helpTopicTextActive]} numberOfLines={2}>{activeLanguage === 'fr' ? topic.fr : topic.en}</Text>
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
       </View>
 
       <View style={styles.helpSection}>
@@ -425,6 +495,7 @@ export default function SupportCenterScreen({ navigation, route }) {
             {visibleHelpArticles.map((article, index) => {
               const articleCopy = article[activeLanguage === 'fr' ? 'fr' : 'en'];
               const articleTopic = HELP_TOPICS.find((topic) => topic.key === article.topic);
+              const ArticleIcon = articleTopic?.icon || LifeBuoy;
               const expanded = expandedHelpArticle === article.id;
               return (
                 <View key={article.id} style={[styles.helpArticle, index === visibleHelpArticles.length - 1 && styles.helpArticleLast]}>
@@ -432,35 +503,28 @@ export default function SupportCenterScreen({ navigation, route }) {
                     style={styles.helpArticleTrigger}
                     onPress={() => setExpandedHelpArticle(expanded ? '' : article.id)}
                     accessibilityRole="button"
+                    accessibilityLabel={articleCopy.title}
                     accessibilityState={{ expanded }}
                   >
+                    <View style={styles.helpArticleIcon}><ArticleIcon size={18} color={COLORS.accentText} /></View>
                     <View style={styles.helpArticleCopy}>
-                      <Text style={styles.helpArticleTopic}>{activeLanguage === 'fr' ? articleTopic?.fr : articleTopic?.en}</Text>
+                      {activeHelpTopic === 'all' && <Text style={styles.helpArticleTopic}>{activeLanguage === 'fr' ? articleTopic?.fr : articleTopic?.en}</Text>}
                       <Text style={styles.helpArticleTitle}>{articleCopy.title}</Text>
                     </View>
-                    {expanded ? <ChevronDown size={18} color={COLORS.accent} /> : <ChevronRight size={18} color={COLORS.muted} />}
+                    {expanded ? <Minus size={18} color={COLORS.accentText} /> : <Plus size={18} color={COLORS.muted} />}
                   </Pressable>
                   {expanded ? <Text style={styles.helpArticleAnswer}>{articleCopy.body}</Text> : null}
                 </View>
               );
             })}
           </View>
-        ) : <Text style={styles.helpNoResults}>{copy.noResults}</Text>}
-      </View>
-
-      <View style={styles.helpContactSection}>
-        <Text style={styles.helpContactHeading}>{copy.contactTitle}</Text>
-        <Text style={styles.helpContactDetail}>{copy.contactDetail}</Text>
-        <Pressable style={styles.helpContactAction} onPress={() => openSupportView('new-ticket')} accessibilityRole="button">
-          <MessageCircle size={18} color="#FFFFFF" />
-          <Text style={styles.helpContactActionText}>{copy.contactAction}</Text>
-          <ChevronRight size={18} color="#FFFFFF" />
-        </Pressable>
-        <Pressable style={styles.helpTicketsAction} onPress={() => openSupportView('tickets')} accessibilityRole="button">
-          <ClipboardList size={17} color={COLORS.accent} />
-          <Text style={styles.helpTicketsActionText}>{copy.ticketsAction}</Text>
-          <ChevronRight size={17} color={COLORS.muted} />
-        </Pressable>
+        ) : <View style={styles.helpEmptyState}>
+          <SearchX size={26} color={COLORS.muted} />
+          <Text style={styles.helpNoResults}>{copy.noResults}</Text>
+          <Pressable style={styles.helpResetSearch} onPress={() => { setHelpSearch(''); setActiveHelpTopic('all'); setExpandedHelpArticle(''); }} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Réinitialiser la recherche' : 'Reset search'}>
+            <Text style={styles.helpAllTopicsTextActive}>{activeLanguage === 'fr' ? 'Réinitialiser' : 'Reset search'}</Text>
+          </Pressable>
+        </View>}
       </View>
     </ScrollView>
   );
@@ -470,18 +534,18 @@ export default function SupportCenterScreen({ navigation, route }) {
       <Pressable onPress={handleBack} style={styles.backButton} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Retour' : 'Back'}>
         <ArrowLeft size={20} color={COLORS.ink} />
       </Pressable>
-      <View style={styles.headerIcon}><LifeBuoy size={20} color={COLORS.accent} /></View>
       <View style={styles.headerCopy}>
         <Text style={styles.title}>{copy.title}</Text>
         <Text style={styles.subtitle}>{copy.subtitle}</Text>
       </View>
+      <LifeBuoy size={24} color={COLORS.accentText} />
     </View>
   );
 
   const attachmentControl = (
     <View style={styles.attachmentRow}>
       <Pressable style={styles.attachmentButton} onPress={chooseAttachment} accessibilityRole="button">
-        <Paperclip size={16} color={COLORS.accent} />
+        <Paperclip size={16} color={COLORS.accentText} />
         <Text style={styles.attachmentButtonText}>{copy.attachment}</Text>
       </Pressable>
       {attachment ? (
@@ -494,6 +558,7 @@ export default function SupportCenterScreen({ navigation, route }) {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       {ticketHeader}
       {selectedTicket ? (
         <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -507,7 +572,7 @@ export default function SupportCenterScreen({ navigation, route }) {
               {message.body ? <Text style={styles.messageBody}>{message.body}</Text> : null}
               {(message.attachments || []).map((file) => (
                 <Pressable key={String(file._id)} style={styles.fileButton} onPress={() => openAttachment(message, file)}>
-                  <Paperclip size={14} color={COLORS.accent} /><Text style={styles.fileButtonText}>{file.name} · {copy.openAttachment}</Text>
+                  <Paperclip size={14} color={COLORS.accentText} /><Text style={styles.fileButtonText}>{file.name} · {copy.openAttachment}</Text>
                 </Pressable>
               ))}
               <Text style={styles.messageDate}>{new Date(message.createdAt).toLocaleString(activeLanguage === 'fr' ? 'fr-FR' : 'en-US')}</Text>
@@ -518,7 +583,7 @@ export default function SupportCenterScreen({ navigation, route }) {
               <TextInput style={styles.textArea} value={reply} onChangeText={setReply} placeholder={copy.reply} multiline maxLength={5000} />
               {attachmentControl}
               <Pressable style={[styles.primaryButton, (!reply.trim() || working) && styles.disabledButton]} onPress={submitReply} disabled={!reply.trim() || working}>
-                {working ? <ActivityIndicator color="#FFFFFF" /> : <><Send size={16} color="#FFFFFF" /><Text style={styles.primaryButtonText}>{copy.replyAction}</Text></>}
+                {working ? <ActivityIndicator color={COLORS.onAccent} /> : <><Send size={16} color={COLORS.onAccent} /><Text style={styles.primaryButtonText}>{copy.replyAction}</Text></>}
               </Pressable>
             </View>
           ) : null}
@@ -557,8 +622,8 @@ export default function SupportCenterScreen({ navigation, route }) {
               <TextInput style={styles.input} value={reference} onChangeText={setReference} placeholder={copy.reference} maxLength={128} />
             ) : null}
             {attachmentControl}
-            <Pressable style={[styles.primaryButton, (working || subject.trim().length < 4 || description.trim().length < 10 || loading) && styles.disabledButton]} onPress={submitTicket} disabled={working || subject.trim().length < 4 || description.trim().length < 10 || loading}>
-              {working ? <ActivityIndicator color="#FFFFFF" /> : <><Send size={16} color="#FFFFFF" /><Text style={styles.primaryButtonText}>{copy.send}</Text></>}
+            <Pressable style={[styles.primaryButton, ticketSubmitDisabled && styles.disabledButton]} onPress={submitTicket} disabled={ticketSubmitDisabled} accessibilityRole="button" accessibilityLabel={copy.send}>
+              {working ? <ActivityIndicator color={COLORS.onAccent} /> : <><Send size={16} color={COLORS.onAccent} /><Text style={styles.primaryButtonText}>{copy.send}</Text></>}
             </Pressable>
           </View>
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -568,67 +633,77 @@ export default function SupportCenterScreen({ navigation, route }) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (COLORS) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.background },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  backButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1EFF3' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: GOON_DESIGN_TOKENS.spacing.sm, paddingHorizontal: GOON_DESIGN_TOKENS.spacing.md, paddingVertical: GOON_DESIGN_TOKENS.spacing.sm, backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  backButton: { width: 44, height: 44, borderRadius: GOON_DESIGN_TOKENS.radius.control, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.surfaceRaised },
   headerIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.accentSoft },
   headerCopy: { flex: 1 },
-  title: { color: COLORS.ink, fontSize: 19, fontWeight: '800' },
+  title: { color: COLORS.ink, fontSize: GOON_DESIGN_TOKENS.type.subtitle, fontWeight: '800' },
   subtitle: { color: COLORS.muted, fontSize: 12, marginTop: 2 },
   scroll: { flex: 1 },
   content: { padding: 16, gap: 16, maxWidth: 820, width: '100%', alignSelf: 'center' },
-  helpContent: { padding: 16, paddingBottom: 32, gap: 22, maxWidth: 820, width: '100%', alignSelf: 'center' },
-  helpIntro: { gap: 8 },
+  helpContent: { paddingHorizontal: GOON_DESIGN_TOKENS.spacing.md, paddingTop: GOON_DESIGN_TOKENS.spacing.lg, paddingBottom: GOON_DESIGN_TOKENS.spacing.xl, gap: GOON_DESIGN_TOKENS.spacing.lg, maxWidth: 720, width: '100%', alignSelf: 'center' },
+  helpIntro: { gap: GOON_DESIGN_TOKENS.spacing.md },
   helpEyebrow: { color: COLORS.accent, fontSize: 11, fontWeight: '900' },
-  helpWelcome: { color: COLORS.ink, fontSize: 24, lineHeight: 30, fontWeight: '900' },
+  helpWelcome: { color: COLORS.ink, fontSize: GOON_DESIGN_TOKENS.type.section, lineHeight: 28, fontWeight: '800' },
   helpIntroText: { color: COLORS.muted, fontSize: 14, lineHeight: 20 },
-  helpSearchBox: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, marginTop: 8, borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, backgroundColor: COLORS.surface },
-  helpSearchInput: { flex: 1, minWidth: 0, color: COLORS.ink, fontSize: 14, paddingVertical: 10 },
+  helpSearchBox: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, backgroundColor: COLORS.surface },
+  helpSearchBoxFocused: { borderColor: COLORS.accent },
+  helpSearchClear: { width: 36, height: 44, justifyContent: 'center', alignItems: 'center' },
+  helpSearchInput: { flex: 1, minWidth: 0, color: COLORS.ink, fontSize: GOON_DESIGN_TOKENS.type.body, paddingVertical: GOON_DESIGN_TOKENS.spacing.sm },
   helpSection: { gap: 11 },
-  helpSectionTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '900' },
+  helpSectionTitle: { color: COLORS.ink, fontSize: GOON_DESIGN_TOKENS.type.subtitle, fontWeight: '800' },
   helpResultCount: { color: COLORS.muted, fontSize: 12, fontWeight: '700' },
   helpTopicRow: { gap: 8, paddingVertical: 2 },
-  helpTopicChip: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, borderWidth: 1, borderColor: COLORS.border, borderRadius: 20, backgroundColor: COLORS.surface },
-  helpTopicChipActive: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
-  helpTopicText: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
-  helpTopicTextActive: { color: '#FFFFFF' },
-  helpArticleList: { overflow: 'hidden', borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, backgroundColor: COLORS.surface },
+  helpTopicGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  helpAllTopics: { minHeight: 36, paddingHorizontal: 4, justifyContent: 'center' },
+  helpAllTopicsText: { color: COLORS.muted, fontSize: 12, fontWeight: '700' },
+  helpAllTopicsTextActive: { color: COLORS.accentText, fontSize: GOON_DESIGN_TOKENS.type.caption, fontWeight: '700' },
+  helpTopicChip: { flexBasis: '30%', flexGrow: 1, minHeight: 72, alignItems: 'center', justifyContent: 'center', gap: GOON_DESIGN_TOKENS.spacing.xs, paddingHorizontal: GOON_DESIGN_TOKENS.spacing.xs, paddingVertical: GOON_DESIGN_TOKENS.spacing.sm, borderWidth: 1, borderColor: COLORS.border, borderRadius: GOON_DESIGN_TOKENS.radius.control, backgroundColor: COLORS.surface },
+  helpTopicChipActive: { backgroundColor: COLORS.accentSoft, borderColor: COLORS.accent },
+  helpTopicText: { color: COLORS.inkSoft, fontSize: 12, lineHeight: 16, fontWeight: '600', textAlign: 'center' },
+  helpTopicTextActive: { color: COLORS.accentText, fontWeight: '700' },
+  helpArticleList: { borderTopWidth: 1, borderTopColor: COLORS.border, backgroundColor: COLORS.surface },
   helpArticle: { borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  helpArticleLast: { borderBottomWidth: 0 },
-  helpArticleTrigger: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11 },
+  helpArticleLast: { borderBottomWidth: 1 },
+  helpArticleTrigger: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 2, paddingVertical: 14 },
+  helpArticleIcon: { width: 36, height: 36, borderRadius: GOON_DESIGN_TOKENS.radius.control, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.accentSoft },
   helpArticleCopy: { flex: 1, gap: 3 },
-  helpArticleTopic: { color: COLORS.accent, fontSize: 10, fontWeight: '800' },
-  helpArticleTitle: { color: COLORS.ink, fontSize: 14, lineHeight: 19, fontWeight: '700' },
-  helpArticleAnswer: { color: COLORS.inkSoft, fontSize: 13, lineHeight: 20, paddingHorizontal: 14, paddingBottom: 14 },
+  helpArticleTopic: { color: COLORS.muted, fontSize: 10, fontWeight: '600' },
+  helpArticleTitle: { color: COLORS.ink, fontSize: GOON_DESIGN_TOKENS.type.body, lineHeight: 21, fontWeight: '700' },
+  helpArticleAnswer: { color: COLORS.inkSoft, fontSize: GOON_DESIGN_TOKENS.type.body, lineHeight: 24, paddingLeft: GOON_DESIGN_TOKENS.spacing.xxl, paddingRight: GOON_DESIGN_TOKENS.spacing.md, paddingBottom: GOON_DESIGN_TOKENS.spacing.lg },
+  helpEmptyState: { alignItems: 'center', paddingVertical: 24, gap: 12 },
+  helpResetSearch: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
   helpNoResults: { color: COLORS.muted, fontSize: 13, lineHeight: 20, paddingVertical: 16 },
   helpContactSection: { gap: 8, padding: 14, borderRadius: 12, backgroundColor: COLORS.accentSoft },
   helpContactHeading: { color: COLORS.ink, fontSize: 15, fontWeight: '900' },
   helpContactDetail: { color: COLORS.muted, fontSize: 12, lineHeight: 18 },
-  helpContactAction: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 12, marginTop: 4, borderRadius: 8, backgroundColor: COLORS.accent },
-  helpContactActionText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', flex: 1 },
-  helpTicketsAction: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 2 },
-  helpTicketsActionText: { flex: 1, color: COLORS.accent, fontSize: 13, fontWeight: '800' },
+  helpQuickActions: { flexDirection: 'row', gap: GOON_DESIGN_TOKENS.spacing.sm },
+  helpContactAction: { flex: 1, minWidth: 0, minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 8, backgroundColor: COLORS.accent },
+  helpContactActionText: { color: COLORS.onAccent, fontSize: GOON_DESIGN_TOKENS.type.body, lineHeight: 20, fontWeight: '700', flex: 1 },
+  helpTicketsAction: { flex: 1, minWidth: 0, minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
+  helpTicketsActionText: { flex: 1, color: COLORS.ink, fontSize: GOON_DESIGN_TOKENS.type.body, lineHeight: 20, fontWeight: '700' },
   formSection: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, padding: 16, gap: 10 },
   sectionTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '800' },
   categoryRow: { gap: 8, paddingVertical: 2 },
-  categoryChip: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#FFFFFF' },
+  categoryChip: { borderWidth: 1, borderColor: COLORS.border, borderRadius: GOON_DESIGN_TOKENS.radius.control, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: COLORS.surface },
   categoryChipActive: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
   categoryText: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
-  categoryTextActive: { color: '#FFFFFF' },
-  input: { minHeight: 44, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, backgroundColor: '#FFFFFF', color: COLORS.ink, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
+  categoryTextActive: { color: COLORS.onAccent },
+  input: { minHeight: 44, borderWidth: 1, borderColor: COLORS.border, borderRadius: GOON_DESIGN_TOKENS.radius.control, backgroundColor: COLORS.surface, color: COLORS.ink, paddingHorizontal: 12, paddingVertical: 10, fontSize: GOON_DESIGN_TOKENS.type.body },
   textArea: { minHeight: 104, textAlignVertical: 'top' },
   attachmentRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   attachmentButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8 },
-  attachmentButtonText: { color: COLORS.accent, fontSize: 12, fontWeight: '700' },
+  attachmentButtonText: { color: COLORS.accentText, fontSize: 12, fontWeight: '700' },
   attachmentName: { flex: 1, minWidth: 120 },
   attachmentNameText: { color: COLORS.muted, fontSize: 12 },
   primaryButton: { minHeight: 44, borderRadius: 8, backgroundColor: COLORS.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  primaryButtonText: { color: COLORS.onAccent, fontSize: GOON_DESIGN_TOKENS.type.body, fontWeight: '800' },
   disabledButton: { opacity: 0.45 },
   listSection: { gap: 10 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  refreshText: { color: COLORS.accent, fontSize: 12, fontWeight: '700' },
+  refreshText: { color: COLORS.accentText, fontSize: 12, fontWeight: '700' },
   loader: { padding: 20 },
   emptyText: { color: COLORS.muted, fontSize: 13, paddingVertical: 16 },
   ticketRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8 },
@@ -639,12 +714,12 @@ const styles = StyleSheet.create({
   ticketHeading: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, padding: 14, gap: 5 },
   ticketSubject: { color: COLORS.ink, fontSize: 18, fontWeight: '800' },
   messageBubble: { alignSelf: 'flex-start', maxWidth: '90%', backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, padding: 12, gap: 7 },
-  supportBubble: { alignSelf: 'flex-end', backgroundColor: COLORS.accentSoft, borderColor: '#B9D9CB' },
-  messageAuthor: { color: COLORS.accent, fontSize: 11, fontWeight: '800' },
+  supportBubble: { alignSelf: 'flex-end', backgroundColor: COLORS.accentSoft, borderColor: COLORS.border },
+  messageAuthor: { color: COLORS.accentText, fontSize: 12, fontWeight: '800' },
   messageBody: { color: COLORS.ink, fontSize: 14, lineHeight: 20 },
   messageDate: { alignSelf: 'flex-end', color: COLORS.muted, fontSize: 10 },
   fileButton: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6 },
-  fileButtonText: { color: COLORS.accent, fontSize: 12, fontWeight: '700' },
+  fileButtonText: { color: COLORS.accentText, fontSize: 12, fontWeight: '700' },
   replyBox: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, padding: 12, gap: 10 },
   messageState: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
   messageStateText: { color: COLORS.ink, fontSize: 15, textAlign: 'center' },

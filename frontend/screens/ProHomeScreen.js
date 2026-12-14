@@ -26,11 +26,12 @@ import { VideoView, useVideoPlayer } from 'expo-video';
 import { Swipeable } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
-import { Trash2 } from 'lucide-react-native';
+import { ArrowUpRight, BellOff, Building2, CalendarDays, CheckCheck, CheckCircle2, ChevronRight, Gift, Globe, KeyRound, LifeBuoy, LogOut, MessageCircle, Pencil, Plus, ShoppingBag, Trash2, UserRound, X, XCircle } from 'lucide-react-native';
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useNotifications } from '../context/NotificationContext';
 import { API_URL } from '../env';
+import { APP_TRANSITION_DURATION_MS } from '../constants/animationDurations';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createBanner,
@@ -50,16 +51,30 @@ import {
 import { resolveAvatarUri } from '../utils/profileUtils';
 import { getCategoryLabel } from '../utils/categoryLabels';
 import { useBusinessTypes } from '../hooks/useBusinessTypes';
-import { localizeNotificationContent, localizeNotificationTag } from '../utils/notificationI18n';
+import { detectNotificationLanguage, localizeNotificationContent, localizeNotificationTag } from '../utils/notificationI18n';
 import { useSmartRefresh } from '../hooks/useSmartRefresh';
 import AuthPromptModal from '../components/AuthPromptModal';
+import BannerDetailsContent from '../components/BannerDetailsContent';
+import BannerScrim from '../components/BannerScrim';
+import {
+  downloadBannerMedia, getCachedBannerMediaUri, loadBannerMediaMap,
+  readBannerListCache, saveBannerListCache, subscribeBannerMedia, videoPosterUrl,
+} from '../utils/bannerMediaCache';
+import BannerStoryViewer from '../components/BannerStoryViewer';
+import ScreenStatusBar from '../components/ScreenStatusBar';
 
 
 
 const { width } = Dimensions.get('window');
-const BANNER_CARD_WIDTH = width - 48;
+// Apple style: the card sits in the middle and both neighbours show on the sides.
 const BANNER_GAP = 12;
+const BANNER_PEEK = 20;
+const BANNER_SIDE_PADDING = BANNER_PEEK + BANNER_GAP;
+const BANNER_CARD_WIDTH = width - BANNER_SIDE_PADDING * 2;
 const BANNER_SNAP_INTERVAL = BANNER_CARD_WIDTH + BANNER_GAP;
+// Same proportions as an App Store card from the Today tab.
+const BANNER_CARD_HEIGHT = Math.round(BANNER_CARD_WIDTH * 0.64);
+const GOON_LOGO_ICON = require('../assets/icon.png');
 const BANNER_AUTO_SCROLL_MS = 3800;
 
 // ─── Palette (reprend les couleurs de l'app) ──────────────────────────────────
@@ -198,7 +213,7 @@ const getLocalizedValue = (valuesByLanguage, language) => {
 const FEATURED_COLORS = ['#E8402A', C.purple, '#2ECC71', C.blue, '#F39C12', '#14B8A6', '#E11D48'];
 const FEATURED_COMPANIES_CACHE_KEY = '@goon:featured-companies-cache';
 const APP_MODE_STORAGE_KEY = '@goon:app-mode';
-const MODE_SWITCH_GIF_DURATION_MS = 4400;
+const MODE_SWITCH_GIF_DURATION_MS = APP_TRANSITION_DURATION_MS;
 const INLINE_BANNER_VIDEO_ENABLED = true;
 
 
@@ -313,6 +328,11 @@ function BannerVideo({
 
   useEffect(() => {
     if (!uri) return;
+    const subscription = player.addListener('statusChange', ({ status }) => {
+      if (status === 'readyToPlay' && autoPlay && isActive) {
+        safePlayerCall(() => player.play());
+      }
+    });
     safePlayerCall(() => {
       player.loop = looping;
       player.muted = muted;
@@ -328,6 +348,7 @@ function BannerVideo({
     } else {
       safePlayerCall(() => player.pause());
     }
+    return () => subscription.remove();
   }, [player, uri, looping, muted, autoPlay, startAtBeginning, isActive, safePlayerCall]);
 
   useEffect(() => {
@@ -344,6 +365,7 @@ function BannerVideo({
       style={style}
       contentFit={contentFit}
       nativeControls={nativeControls}
+      playsInline
       pointerEvents={pointerEvents}
     />
   );
@@ -409,29 +431,65 @@ function BannerCard({
   }, [shimmerX]);
 
   const bannerBgColor = String(item?.bg?.[0] || '#2D1B69');
-  const mediaUrl = resolveAvatarUri(String(item?.mediaUrl || '').trim(), API_URL);
-  const hasSafeMediaUrl = isSafeHttpUrl(mediaUrl);
-  const showImage = item?.mediaType === 'image' && hasSafeMediaUrl;
+  const displayOptions = item?.displayOptions || {};
+  const showTitle = displayOptions.title !== false;
+  const showSubtitle = displayOptions.subtitle !== false && !!String(item?.subtitle || '').trim();
+  const showPrice = displayOptions.price !== false && !!String(item?.price || '').trim();
+  const showButton = displayOptions.button !== false;
+  const rawMediaUrl = String(item?.mediaUrl || '').trim();
+  const cachedMediaUri = getCachedBannerMediaUri(rawMediaUrl);
+  const mediaUrl = cachedMediaUri || resolveAvatarUri(rawMediaUrl, API_URL);
+  const hasSafeMediaUrl = isSafeHttpUrl(mediaUrl) || /^file:\/\//i.test(mediaUrl);
+  const showImage = displayOptions.media !== false && item?.mediaType === 'image' && hasSafeMediaUrl;
   const showVideo =
+    displayOptions.media !== false &&
     INLINE_BANNER_VIDEO_ENABLED &&
     videosEnabled &&
     item?.mediaType === 'video' &&
     hasSafeMediaUrl;
+  // With an image, the poster carries its own text: nothing is drawn on top of it.
+  const hasMedia = showImage || showVideo;
+  // A still frame keeps the card visible while the video loads, and for neighbours.
+  const posterUrl = showVideo ? videoPosterUrl(rawMediaUrl) : '';
+  const bannerLogo = resolveAvatarUri(String(item?.logo || item?.ownerId?.logo || item?.ownerId?.avatar || '').trim(), API_URL);
+  const hasBannerLogo = /^(https?|file):\/\//i.test(bannerLogo);
+
+  const entrance = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(entrance, {
+      toValue: 1,
+      duration: 380,
+      delay: Math.min(index, 4) * 70,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [entrance, index]);
 
   return (
     <Animated.View
       style={{
-        transform: [{ scale: cardScale }, { translateY: cardTranslateY }],
-        opacity: cardOpacity,
+        transform: [
+          { translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
+          { scale: cardScale },
+          { translateY: cardTranslateY },
+        ],
+        opacity: Animated.multiply(cardOpacity, entrance),
       }}
     >
       <View style={[styles.banner, { backgroundColor: bannerBgColor }]}> 
+      {hasMedia ? (
+        <View pointerEvents="none" style={styles.bannerFallback}>
+          <Image source={GOON_LOGO_ICON} style={styles.bannerFallbackLogo} resizeMode="contain" />
+        </View>
+      ) : null}
       {showImage ? (
         <ImageBackground source={{ uri: mediaUrl }} style={styles.bannerMediaBg} imageStyle={styles.bannerMediaImage}>
-          <View style={styles.bannerMediaOverlay} />
         </ImageBackground>
       ) : showVideo ? (
         <View style={styles.bannerMediaVideoWrap}>
+          {posterUrl ? (
+            <Image source={{ uri: posterUrl }} style={styles.bannerMediaBg} resizeMode="cover" />
+          ) : null}
           <BannerVideo
             uri={mediaUrl}
             style={styles.bannerMediaVideoBg}
@@ -442,7 +500,6 @@ function BannerCard({
             isActive={showVideo}
             nativeControls={false}
           />
-          <View style={styles.bannerMediaOverlay} />
         </View>
       ) : null}
       <Animated.View
@@ -457,50 +514,94 @@ function BannerCard({
           },
         ]}
       />
+      {hasMedia ? (
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onPressView}
+          accessibilityRole="button"
+          accessibilityLabel={`${ctaLabel} : ${item.title}`}
+        />
+      ) : null}
+      {hasMedia ? <BannerScrim height={150} id={`banner-${item?._id || index}`} /> : null}
+      {canManage ? (
+        <View style={styles.bannerOwnerActions} pointerEvents="box-none">
+          <Pressable
+            style={({ pressed }) => [styles.bannerOwnerBtn, pressed && styles.bannerOwnerBtnPressed]}
+            onPress={onPressEdit}
+            accessibilityRole="button"
+            accessibilityLabel={editLabel}
+            hitSlop={6}
+          >
+            <Pencil size={14} color="#FFFFFF" strokeWidth={2.4} />
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.bannerOwnerBtn, styles.bannerOwnerBtnDanger, pressed && styles.bannerOwnerBtnPressed]}
+            onPress={onPressDelete}
+            accessibilityRole="button"
+            accessibilityLabel={deleteLabel}
+            hitSlop={6}
+          >
+            <Trash2 size={14} color="#FFE1E1" strokeWidth={2.4} />
+          </Pressable>
+        </View>
+      ) : null}
+      {hasMedia ? (
+        <View style={styles.bannerFooter} pointerEvents="box-none">
+          <View style={styles.bannerFooterCopy} pointerEvents="none">
+            <View style={styles.bannerIcon}>
+              {hasBannerLogo
+                ? <Image source={{ uri: bannerLogo }} style={styles.bannerIconImage} resizeMode="cover" />
+                : <Image source={GOON_LOGO_ICON} style={styles.bannerIconImage} resizeMode="cover" />}
+            </View>
+            <View style={styles.bannerFooterText}>
+              {showTitle ? <Text style={styles.bannerFooterTitle} numberOfLines={1} ellipsizeMode="tail">{item.title}</Text> : null}
+              {showSubtitle ? <Text style={styles.bannerFooterSubtitle} numberOfLines={1} ellipsizeMode="tail">{item.subtitle}</Text> : null}
+              {canManage && typeof item?.viewCount === 'number' ? (
+                <Text style={styles.bannerFooterNote} numberOfLines={1}>{item.viewCount} {viewsLabel}</Text>
+              ) : null}
+            </View>
+          </View>
+          {showButton ? (
+            <Pressable
+              style={({ pressed }) => [styles.bannerFooterCta, pressed && styles.bannerFooterCtaPressed]}
+              onPress={onPressView}
+              accessibilityRole="button"
+            >
+              <Text style={styles.bannerFooterCtaText} numberOfLines={1}>{ctaLabel}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {!hasMedia ? (
       <Animated.View
         style={[
           styles.bannerContent,
           { transform: [{ translateX: contentParallax }] },
         ]}
       >
-        {canManage ? (
-          <View style={styles.bannerTopRow}>
-            <View style={styles.bannerOwnerActions}>
-              <TouchableOpacity style={styles.bannerOwnerBtn} onPress={onPressEdit} activeOpacity={0.86}>
-                <Text style={styles.bannerOwnerBtnText}>{editLabel}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.bannerOwnerBtn, styles.bannerOwnerBtnDanger]}
-                onPress={onPressDelete}
-                activeOpacity={0.86}
-              >
-                <Text style={[styles.bannerOwnerBtnText, styles.bannerOwnerBtnTextDanger]}>{deleteLabel}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
-        <View style={styles.bannerTextBlock}>
-          <Text style={styles.bannerTitle} numberOfLines={2} ellipsizeMode="tail">
+        {(showTitle || showSubtitle || (canManage && typeof item?.viewCount === 'number')) && <View style={styles.bannerTextBlock}>
+          {showTitle && <Text style={styles.bannerTitle} numberOfLines={2} ellipsizeMode="tail">
             {item.title}
-          </Text>
-          {!!String(item?.subtitle || '').trim() && (
+          </Text>}
+          {showSubtitle && (
             <Text style={styles.bannerSubtitle} numberOfLines={1} ellipsizeMode="tail">
               {item.subtitle}
             </Text>
           )}
           {canManage && typeof item?.viewCount === 'number' ? <Text style={styles.bannerViews}>{item.viewCount} {viewsLabel}</Text> : null}
-        </View>
-        {!!String(item?.price || '').trim() && (
+        </View>}
+        {showPrice && (
           <View style={styles.bannerPriceBadge}>
             <Text style={styles.bannerPrice}>{item.price}</Text>
           </View>
         )}
-        <View style={styles.bannerBottomRow}>
+        {showButton && <View style={styles.bannerBottomRow}>
           <TouchableOpacity style={styles.bannerViewBtn} onPress={onPressView} activeOpacity={0.86}>
             <Text style={styles.bannerViewBtnText}>{ctaLabel}</Text>
           </TouchableOpacity>
-        </View>
+        </View>}
       </Animated.View>
+      ) : null}
       </View>
     </Animated.View>
   );
@@ -528,6 +629,9 @@ const PUSH_WARNING_TEXT = {
     configIncomplete:
       'La configuration des notifications push est incomplète. Ouvrez le laboratoire des notifications.',
     openLabs: 'Ouvrir le laboratoire des notifications',
+    turnOn: 'Activer les notifications',
+    syncing: 'Activation…',
+    failed: 'Impossible d’activer les notifications. Vérifiez les réglages du téléphone.',
   },
 
   en: {
@@ -537,6 +641,9 @@ const PUSH_WARNING_TEXT = {
     configIncomplete:
       'Push notification configuration is incomplete. Open Notification Labs.',
     openLabs: 'Open Notification Labs',
+    turnOn: 'Turn on notifications',
+    syncing: 'Turning on…',
+    failed: 'Could not turn on notifications. Check your phone settings.',
   },
 
   es: {
@@ -676,20 +783,37 @@ function timeAgo(dateStr) {
 function getNotificationMeta(notification) {
   const type = String(notification?.type || '').toLowerCase();
   const status = String(notification?.status || '').toLowerCase();
+  const targetType = String(notification?.targetType || '').toUpperCase();
+
+  if (type === 'order' || type === 'sales_order' || targetType === 'ORDER') {
+    return { Icon: ShoppingBag, tone: '#426A8A', key: 'order' };
+  }
 
   if (type === 'message') {
-    return { icon: '💬', tone: C.blue, key: 'message' };
+    return { Icon: MessageCircle, tone: C.blue, key: 'message' };
+  }
+
+  if (type === 'business_update' || type === 'business_created' || targetType === 'BUSINESS') {
+    return { Icon: Building2, tone: '#8B2FC9', key: 'business' };
+  }
+
+  if (type === 'rewards' || type === 'goal') {
+    return { Icon: Gift, tone: '#8B2FC9', key: 'rewards' };
+  }
+
+  if (type === 'support_reply' || targetType === 'SUPPORT') {
+    return { Icon: LifeBuoy, tone: '#0E7490', key: 'support' };
   }
 
   if (status === 'accepted') {
-    return { icon: '✅', tone: '#10B981', key: 'accepted' };
+    return { Icon: CheckCircle2, tone: '#10B981', key: 'accepted' };
   }
 
   if (status === 'rejected') {
-    return { icon: '❌', tone: '#EF4444', key: 'rejected' };
+    return { Icon: XCircle, tone: '#EF4444', key: 'rejected' };
   }
 
-  return { icon: '📅', tone: '#F59E0B', key: 'booking' };
+  return { Icon: CalendarDays, tone: '#F59E0B', key: 'booking' };
 }
 
 function isReminderLikeStatus(status) {
@@ -727,13 +851,14 @@ function dedupeReminderNotifications(list = []) {
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 export default function HomeScreen() {
   const navigation = useNavigation();
-  const { user, isGuest, logout, deleteAccount, refreshUserProfile, pushReadiness } = useUser();
+  const { user, isGuest, logout, deleteAccount, refreshUserProfile, pushReadiness, resyncPushToken, refreshPushReadiness } = useUser();
   const { t, language, activeLanguage } = useLanguage();
   const pushWarningText = PUSH_WARNING_TEXT[activeLanguage] || PUSH_WARNING_TEXT.en;
   const {
     notifications = [],
     fetchNotifications,
     markOneAsRead,
+    handleNotificationNavigation,
   } = useNotifications();
   const tr = useCallback((key, fallback) => {
     const value = t(key);
@@ -741,6 +866,23 @@ export default function HomeScreen() {
   }, [t]);
 
   const bannerCtaLabel = tr('bannerCtaLabel', 'Decouvrir');
+
+  // Ask for the phone permission and register the push token again.
+  const enablePushNotifications = useCallback(async () => {
+    if (pushSyncing) return;
+    setPushSyncing(true);
+    try {
+      const result = await resyncPushToken();
+      await refreshPushReadiness?.();
+      if (result && result.success === false) {
+        Alert.alert(pushWarningText.title, pushWarningText.failed || 'Could not turn on notifications.');
+      }
+    } catch (_) {
+      Alert.alert(pushWarningText.title, pushWarningText.failed || 'Could not turn on notifications.');
+    } finally {
+      setPushSyncing(false);
+    }
+  }, [pushSyncing, pushWarningText, refreshPushReadiness, resyncPushToken]);
   const [bannerIndex, setBannerIndex] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -755,11 +897,13 @@ export default function HomeScreen() {
   const [bannerAds, setBannerAds] = useState([]);
   const [bannerViewCounts, setBannerViewCounts] = useState(null);
   const [bannerDetails, setBannerDetails] = useState(null);
+  const [bannerStoryIndex, setBannerStoryIndex] = useState(null);
   const [bannerMediaViewer, setBannerMediaViewer] = useState(null);
   const [bannerEditorOpen, setBannerEditorOpen] = useState(false);
   const [homeRefreshing, setHomeRefreshing] = useState(false);
   const [bannerEditId, setBannerEditId] = useState(null);
   const [isSwitchingMode, setIsSwitchingMode] = useState(false);
+  const [pushSyncing, setPushSyncing] = useState(false);
   const [bannerForm, setBannerForm] = useState({
     title: '',
     subtitle: '',
@@ -780,6 +924,16 @@ export default function HomeScreen() {
   const bannerIsAnimatingRef = useRef(false);
   const bannerAutoAnimRef = useRef(null);
   const modeSwitchTimeoutRef = useRef(null);
+
+  // Read the scroll position from the animated value, not from the native event.
+  // The native event of a native-driven scroll is released before this listener runs.
+  useEffect(() => {
+    const listenerId = bannerScrollX.addListener(({ value }) => {
+      bannerCurrentOffsetRef.current = value;
+    });
+    return () => bannerScrollX.removeListener(listenerId);
+  }, [bannerScrollX]);
+
   const featuredInFlightRef = useRef(false);
   const bannersInFlightRef = useRef(false);
   const lastFeaturedLoadAtRef = useRef(0);
@@ -808,18 +962,11 @@ export default function HomeScreen() {
   }, [isGuest, user?._id]);
 
   const activeBanners = useMemo(() => {
-    if (Array.isArray(bannerAds) && bannerAds.length > 0) return bannerAds.map((banner) => {
+    return bannerAds.map((banner) => {
       const id = String(banner?._id || banner?.id || '');
       return bannerViewCounts && Object.prototype.hasOwnProperty.call(bannerViewCounts, id) ? { ...banner, viewCount: bannerViewCounts[id] } : banner;
     });
-    return DEFAULT_BANNERS.map((banner) => ({
-      id: banner.id,
-      title: getLocalizedValue(banner.titleByLanguage, language),
-      subtitle: getLocalizedValue(banner.subtitleByLanguage, language),
-      price: getLocalizedValue(banner.priceByLanguage, language),
-      bg: banner.bg,
-    }));
-  }, [bannerAds, bannerViewCounts, language]);
+  }, [bannerAds, bannerViewCounts]);
 
   useEffect(() => {
     let active = true;
@@ -843,6 +990,12 @@ export default function HomeScreen() {
       })),
     [businessTypes, activeLanguage]
   );
+
+  const [bannerMediaVersion, setBannerMediaVersion] = useState(0);
+  useEffect(() => {
+    loadBannerMediaMap();
+    return subscribeBannerMedia(() => setBannerMediaVersion((version) => version + 1));
+  }, []);
 
   const bannerMediaViewerUrl = useMemo(() => String(bannerMediaViewer?.url || '').trim(), [bannerMediaViewer?.url]);
 
@@ -925,11 +1078,16 @@ export default function HomeScreen() {
   );
 
   const handleLogout = async () => {
+    setDrawerOpen(false);
     try {
       await logout();
-      // AppNavigator switches to unauthenticated stack when auth state is cleared.
     } catch (err) {
-      console.warn('Logout error:', err.message);
+      console.warn('Logout error:', err?.message || err);
+    } finally {
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'Login' }],
+      });
     }
   };
 
@@ -1054,45 +1212,36 @@ export default function HomeScreen() {
       }
     }
 
-    const type = String(notification?.type || '').toLowerCase();
     setNotifOpen(false);
 
-    if (type === 'appointment' && notification?.appointmentId) {
-      navigation.navigate('MainTabs', {
-        screen: 'CompanyHome',
-        params: {
-          screen: 'AppointmentDetails',
+    // A message opens the Pro conversation with that person, not a generic screen.
+    const notifiedType = String(notification?.type || '').toLowerCase();
+    const notifiedTarget = String(notification?.targetType || '').toUpperCase();
+    if (notifiedType === 'message' || notifiedTarget === 'CONVERSATION') {
+      const peerId = String(
+        notification?.senderId?._id || notification?.senderId || notification?.metadata?.senderId || ''
+      ).trim();
+      const peerName = String(notification?.senderName || notification?.senderId?.name || '').trim();
+      const conversationCompanyId = String(
+        notification?.companyId?._id || notification?.companyId || defaultCompanyIdFromContext || ''
+      ).trim();
+      if (conversationCompanyId) {
+        navigation.navigate('MainTabs', {
+          screen: 'Messages',
           params: {
-            id: String(notification.appointmentId),
-            appointmentId: String(notification.appointmentId),
+            companyId: conversationCompanyId,
+            ...(peerId ? { selectedUserId: peerId } : {}),
+            ...(peerName ? { selectedUserName: peerName } : {}),
+            focusAt: Date.now(),
           },
-        },
-      });
-      return;
+        });
+        return;
+      }
     }
 
-    if (type === 'message') {
-      const companyId = String(
-        notification?.companyId?._id || notification?.companyId || ''
-      ).trim();
-      const selectedUserId = String(
-        notification?.senderId?._id || notification?.senderId || ''
-      ).trim();
-      const selectedUserName =
-        String(notification?.senderId?.name || '').trim() || undefined;
-
-      navigation.navigate('MainTabs', {
-        screen: 'Messages',
-        params: {
-          ...(companyId ? { companyId } : {}),
-          ...(selectedUserId ? { selectedUserId } : {}),
-          ...(selectedUserName ? { selectedUserName } : {}),
-        },
-      });
-      return;
-    }
-
-    navigation.navigate('MainTabs', { screen: 'Booking' });
+    // One router for every type: it opens the screen that belongs to the notification.
+    // A new order opens the sales board on that order, ready to accept.
+    await handleNotificationNavigation(notification, { source: 'center' });
   };
 
   const handleDeleteNotification = async (notificationId) => {
@@ -1186,8 +1335,18 @@ export default function HomeScreen() {
           : [];
       setBannerAds(nextBanners);
       lastBannersLoadAtRef.current = Date.now();
+      // Keep the list and its media on the phone: the rail still shows offline.
+      saveBannerListCache(nextBanners);
+      downloadBannerMedia(nextBanners);
+      // Warm the still frames so the cards at the sides show an image at once.
+      nextBanners.forEach((banner) => {
+        const poster = videoPosterUrl(String(banner?.mediaUrl || ''));
+        if (poster) Image.prefetch(poster).catch(() => {});
+      });
     } catch (err) {
       console.warn('load banners error:', err?.message || err);
+      const cachedBanners = await readBannerListCache();
+      if (cachedBanners.length) setBannerAds(cachedBanners);
     } finally {
       bannersInFlightRef.current = false;
     }
@@ -1431,6 +1590,14 @@ export default function HomeScreen() {
 
       const asset = result.assets[0];
       const isVideo = String(asset?.type || '').toLowerCase() === 'video';
+      // Business ad videos stay short: 15 s is the modern maximum (6-10 s is ideal).
+      if (isVideo && Number(asset?.duration) > 15000) {
+        Alert.alert(
+          tr('videoTooLong', 'Vidéo trop longue'),
+          tr('videoTooLongBody', 'Une publicité vidéo dure 15 secondes maximum. Choisissez une vidéo plus courte : 6 à 10 secondes est idéal.')
+        );
+        return;
+      }
       const fileName = asset?.fileName || `${Date.now()}-${isVideo ? 'video' : 'image'}`;
       const mimeType = asset?.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg');
 
@@ -1618,25 +1785,36 @@ export default function HomeScreen() {
               <View style={styles.drawerHeroGlowB} />
             </View>
 
-            <View style={styles.drawerMenuSection}>
+            {/* Same drawer design as the customer space: icon box, label, chevron. */}
+            <ScrollView
+              style={styles.drawerMenuScroll}
+              contentContainerStyle={styles.drawerMenuSection}
+              showsVerticalScrollIndicator={false}
+            >
               {drawerMainItems.map((item) => (
                 <TouchableOpacity
                   key={item.key}
                   style={[styles.drawerMenuItem, item.active && styles.drawerMenuItemActive]}
                   onPress={item.onPress}
                   activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityState={item.active ? { selected: true } : undefined}
                 >
-                  <Text style={styles.drawerMenuIcon}>{item.icon}</Text>
-                  <Text style={[styles.drawerMenuText, item.active && styles.drawerMenuTextActive]}>
+                  <View style={[styles.drawerMenuIcon, item.active && styles.drawerMenuIconActive]}>
+                    <Text style={styles.drawerMenuEmoji}>{item.icon}</Text>
+                  </View>
+                  <Text style={[styles.drawerMenuText, item.active && styles.drawerMenuTextActive]} numberOfLines={1}>
                     {item.label}
                   </Text>
+                  {!item.active ? <ChevronRight size={16} color="#C4BCCB" /> : null}
                 </TouchableOpacity>
               ))}
-            </View>
+            </ScrollView>
 
             <View style={styles.drawerBottomSection}>
               <TouchableOpacity
                 style={styles.drawerBottomItem}
+                activeOpacity={0.85}
                 onPress={() =>
                   openScreenFromDrawer('AllCompanies', {
                     categoryId: "",
@@ -1646,7 +1824,8 @@ export default function HomeScreen() {
                   })
                 }
               >
-                <Text style={styles.drawerBottomText}>🌐 {t('drawerCategories')}</Text>
+                <View style={styles.drawerBottomIcon}><Globe size={17} color={C.purple} /></View>
+                <Text style={styles.drawerBottomText}>{t('drawerCategories')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -1654,26 +1833,30 @@ export default function HomeScreen() {
                 onPress={handleSwitchToUserSpace}
                 activeOpacity={0.85}
               >
+                <View style={styles.drawerBottomIcon}><UserRound size={17} color="#6A1FA0" /></View>
                 <Text style={[styles.drawerBottomText, styles.drawerBottomTextPrimary]}>
-                  👤 {tr('switchToUserMode', 'Passer en mode User')}
+                  {tr('switchToUserMode', 'Passer en mode User')}
                 </Text>
               </TouchableOpacity>
 
               {isGuest ? (
                 <TouchableOpacity style={styles.drawerBottomItem} onPress={() => { setDrawerOpen(false); navigation.navigate('Login'); }}>
-                  <Text style={styles.drawerBottomText}>🔑 {t('signIn', 'Sign In')}</Text>
+                  <View style={styles.drawerBottomIcon}><KeyRound size={17} color={C.purple} /></View>
+                  <Text style={styles.drawerBottomText}>{t('signIn', 'Sign In')}</Text>
                 </TouchableOpacity>
               ) : (
                 <>
                   <TouchableOpacity style={styles.drawerBottomItem} onPress={handleLogout}>
-                    <Text style={styles.drawerBottomText}>⎋ {t('logout')}</Text>
+                    <View style={styles.drawerBottomIcon}><LogOut size={17} color={C.purple} /></View>
+                    <Text style={styles.drawerBottomText}>{t('logout')}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     style={[styles.drawerBottomItem, styles.drawerBottomItemDanger]}
                     onPress={handleDeleteAccount}
                   >
-                    <Text style={[styles.drawerBottomText, styles.drawerBottomTextDanger]}>🗑 {t('deleteAccount')}</Text>
+                    <View style={[styles.drawerBottomIcon, styles.drawerBottomIconDanger]}><Trash2 size={17} color="#B42318" /></View>
+                    <Text style={[styles.drawerBottomText, styles.drawerBottomTextDanger]}>{t('deleteAccount')}</Text>
                   </TouchableOpacity>
                 </>
               )}
@@ -1690,29 +1873,41 @@ export default function HomeScreen() {
       >
         <Pressable style={styles.notifBackdrop} onPress={() => setNotifOpen(false)}>
           <Pressable style={styles.notifPanel} onPress={() => {}}>
+            <View style={styles.notifHandle} />
             <View style={styles.notifHeaderRow}>
-              <View>
+              <View style={styles.notifHeading}>
                 <Text style={styles.notifTitle}>{t('notificationCenter')}</Text>
                 <Text style={styles.notifSubTitle}>
                   {notifStats.total} {t('total')} · {notifStats.unread} {t('pending')}
                 </Text>
               </View>
-              <View style={styles.notifHeaderActions}>
-                <TouchableOpacity
-                  style={styles.notifFullCenterBtn}
-                  onPress={() => { setNotifOpen(false); navigation.navigate('Notifications'); }}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.notifFullCenterText}>{activeLanguage === 'fr' ? 'Centre complet' : 'Full center'}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.notifActionBtn, effectiveUnreadCount === 0 && { opacity: 0.45 }]}
-                  disabled={effectiveUnreadCount === 0}
-                  onPress={handleMarkAllRead}
-                >
-                  <Text style={styles.notifActionText}>{t('markAllRead')}</Text>
-                </TouchableOpacity>
-              </View>
+              <TouchableOpacity
+                style={styles.notifCloseBtn}
+                onPress={() => setNotifOpen(false)}
+                accessibilityRole="button"
+                accessibilityLabel={activeLanguage === 'fr' ? 'Fermer' : 'Close'}
+              >
+                <X size={19} color="#55515D" />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.notifHeaderActions}>
+              <TouchableOpacity
+                style={styles.notifFullCenterBtn}
+                onPress={() => { setNotifOpen(false); navigation.navigate('Notifications'); }}
+                accessibilityRole="button"
+              >
+                <Text style={styles.notifFullCenterText}>{activeLanguage === 'fr' ? 'Centre complet' : 'Full center'}</Text>
+                <ArrowUpRight size={15} color="#8B2FC9" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.notifActionBtn, effectiveUnreadCount === 0 && { opacity: 0.45 }]}
+                disabled={effectiveUnreadCount === 0}
+                onPress={handleMarkAllRead}
+                accessibilityRole="button"
+              >
+                <CheckCheck size={15} color="#6A1FA0" />
+                <Text style={styles.notifActionText}>{t('markAllRead')}</Text>
+              </TouchableOpacity>
             </View>
 
             <View style={styles.notifStatsRow}>
@@ -1745,6 +1940,7 @@ export default function HomeScreen() {
 
             <ScrollView
               horizontal
+              style={styles.notifFiltersScroll}
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.notifFiltersRow}
             >
@@ -1771,13 +1967,17 @@ export default function HomeScreen() {
 
             <FlatList
               data={filteredNotifications}
+              style={styles.notifListViewport}
               keyExtractor={(item, index) => String(item?._id || item?.id || `notif-${index}`)}
               contentContainerStyle={styles.notifList}
               showsVerticalScrollIndicator={false}
               renderItem={({ item }) => {
                 const meta = getNotificationMeta(item);
                 const localizedNotification = localizeNotificationContent(item, language);
-                const localizedTag = localizeNotificationTag(meta.key, t);
+                // One card, one language: text, tag and action use the language of this notification.
+                const itemLanguage = detectNotificationLanguage(item, localizedNotification.title, localizedNotification.message, language);
+                const localizedTag = localizeNotificationTag(meta.key, t, itemLanguage);
+                const goToLabel = itemLanguage === String(language || '').slice(0, 2) ? t('goTo') : (itemLanguage === 'fr' ? 'Ouvrir' : 'Open');
                 return (
                   <Swipeable
                     overshootRight={false}
@@ -1798,14 +1998,17 @@ export default function HomeScreen() {
                       activeOpacity={0.86}
                     >
                       <View style={[styles.notifIconWrap, { backgroundColor: `${meta.tone}22` }]}>
-                        <Text style={styles.notifIcon}>{meta.icon}</Text>
+                        <meta.Icon size={19} color={meta.tone} />
                       </View>
 
                       <View style={styles.notifCardBody}>
                         <View style={styles.notifCardTopRow}>
-                          <Text style={styles.notifCardTitle} numberOfLines={1}>
-                            {localizedNotification.title || t('notificationCenter')}
-                          </Text>
+                          <View style={styles.notifCardTitleRow}>
+                            {!item.read ? <View style={[styles.notifUnreadDot, { backgroundColor: meta.tone }]} /> : null}
+                            <Text style={styles.notifCardTitle} numberOfLines={1}>
+                              {localizedNotification.title || t('notificationCenter')}
+                            </Text>
+                          </View>
                           <Text style={styles.notifCardTime}>{timeAgo(item?.createdAt)}</Text>
                         </View>
 
@@ -1816,8 +2019,13 @@ export default function HomeScreen() {
                         ) : null}
 
                         <View style={styles.notifCardFooter}>
-                          <Text style={[styles.notifCardType, { color: meta.tone }]}>#{localizedTag}</Text>
-                          <Text style={styles.notifCardAction}>{t('goTo')}</Text>
+                          <View style={[styles.notifCardTagPill, { backgroundColor: `${meta.tone}14` }]}>
+                            <Text style={[styles.notifCardType, { color: meta.tone }]}>#{localizedTag}</Text>
+                          </View>
+                          <View style={styles.notifCardCta}>
+                            <Text style={[styles.notifCardAction, { color: meta.tone }]}>{goToLabel}</Text>
+                            <ChevronRight size={13} color={meta.tone} />
+                          </View>
                         </View>
                       </View>
                     </TouchableOpacity>
@@ -1826,9 +2034,26 @@ export default function HomeScreen() {
               }}
               ListEmptyComponent={
                 <View style={styles.notifEmpty}>
-                  <Text style={styles.notifEmptyIcon}>🔕</Text>
-                  <Text style={styles.notifEmptyTitle}>{t('noNotifications')}</Text>
-                  <Text style={styles.notifEmptySub}>{t('noNotificationsSub')}</Text>
+                  <View style={styles.notifEmptyIconWrap}><BellOff size={28} color="#8B2FC9" /></View>
+                  <Text style={styles.notifEmptyTitle}>
+                    {notifOnlyUnread && normalizedNotifications.length
+                      ? tr('noUnreadNotifications', 'Aucune notification non lue')
+                      : t('noNotifications')}
+                  </Text>
+                  <Text style={styles.notifEmptySub}>
+                    {notifOnlyUnread && normalizedNotifications.length
+                      ? tr('noUnreadNotificationsHint', 'Tout est deja lu. Affichez toutes les notifications pour les revoir.')
+                      : t('noNotificationsSub')}
+                  </Text>
+                  {notifOnlyUnread && normalizedNotifications.length ? (
+                    <TouchableOpacity
+                      style={styles.notifEmptyBtn}
+                      onPress={() => setNotifOnlyUnread(false)}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.notifEmptyBtnText}>{tr('showAllNotifications', 'Afficher tout')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               }
             />
@@ -1911,6 +2136,7 @@ export default function HomeScreen() {
                     </Text>
                   </TouchableOpacity>
                 </View>
+                <Text style={styles.bannerFieldHint}>{tr('videoMaxHint', 'Vidéo : 15 s maximum. 6 à 10 s est la durée idéale d\'une publicité.')}</Text>
                 {!!bannerForm.mediaUrl && (
                   <TouchableOpacity
                     style={styles.bannerMediaRemoveBtn}
@@ -1950,101 +2176,25 @@ export default function HomeScreen() {
       </Modal>
 
       <Modal
-        visible={!!bannerDetails}
+        visible={!!bannerDetails || !!bannerMediaViewer}
         transparent
         animationType="slide"
-        onRequestClose={closeBannerDetails}
+        onRequestClose={bannerMediaViewer ? closeBannerMediaViewer : closeBannerDetails}
       >
         <SafeAreaProvider>
-        <View style={styles.bannerDetailsOverlay}>
+        <View style={[styles.bannerDetailsOverlay, bannerMediaViewer && { display: 'none' }]}>
           <Pressable style={styles.bannerDetailsBackdrop} onPress={closeBannerDetails} />
-          <SafeAreaView style={styles.bannerDetailsScreen}>
-            <View style={styles.bannerDetailsHeader}>
-              <Text style={styles.bannerEditorTitle}>{tr('viewAd', 'Voir la publicite')}</Text>
-              <TouchableOpacity style={styles.bannerDetailsCloseBtn} onPress={closeBannerDetails}>
-                <Text style={styles.bannerDetailsCloseBtnText}>{tr('close', 'Fermer')}</Text>
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              style={styles.bannerDetailsScroll}
-              contentContainerStyle={styles.bannerDetailsScrollContent}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              <Text style={styles.bannerDetailsTitle}>{bannerDetails?.title || 'Publicite'}</Text>
-              {!!bannerDetails?.subtitle && <Text style={styles.bannerDetailsSubtitle}>{bannerDetails.subtitle}</Text>}
-              {!!bannerDetails?.ownerId?.name && (
-                <Text style={styles.bannerDetailsOwner}>{tr('publishedBy', 'Publie par')}: {bannerDetails.ownerId.name}</Text>
-              )}
-              {!!String(bannerDetails?.price || '').trim() && (
-                <Text style={styles.bannerDetailsPrice}>{bannerDetails.price}</Text>
-              )}
-              {!!bannerDetails?.mediaUrl && bannerDetails?.mediaType === 'image' && (
-                <Pressable
-                  style={styles.bannerDetailsImageWrap}
-                  onPress={() => setBannerMediaViewer({ type: 'image', url: resolveAvatarUri(String(bannerDetails.mediaUrl || ''), API_URL) })}
-                >
-                  <Image
-                    source={{ uri: resolveAvatarUri(String(bannerDetails.mediaUrl || ''), API_URL) }}
-                    style={styles.bannerDetailsImage}
-                    resizeMode="contain"
-                  />
-                </Pressable>
-              )}
-              {!!bannerDetails?.mediaUrl && bannerDetails?.mediaType === 'video' && (
-                <View style={styles.bannerDetailsVideoWrap}>
-                  <BannerVideo
-                    uri={isSafeHttpUrl(resolveAvatarUri(String(bannerDetails?.mediaUrl || ''), API_URL)) ? resolveAvatarUri(String(bannerDetails?.mediaUrl || ''), API_URL) : ''}
-                    style={styles.bannerDetailsVideo}
-                    contentFit="contain"
-                    looping
-                    autoPlay
-                    muted={false}
-                    startAtBeginning
-                    isActive={!!bannerDetails && !bannerMediaViewer}
-                    nativeControls={false}
-                    pointerEvents="none"
-                  />
-                </View>
-              )}
-              {!!String(bannerDetails?.mediaType || '').trim() && bannerDetails?.mediaType !== 'none' && (
-                <Text style={styles.bannerDetailsMeta}>{tr('mediaType', 'Type de media')}: {String(bannerDetails.mediaType)}</Text>
-              )}
-              {!!bannerDetails?.description && (
-                <>
-                  <Text style={styles.bannerDetailsSectionTitle}>{tr('description', 'Description')}</Text>
-                  <Text style={styles.bannerDetailsDescription} selectable>
-                    {bannerDetails.description}
-                  </Text>
-                </>
-              )}
-              
-              {!!String(bannerDetails?.ctaUrl || '').trim() && (
-                <>
-                  <Text style={styles.bannerDetailsSectionTitle}>{tr('link', 'Lien')}</Text>
-                  <TouchableOpacity style={styles.bannerDetailsLinkWrap} onPress={() => Linking.openURL(String(bannerDetails.ctaUrl))}>
-                    <Text style={styles.bannerDetailsLink} selectable>
-                      {String(bannerDetails.ctaUrl)}
-                    </Text>
-                  </TouchableOpacity>
-                </>
-              )}
-              {!!bannerDetails?.createdAt && (
-                <Text style={styles.bannerDetailsDate}>{tr('date', 'Date')}: {new Date(bannerDetails.createdAt).toLocaleString()}</Text>
-              )}
-            </ScrollView>
+          <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.bannerDetailsScreen}>
+            <BannerDetailsContent
+              banner={bannerDetails}
+              language={activeLanguage}
+              onClose={closeBannerDetails}
+              onOpenImage={(url) => setBannerMediaViewer({ type: 'image', url })}
+              renderVideo={(props) => <BannerVideo {...props} isActive={!!bannerDetails && !bannerMediaViewer} />}
+            />
           </SafeAreaView>
         </View>
-        </SafeAreaProvider>
-      </Modal>
-
-      <Modal
-        visible={!!bannerMediaViewer}
-        animationType="fade"
-        onRequestClose={closeBannerMediaViewer}
-      >
-        <SafeAreaProvider>
+        {!!bannerMediaViewer && (
         <SafeAreaView style={styles.bannerMediaViewerFullscreen}>
           <View style={styles.bannerMediaViewerHeader}>
             <Text style={styles.bannerMediaViewerTitle}>{tr('mediaPreview', 'Apercu media')}</Text>
@@ -2060,7 +2210,7 @@ export default function HomeScreen() {
                 contentFit="contain"
                 autoPlay
                 looping
-                muted={false}
+                muted
                 startAtBeginning
                 isActive={!!bannerMediaViewer}
                 nativeControls
@@ -2076,8 +2226,25 @@ export default function HomeScreen() {
             )}
           </View>
         </SafeAreaView>
+        )}
         </SafeAreaProvider>
       </Modal>
+
+      <BannerStoryViewer
+        visible={bannerStoryIndex !== null}
+        banners={activeBanners}
+        startIndex={bannerStoryIndex || 0}
+        onClose={() => setBannerStoryIndex(null)}
+        onOpenDetails={(banner) => { setBannerStoryIndex(null); setBannerDetails(banner); }}
+        canManageBanner={(banner) => String(banner?.ownerId?._id || banner?.ownerId || '') === String(user?._id || '')}
+        editLabel={tr('edit', 'Modifier')}
+        deleteLabel={tr('delete', 'Supprimer')}
+        onEditBanner={(banner) => { setBannerStoryIndex(null); openEditBanner(banner); }}
+        onDeleteBanner={(banner) => { setBannerStoryIndex(null); removeBanner(banner); }}
+        renderVideo={(props) => <BannerVideo {...props} isActive={bannerStoryIndex !== null} />}
+        language={activeLanguage}
+        ctaLabel={bannerCtaLabel}
+      />
 
       {/* ── Header ── */}
       <SafeAreaView style={styles.header}>
@@ -2140,23 +2307,35 @@ export default function HomeScreen() {
                     : pushWarningText.configIncomplete}
             </Text>
             <TouchableOpacity
-              style={styles.pushWarningBtn}
-              onPress={() => navigation.navigate('NotificationLabs')}
+              style={[styles.pushWarningBtn, pushSyncing && styles.pushWarningBtnBusy]}
+              onPress={enablePushNotifications}
+              disabled={pushSyncing}
               activeOpacity={0.85}
             >
-              <Text style={styles.pushWarningBtnText}>{pushWarningText.openLabs}</Text>
+              <Text style={styles.pushWarningBtnText}>
+                {pushSyncing ? (pushWarningText.syncing || 'Turning on…') : (pushWarningText.turnOn || 'Turn on notifications')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => navigation.navigate('NotificationLabs')} activeOpacity={0.7}>
+              <Text style={styles.pushWarningLink}>{pushWarningText.openLabs}</Text>
             </TouchableOpacity>
           </View>
         ) : null}
 
         {/* ── Bannières ── */}
         <View style={styles.bannerHeaderRow}>
-          <Text style={styles.sectionTitle}>{tr('adsSection', 'Publicités')}</Text>
-          <TouchableOpacity style={styles.bannerAddBtn} onPress={() => { if (isGuest) { setShowAuthPrompt(true); return; } openCreateBanner(); }} activeOpacity={0.85}>
-            <Text style={styles.bannerAddBtnText}>+ {tr('add', 'Ajouter')}</Text>
-          </TouchableOpacity>
+          <Text style={styles.bannerSectionTitle}>{tr('myAds', 'Mes publicités')}</Text>
+          <Pressable
+            style={({ pressed }) => [styles.bannerAddBtn, pressed && styles.bannerAddBtnPressed]}
+            onPress={() => { if (isGuest) { setShowAuthPrompt(true); return; } openCreateBanner(); }}
+            accessibilityRole="button"
+            accessibilityLabel={tr('addBanner', 'Ajouter une publicité')}
+          >
+            <Plus size={14} color="#FFFFFF" strokeWidth={2.6} />
+            <Text style={styles.bannerAddBtnText}>{tr('add', 'Créer')}</Text>
+          </Pressable>
         </View>
-        <Animated.FlatList
+        {activeBanners.length > 0 && <Animated.FlatList
           ref={bannerListRef}
           data={activeBanners}
           horizontal
@@ -2167,30 +2346,26 @@ export default function HomeScreen() {
           showsHorizontalScrollIndicator={false}
           scrollEventThrottle={16}
           keyExtractor={(item, i) => String(item?._id || item?.id || i)}
+          extraData={bannerMediaVersion}
           renderItem={({ item, index }) => (
             <BannerCard
               item={item}
               index={index}
               scrollX={bannerScrollX}
-              onPressView={() => setBannerDetails(item)}
+              onPressView={() => setBannerStoryIndex(index)}
               canManage={String(item?.ownerId?._id || item?.ownerId || '') === String(user?._id || '')}
               onPressEdit={() => openEditBanner(item)}
               onPressDelete={() => removeBanner(item)}
               videosEnabled={!bannerDetails && !bannerMediaViewer}
               editLabel={tr('edit', 'Modifier')}
               deleteLabel={tr('delete', 'Supprimer')}
-              ctaLabel={bannerCtaLabel}
-              viewsLabel={String(activeLanguage || '').startsWith('fr') ? 'visiteurs uniques connectés' : 'unique signed-in visitors'}
+              ctaLabel={item.ctaLabel || bannerCtaLabel}
+              viewsLabel={String(activeLanguage || '').startsWith('fr') ? (Number(item?.viewCount) > 1 ? 'vues' : 'vue') : (Number(item?.viewCount) > 1 ? 'views' : 'view')}
             />
           )}
           onScroll={Animated.event(
             [{ nativeEvent: { contentOffset: { x: bannerScrollX } } }],
-            {
-              useNativeDriver: true,
-              listener: (e) => {
-                bannerCurrentOffsetRef.current = e.nativeEvent.contentOffset.x;
-              },
-            }
+            { useNativeDriver: true }
           )}
           onScrollBeginDrag={() => {
             bannerIsDraggingRef.current = true;
@@ -2207,14 +2382,14 @@ export default function HomeScreen() {
             setBannerIndex(clampedIndex);
           }}
           style={styles.bannerList}
-          contentContainerStyle={{ paddingHorizontal: 16, gap: BANNER_GAP }}
-        />
+          contentContainerStyle={{ paddingHorizontal: BANNER_SIDE_PADDING, gap: BANNER_GAP }}
+        />}
         {/* Indicateurs */}
-        <View style={styles.dots}>
+        {activeBanners.length > 0 && <View style={styles.dots}>
           {activeBanners.map((_, i) => (
             <View key={i} style={[styles.dot, i === bannerIndex && styles.dotActive]} />
           ))}
-        </View>
+        </View>}
 
         {/* ── Entreprises en avant ── */}
         {ownedDraftCompanies.length > 0 && (
@@ -2429,10 +2604,20 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: '#EF4444',
   },
+  pushWarningBtnBusy: {
+    opacity: 0.6,
+  },
   pushWarningBtnText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
+  },
+  pushWarningLink: {
+    marginTop: 8,
+    color: '#B91C1C',
+    fontSize: 11,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
   },
   modeSwitchOverlay: {
     flex: 1,
@@ -2446,7 +2631,7 @@ const styles = StyleSheet.create({
   },
 
   // Header
-  header:      { backgroundColor: C.purple },
+  header:      { backgroundColor: C.purple, borderBottomLeftRadius: 24, borderBottomRightRadius: 24, overflow: 'hidden' },
   headerInner: { flexDirection: 'row', 
     alignItems: 'center', 
     justifyContent: 'space-between', 
@@ -2586,62 +2771,97 @@ const styles = StyleSheet.create({
     borderRadius: 38,
     backgroundColor: 'rgba(255,255,255,0.1)',
   },
+  drawerMenuScroll: {
+    flex: 1,
+  },
   drawerMenuSection: {
     paddingHorizontal: 12,
-    paddingTop: 12,
-    gap: 6,
+    paddingTop: 10,
+    paddingBottom: 8,
+    gap: 4,
   },
   drawerMenuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 12,
+    gap: 12,
+    minHeight: 48,
+    paddingVertical: 7,
     paddingHorizontal: 12,
-    borderRadius: 10,
+    borderRadius: 12,
   },
   drawerMenuItemActive: {
     backgroundColor: C.purple,
   },
   drawerMenuIcon: {
-    fontSize: 17,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F3E9FB',
+  },
+  drawerMenuIconActive: {
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  drawerMenuEmoji: {
+    fontSize: 15,
   },
   drawerMenuText: {
-    fontSize: 15,
+    flex: 1,
+    minWidth: 0,
+    fontSize: 14.5,
     fontWeight: '700',
-    color: '#374151',
+    color: '#3F3A46',
   },
   drawerMenuTextActive: {
     color: '#fff',
   },
   drawerBottomSection: {
-    marginTop: 'auto',
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: '#EFE6F8',
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingTop: 10,
+    paddingBottom: 14,
     gap: 4,
   },
   drawerBottomItem: {
-    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 46,
+    paddingVertical: 7,
     paddingHorizontal: 12,
-    borderRadius: 10,
+    borderRadius: 12,
   },
   drawerBottomItemDanger: {
-    backgroundColor: 'rgba(220, 38, 38, 0.08)',
+    backgroundColor: '#FDECEC',
   },
   drawerBottomItemPrimary: {
-    backgroundColor: '#E0E7FF',
+    backgroundColor: '#F3E9FB',
+  },
+  drawerBottomIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F3E9FB',
+  },
+  drawerBottomIconDanger: {
+    backgroundColor: '#FBE0E0',
   },
   drawerBottomText: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 14,
     fontWeight: '700',
-    color: '#374151',
+    color: '#3F3A46',
   },
   drawerBottomTextPrimary: {
-    color: '#1E3A8A',
+    color: '#6A1FA0',
   },
   drawerBottomTextDanger: {
-    color: '#B91C1C',
+    color: '#B42318',
   },
 
   notifBackdrop: {
@@ -2651,39 +2871,53 @@ const styles = StyleSheet.create({
   },
   notifPanel: {
     height: '78%',
-    backgroundColor: '#fff',
+    backgroundColor: '#F7F2FB',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    paddingTop: 16,
+    paddingTop: 10,
     paddingHorizontal: 16,
+  },
+  notifHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#DDD1EF',
+    alignSelf: 'center',
+    marginBottom: 14,
   },
   notifHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    gap: 12,
+    marginBottom: 14,
   },
-  notifHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  notifFullCenterBtn: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 9, borderRadius: 9, backgroundColor: '#E7F1EC' },
-  notifFullCenterText: { color: '#176B55', fontSize: 10, fontWeight: '800' },
+  notifHeading: { flex: 1 },
+  notifCloseBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#EFE4F8' },
+  notifHeaderActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
+  notifFullCenterBtn: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#F3E9FB' },
+  notifFullCenterText: { color: '#8B2FC9', fontSize: 12, fontWeight: '800' },
   notifTitle: {
     fontSize: 20,
     fontWeight: '800',
-    color: C.textPrimary,
+    color: '#19171D',
   },
   notifSubTitle: {
     fontSize: 12,
-    color: C.textSecondary,
-    marginTop: 2,
+    color: '#68636F',
+    marginTop: 4,
   },
   notifActionBtn: {
-    backgroundColor: '#EEF2FF',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 10,
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F3E9FB',
+    paddingHorizontal: 12,
+    borderRadius: 8,
   },
   notifActionText: {
-    color: '#3730A3',
+    color: '#6A1FA0',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2694,10 +2928,10 @@ const styles = StyleSheet.create({
   },
   notifStatChip: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
+    borderColor: '#EFE4F8',
+    borderRadius: 8,
     paddingVertical: 10,
     alignItems: 'center',
   },
@@ -2713,9 +2947,9 @@ const styles = StyleSheet.create({
   },
   notifSwitch: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#F3E9FB',
     paddingVertical: 10,
-    borderRadius: 12,
+    borderRadius: 8,
     alignItems: 'center',
   },
   notifSwitchActive: {
@@ -2724,39 +2958,41 @@ const styles = StyleSheet.create({
   notifSwitchText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#4B5563',
-    
+    color: '#55515D',
   },
   notifSwitchTextActive: {
     color: C.purpleDark,
   },
+  notifFiltersScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+    marginBottom: 10,
+  },
   notifFiltersRow: {
     gap: 8,
     paddingHorizontal: 2,
-    paddingBottom: 10,
+    alignItems: 'center',
   },
   notifFilterChip: {
     borderRadius: 999,
     paddingHorizontal: 12,
-    backgroundColor: '#F3F4F6',
-    alignSelf: 'flex-start',
-
+    minHeight: 36,
+    justifyContent: 'center',
+    backgroundColor: '#F3E9FB',
   },
   notifFilterChipActive: {
     backgroundColor: C.purple,
   },
   notifFilterText: {
-    color: '#4B5563',
+    color: '#55515D',
     fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
-    paddingBottom: 8,
-    paddingTop: 8,
-    marginBottom: 2,
   },
   notifFilterTextActive: {
     color: '#fff',
   },
+  notifListViewport: { flex: 1 },
   notifList: {
     paddingBottom: 24,
   },
@@ -2771,13 +3007,13 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   notifCardUnread: {
-    borderColor: '#C4B5FD',
-    backgroundColor: '#FAF5FF',
+    borderColor: '#D9C0F0',
+    backgroundColor: '#FCF8FF',
   },
   notifIconWrap: {
     width: 38,
     height: 38,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2794,41 +3030,65 @@ const styles = StyleSheet.create({
     marginBottom: 4,
     gap: 8,
   },
-  notifCardTitle: {
+  notifCardTitleRow: {
     flex: 1,
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#1F2937',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  notifUnreadDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  notifCardTitle: {
+    flexShrink: 1,
+    fontSize: 13.5,
+    lineHeight: 18,
+    fontWeight: '800',
+    color: '#19171D',
   },
   notifCardTime: {
     fontSize: 11,
-    color: '#6B7280',
+    color: '#8A7F96',
   },
   notifCardMessage: {
-    fontSize: 12,
-    color: '#4B5563',
-    marginBottom: 6,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: '#55515D',
+    marginTop: 2,
+    marginBottom: 8,
   },
   notifCardFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  notifCardTagPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
   notifCardType: {
     fontSize: 11,
     fontWeight: '800',
   },
+  notifCardCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 1,
+  },
   notifCardAction: {
     fontSize: 11,
-    color: '#7C3AED',
-    fontWeight: '700',
+    color: '#8B2FC9',
+    fontWeight: '800',
   },
   notifDeleteAction: {
     width: 96,
     marginBottom: 10,
     marginLeft: 8,
-    borderRadius: 12,
-    backgroundColor: '#DC2626',
+    borderRadius: 16,
+    backgroundColor: '#B42318',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 10,
@@ -2844,33 +3104,72 @@ const styles = StyleSheet.create({
     paddingVertical: 36,
   },
   notifEmptyIcon: { fontSize: 36, marginBottom: 10 },
+  notifEmptyIconWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F1E9FD',
+    marginBottom: 12,
+  },
   notifEmptyTitle: { fontSize: 16, fontWeight: '700', color: '#334155', marginBottom: 4 },
   notifEmptySub: { fontSize: 13, color: '#64748B', textAlign: 'center' },
+  notifEmptyBtn: {
+    marginTop: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: C.purple,
+  },
+  notifEmptyBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
 
   // Banners
   bannerHeaderRow: {
-    marginTop: 6,
-    marginBottom: 2,
+    marginTop: 14,
+    marginBottom: 8,
     paddingHorizontal: 16,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  bannerSectionTitle: { fontSize: 15, fontWeight: '800', color: C.textPrimary },
   bannerAddBtn: {
-    backgroundColor: '#EDE9FE',
-    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: C.purple,
+    paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 10,
+    borderRadius: 999,
   },
+  bannerAddBtnPressed: { opacity: 0.85 },
   bannerAddBtnText: {
-    color: C.purpleDark,
-    fontSize: 12,
+    color: '#FFFFFF',
+    fontSize: 12.5,
     fontWeight: '800',
   },
+  bannerOwnerActions: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    flexDirection: 'row',
+    gap: 6,
+  },
+  bannerOwnerBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(12,8,20,0.55)',
+  },
+  bannerOwnerBtnDanger: { backgroundColor: 'rgba(198,58,58,0.6)' },
+  bannerOwnerBtnPressed: { opacity: 0.75 },
   bannerList: { marginTop: 16 },
   banner: {
     width: BANNER_CARD_WIDTH,
-    height: 188,
+    height: BANNER_CARD_HEIGHT,
     borderRadius: 24,
     padding: 18,
     borderWidth: 1,
@@ -2964,12 +3263,70 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.26)',
   },
   bannerPrice:    { fontSize: 13, fontWeight: '800', color: '#111827' },
-  bannerTopRow: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginBottom: 24,
+  bannerFallback: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  bannerFallbackLogo: { width: 64, height: 64, opacity: 0.42 },
+  bannerFooter: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 14,
+    paddingBottom: 14,
+    paddingTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  bannerFooterCopy: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  bannerIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.32)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bannerIconImage: { width: '100%', height: '100%' },
+  bannerFooterText: { flex: 1, minWidth: 0 },
+  bannerFooterTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '900',
+    letterSpacing: -0.2,
+    textShadowColor: 'rgba(0,0,0,0.4)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 5,
+  },
+  bannerFooterSubtitle: {
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 12.5,
+    marginTop: 2,
+    textShadowColor: 'rgba(0,0,0,0.35)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  bannerFooterNote: { color: 'rgba(255,255,255,0.82)', fontSize: 11, marginTop: 2 },
+  bannerFooterCta: {
+    minWidth: 92,
+    height: 36,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.3)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.46)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bannerFooterCtaPressed: { backgroundColor: 'rgba(255,255,255,0.4)', transform: [{ scale: 0.96 }] },
+  bannerFooterCtaText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   bannerBottomRow: {
     marginTop: 8,
     flexDirection: 'row',
@@ -2995,29 +3352,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontSize: 12,
     letterSpacing: 0.2,
-  },
-  bannerOwnerActions: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  bannerOwnerBtn: {
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
-  },
-  bannerOwnerBtnDanger: {
-    backgroundColor: 'rgba(239,68,68,0.22)',
-  },
-  bannerOwnerBtnText: {
-    color: '#fff',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  bannerOwnerBtnTextDanger: {
-    color: '#FECACA',
   },
   bannerEditorPanel: {
     marginTop: '20%',
@@ -3085,7 +3419,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 170,
     borderRadius: 18,
-    backgroundColor: '#1F2937',
+    backgroundColor: '#242029',
     overflow: 'hidden',
     position: 'relative',
     alignItems: 'center',
@@ -3100,7 +3434,7 @@ const styles = StyleSheet.create({
   bannerMediaPreviewImage: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#111827',
+    backgroundColor: '#19151D',
   },
   bannerMediaPreviewVideo: {
     width: '100%',
@@ -3110,7 +3444,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#111827',
+    backgroundColor: '#19151D',
   },
   bannerMediaPreviewVideoIcon: {
     fontSize: 26,
@@ -3167,7 +3501,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   bannerCancelBtnText: {
-    color: '#4B5563',
+    color: '#55515D',
     fontWeight: '700',
   },
   bannerSaveBtn: {
@@ -3307,7 +3641,7 @@ const styles = StyleSheet.create({
   },
   bannerMediaViewerFullscreen: {
     flex: 1,
-    backgroundColor: '#0B1020',
+    backgroundColor: '#19151D',
   },
   bannerMediaViewerHeader: {
     flexDirection: 'row',
@@ -3333,12 +3667,12 @@ const styles = StyleSheet.create({
   bannerMediaViewerImage: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#0B1020',
+    backgroundColor: '#19151D',
   },
   bannerMediaViewerVideo: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#0B1020',
+    backgroundColor: '#19151D',
   },
   bannerMediaViewerEmptyText: {
     color: '#CBD5E1',

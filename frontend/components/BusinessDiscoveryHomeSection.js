@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
-import { ArrowRight, MapPin, Navigation2, RotateCcw, Search, X } from 'lucide-react-native';
+import { ArrowRight, Compass, MapPin, Navigation2, RotateCcw, Search, X } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
-import { discoverCompanies, getRecommendedBusinesses, hideCompany, unhideCompany } from '../services/api';
+import { discoverCompanies, getRecommendedBusinesses, hideCompany, unhideCompany, subscribeOfflineApiCache } from '../services/api';
 import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
 import { useDiscoveryLocation } from '../context/DiscoveryLocationContext';
@@ -85,7 +85,7 @@ function DiscoveryStrip({ title, items, loading, isFrench, emptyLabel, actionLab
   );
 }
 
-export default function BusinessDiscoveryHomeSection({ onOpenCompany, onOpenDiscovery, onLocationResolved, onOpenEvent, onOpenPromotion, onOpenLocation, highlightsOnly = false }) {
+export default function BusinessDiscoveryHomeSection({ onOpenCompany, onOpenDiscovery, onLocationResolved, onOpenEvent, onOpenPromotion, onOpenLocation, highlightsOnly = false, highlightsLabel, onHighlightsLoaded }) {
   const { activeLanguage } = useLanguage();
   const isFrench = activeLanguage === 'fr';
   const { colors: themeColors, isDark } = useTheme();
@@ -185,8 +185,8 @@ export default function BusinessDiscoveryHomeSection({ onOpenCompany, onOpenDisc
 
   useEffect(() => {
     let active = true;
-    const load = async () => {
-      setLoadingBusinesses(true);
+    const load = async (silent = false) => {
+      if (!silent) setLoadingBusinesses(true);
       try {
         const [nearbyResult, trendingResult, remoteResult, newResult, recommendedResult] = await Promise.allSettled([
           !highlightsOnly && location ? discoverCompanies({ section: 'nearby', latitude: location.latitude, longitude: location.longitude, ...locationArea, radiusKm, limit: 8 }) : Promise.resolve({ data: [] }),
@@ -217,7 +217,10 @@ export default function BusinessDiscoveryHomeSection({ onOpenCompany, onOpenDisc
       }
     };
     load();
-    return () => { active = false; };
+    const unsubscribeCache = subscribeOfflineApiCache(({ url }) => {
+      if (url === '/companies/discover' || url === '/recommendations/businesses') void load(true);
+    });
+    return () => { active = false; unsubscribeCache(); };
   }, [location, locationArea, radiusKm, isGuest, user?._id, highlightsOnly, retryRevision]);
 
   const retrySections = () => setRetryRevision((revision) => revision + 1);
@@ -255,12 +258,18 @@ export default function BusinessDiscoveryHomeSection({ onOpenCompany, onOpenDisc
   };
 
   const exploreAction = isFrench ? 'Explorer' : 'Explore';
+  const discoveryLabel = highlightsOnly
+    ? (isFrench ? 'Découvrir les entreprises' : 'Discover businesses')
+    : (isFrench ? 'Boutique, ville ou catégorie' : 'Business, city, or category');
+  const discoveryAccessibilityLabel = highlightsOnly
+    ? discoveryLabel
+    : (isFrench ? 'Rechercher une boutique ou une ville' : 'Search businesses or a city');
   const nextRadiusKm = [5, 10, 25, 50, 100].find((radius) => radius > radiusKm);
   return (
     <View style={[styles.container, highlightsOnly && styles.highlightSurface]}>
-      <Pressable style={styles.searchButton} onPress={() => openDiscovery('list')} accessibilityRole="button" accessibilityLabel={isFrench ? 'Rechercher une boutique ou une ville' : 'Search businesses or a city'}>
-        <Search size={17} color={palette.textMuted} />
-        <Text style={styles.searchPlaceholder}>{isFrench ? 'Boutique, ville ou catégorie' : 'Business, city, or category'}</Text>
+      <Pressable style={styles.searchButton} onPress={() => openDiscovery('list')} accessibilityRole="button" accessibilityLabel={discoveryAccessibilityLabel}>
+        {highlightsOnly ? <Compass size={17} color={palette.textMuted} /> : <Search size={17} color={palette.textMuted} />}
+        <Text style={styles.searchPlaceholder}>{discoveryLabel}</Text>
         <ArrowRight size={15} color={colors.tintText} />
       </Pressable>
       {!highlightsOnly ? <FollowedBusinessStrip onOpenCompany={onOpenCompany} onExplore={() => openDiscovery('list')} onViewAll={() => openDiscovery('list', '', 'followed')} /> : null}
@@ -353,6 +362,8 @@ export default function BusinessDiscoveryHomeSection({ onOpenCompany, onOpenDisc
         /> : <View style={styles.emptyContent}><Text style={styles.emptyText}>{recommendationsFailed ? (isFrench ? 'Recommandations indisponibles.' : 'Recommendations unavailable.') : (isFrench ? 'Aucune recommandation pour le moment.' : 'No recommendations yet.')}</Text></View>}
       </View> : null}
       {!isGuest && highlightsOnly ? <BusinessDiscoveryFeed
+        headingLabel={highlightsLabel}
+        onEntriesChange={onHighlightsLoaded}
         headingColor={highlightsOnly ? palette.text : undefined}
         locationContext={location ? { latitude: location.latitude, longitude: location.longitude, ...locationArea, respectServiceArea: true } : null}
         onOpenCompany={onOpenCompany}

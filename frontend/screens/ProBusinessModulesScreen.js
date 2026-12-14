@@ -4,11 +4,11 @@ import {
   SafeAreaView,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import GoonSwitch from '../components/GoonSwitch';
 import { getCompanyModuleSettings, updateCompanyModules } from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -76,6 +76,7 @@ export default function ProBusinessModulesScreen({ route, navigation }) {
           procurement: 'Onglet Fournisseurs et achats',
           invoices: 'Onglet Factures',
           sales_orders: 'Onglet Commandes de vente',
+          loyalty: 'Onglet Fidélité : récompenses et codes clients',
         },
       }
     : {
@@ -100,6 +101,7 @@ export default function ProBusinessModulesScreen({ route, navigation }) {
           procurement: 'Suppliers & purchasing tab',
           invoices: 'Invoices tab',
           sales_orders: 'Sales orders tab',
+          loyalty: 'Loyalty tab: rewards and customer codes',
         },
       };
   const [modules, setModules] = useState([]);
@@ -210,40 +212,44 @@ export default function ProBusinessModulesScreen({ route, navigation }) {
                   <Text style={styles.moduleIconText}>{module.icon}</Text>
                 </View>
                 <View style={styles.moduleCopy}>
-                  <Text style={styles.moduleTitle}>
+                  <Text style={styles.moduleTitle} numberOfLines={2}>
                     {module.labels?.[activeLanguage] || module.labels?.en || module.key}
                   </Text>
-                  <Text style={styles.moduleHint}>
+                  <Text style={styles.moduleHint} numberOfLines={2}>
                     {module.mandatory ? `${isFrench ? 'Toujours activé' : 'Always enabled'} · ` : ''}
                     {copy.locations[module.key] || (isFrench ? 'Onglet de l’espace Pro' : 'Pro workspace tab')}
                   </Text>
                 </View>
-                {module.enabled && (module.screen || MODULE_ROUTES[module.key]) ? (
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    onPress={() => openModule(module)}
-                    style={styles.manageModuleButton}
-                  >
-                    <Text style={styles.manageModuleText}>{isFrench ? 'Gérer' : 'Manage'} ↗</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {!module.subscriptionAllowed ? (
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    onPress={() => navigation.navigate('SubscriptionPlan', { companyId })}
-                    style={styles.lockedButton}
-                  >
-                    <Text style={styles.lockedText}>{copy.locked} {String(module.requiredPlan || 'business')}</Text>
-                  </TouchableOpacity>
-                ) : null}
-                <Switch
-                  value={module.enabled}
-                  onValueChange={(enabled) => toggleModule(module.key, enabled)}
-                  disabled={!canManage || module.mandatory || isSaving || module.subscriptionAllowed === false}
-                  trackColor={{ false: '#D6D1CA', true: '#BFA0F3' }}
-                  thumbColor={module.enabled ? COLORS.accent : '#FFFFFF'}
-                  accessibilityLabel={module.labels?.[activeLanguage] || module.key}
-                />
+                <View style={styles.moduleActions}>
+                  {module.enabled && (module.screen || MODULE_ROUTES[module.key]) ? (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      onPress={() => openModule(module)}
+                      style={styles.manageModuleButton}
+                    >
+                      <Text style={styles.manageModuleText}>{isFrench ? 'Gérer' : 'Manage'} ↗</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {!module.subscriptionAllowed ? (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      onPress={() => navigation.navigate('SubscriptionPlan', { companyId })}
+                      style={styles.lockedButton}
+                    >
+                      <Text numberOfLines={1} adjustsFontSizeToFit style={styles.lockedText}>
+                        {copy.locked} {String(module.requiredPlan || 'business')}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <GoonSwitch
+                    value={module.enabled}
+                    onValueChange={(enabled) => toggleModule(module.key, enabled)}
+                    disabled={!canManage || module.mandatory || isSaving || module.subscriptionAllowed === false}
+                    trackColor={{ false: '#D6D1CA', true: '#BFA0F3' }}
+                    thumbColor={module.enabled ? COLORS.accent : '#FFFFFF'}
+                    accessibilityLabel={module.labels?.[activeLanguage] || module.key}
+                  />
+                </View>
               </View>
             ))}
           </View>
@@ -286,29 +292,30 @@ const styles = StyleSheet.create({
   loader: { marginTop: 60 },
   moduleList: { gap: 10 },
   moduleRow: {
-    minHeight: 76,
+    minHeight: 92,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 12,
+    borderRadius: 16,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 14,
   },
   moduleIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
+    width: 48,
+    height: 48,
+    borderRadius: 12,
     backgroundColor: '#F3EEFF',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
   },
   moduleIconText: { fontSize: 19 },
-  moduleCopy: { flex: 1, paddingRight: 8 },
-  moduleTitle: { color: COLORS.text, fontSize: 15, fontWeight: '800' },
-  moduleHint: { color: COLORS.textSoft, fontSize: 12, marginTop: 3 },
+  moduleCopy: { flex: 1, minWidth: 0, paddingRight: 10 },
+  moduleTitle: { color: COLORS.text, fontSize: 16, lineHeight: 20, fontWeight: '850' },
+  moduleHint: { color: COLORS.textSoft, fontSize: 12, lineHeight: 17, marginTop: 4 },
+  moduleActions: { width: 118, minHeight: 58, alignItems: 'flex-end', justifyContent: 'center', gap: 5 },
   footer: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: COLORS.border, backgroundColor: COLORS.background },
   error: { color: COLORS.danger, fontSize: 13, lineHeight: 18, marginBottom: 8 },
   saveButton: {
@@ -320,8 +327,7 @@ const styles = StyleSheet.create({
   },
   saveButtonDisabled: { opacity: 0.5 },
   saveButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  manageModuleButton: { alignSelf: 'flex-start', marginTop: 7, paddingVertical: 3, paddingRight: 10 },
-  manageModuleText: { color: COLORS.accent, fontSize: 12, fontWeight: '800' },
-  lockedButton: { marginRight: 8, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: '#F1E9FF', borderWidth: 1, borderColor: '#DFCFF7' },
-  lockedText: { color: COLORS.accent, fontSize: 10, fontWeight: '900', textTransform: 'uppercase' },
+  manageModuleButton: { maxHeight: 28, alignSelf: 'flex-end', justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7, backgroundColor: '#F4F0FA' },
+  lockedButton: { maxWidth: 118, marginRight: 0, paddingHorizontal: 7, paddingVertical: 5, borderRadius: 999, backgroundColor: '#F1E9FF', borderWidth: 1, borderColor: '#DFCFF7' },
+  lockedText: { color: COLORS.accent, fontSize: 9, lineHeight: 12, fontWeight: '900', textTransform: 'uppercase' },
 });

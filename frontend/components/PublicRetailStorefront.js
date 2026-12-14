@@ -133,7 +133,7 @@ function distanceBetweenKm(from, to) {
 export default function PublicRetailStorefront({ companyId, companyName = '', coverSubtitle = '', categoryVisual, coverImage = '', initialProductId = '', initialProductRequestId = '', initialCouponCode = '', activityFeed = null }) {
   const { colors: theme } = useTheme();
   const { activeLanguage } = useLanguage();
-  const { isGuest } = useUser();
+  const { isGuest, user } = useUser();
   const navigation = useNavigation();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const isFrench = activeLanguage === 'fr';
@@ -169,6 +169,14 @@ export default function PublicRetailStorefront({ companyId, companyName = '', co
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+
+  // Fill the contact fields from the saved profile, without overwriting typing.
+  useEffect(() => {
+    if (isGuest || !user) return;
+    setCustomerName((current) => (current.trim() ? current : String(user.name || '').trim()));
+    setCustomerEmail((current) => (current.trim() ? current : String(user.email || '').trim()));
+    setCustomerPhone((current) => (current.trim() ? current : String(user.phone || '').trim()));
+  }, [isGuest, user?.name, user?.email, user?.phone]);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryPosition, setDeliveryPosition] = useState(null);
   const [isLocating, setIsLocating] = useState(false);

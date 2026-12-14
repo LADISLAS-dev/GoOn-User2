@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -86,7 +86,10 @@ export default function OnboardingScreen({ navigation }) {
   const listRef = useRef(null);
   const [index, setIndex] = useState(0);
   const insets = useSafeAreaInsets();
-  const { t } = useLanguage();
+  const { t: translate } = useLanguage();
+  // The welcome screens are the first run of a new install: they stay in English,
+  // which is the app default. The rest of the app follows the saved choice.
+  const t = useCallback((key, fallback) => fallback || translate(key), [translate]);
 
   const translatedSlides = useMemo(() => [
     {

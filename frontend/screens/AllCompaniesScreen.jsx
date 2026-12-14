@@ -237,8 +237,8 @@ const EditCompanyModal = ({
   color,
 }) => {
   const { t } = useLanguage();
-    const { t, activeLanguage } = useLanguage();
-    const businessTypes = useBusinessTypes(CATEGORY_OPTIONS, activeLanguage);
+  const { activeLanguage } = useLanguage();
+  const businessTypes = useBusinessTypes(CATEGORY_OPTIONS, activeLanguage);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [phone, setPhone] = useState("");

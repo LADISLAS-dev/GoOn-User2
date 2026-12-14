@@ -168,7 +168,7 @@ export default function ProWorkflowsScreen({ companyId }) {
           contentContainerStyle={styles.list}
           refreshing={refreshing}
           onRefresh={() => load(true)}
-          ListEmptyComponent={<Text style={styles.empty}>{view === 'templates' ? copy.emptyTemplates : copy.emptyRuns}</Text>}
+          ListEmptyComponent={error ? null : <Text style={styles.empty}>{view === 'templates' ? copy.emptyTemplates : copy.emptyRuns}</Text>}
         />
       )}
       <Modal visible={editorVisible} animationType="slide" onRequestClose={resetEditor}>

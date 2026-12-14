@@ -9,7 +9,7 @@ import { useUser } from '../context/UserContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import AuthPromptModal from '../components/AuthPromptModal';
 import MarketplaceMapView from '../components/MarketplaceMapView';
-import { applyToMarketplaceJob, getMarketplaceFavorites, getPublicMarketplaceListings, recordMarketplaceListingView, toggleMarketplaceFavorite } from '../services/api';
+import { applyToMarketplaceJob, getMarketplaceFavorites, getPublicMarketplaceListings, recordMarketplaceListingView, toggleMarketplaceFavorite, subscribeOfflineApiCache } from '../services/api';
 import { getDemoMarketplaceListings } from '../utils/marketplaceDemoListings';
 import { buildMarketplaceVisitNavigation } from '../utils/marketplaceContact';
 import { API_URL } from '../env';
@@ -110,6 +110,9 @@ export default function MarketplaceBrowseScreen({ navigation }) {
   }, [copy.error, isFrench, isGuest, submittedQuery, transaction, type, user?._id]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => subscribeOfflineApiCache(({ url }) => {
+    if (url === '/marketplace/public' || url === '/marketplace/public/favorites') void load(true);
+  }), [load]);
   useEffect(() => { setGalleryIndex(0); setViewerIndex(null); setFailedPhotos({}); }, [selected?._id]);
   useEffect(() => {
     if (!selected?._id || selected.testOnly || isGuest) return;
@@ -260,8 +263,9 @@ export default function MarketplaceBrowseScreen({ navigation }) {
           </View>
           {item.description ? <Text style={styles.descriptionPreview} numberOfLines={2}>{item.description}</Text> : null}
         </Pressable>
-        <TouchableOpacity style={styles.viewListingButton} onPress={() => setSelected(item)} accessibilityRole="button">
+        <TouchableOpacity style={styles.viewListingButton} onPress={() => setSelected(item)} accessibilityRole="button" activeOpacity={0.85}>
           <Text style={styles.viewListingText}>{copy.viewListing}</Text>
+          <ArrowRight size={14} color="#FFFFFF" strokeWidth={2.4} />
         </TouchableOpacity>
       </View>
     );
@@ -341,11 +345,18 @@ export default function MarketplaceBrowseScreen({ navigation }) {
           </View>
         </View>
         <View style={styles.opportunityPanel}>
-          <Text style={styles.opportunityTitle}>{copy.promptTitle}</Text>
-          <Text style={styles.opportunityDetail}>{copy.promptDetail}</Text>
-          <TouchableOpacity style={styles.opportunityButton} onPress={() => { setTransaction(''); setType('job'); }} accessibilityRole="button">
-            <Briefcase size={16} color="#FFFFFF" />
+          <View style={styles.opportunityHead}>
+            <View style={styles.opportunityIcon}>
+              <Briefcase size={18} color="#8B2FC9" strokeWidth={2.2} />
+            </View>
+            <View style={styles.opportunityCopy}>
+              <Text style={styles.opportunityTitle}>{copy.promptTitle}</Text>
+              <Text style={styles.opportunityDetail}>{copy.promptDetail}</Text>
+            </View>
+          </View>
+          <TouchableOpacity style={styles.opportunityButton} onPress={() => { setTransaction(''); setType('job'); }} accessibilityRole="button" activeOpacity={0.85}>
             <Text style={styles.opportunityButtonText}>{copy.browseJobs}</Text>
+            <ArrowRight size={15} color="#FFFFFF" strokeWidth={2.4} />
           </TouchableOpacity>
         </View>
         <View style={styles.preferencesHeader}>
@@ -374,14 +385,14 @@ export default function MarketplaceBrowseScreen({ navigation }) {
         ))}
       </View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      {loading ? <ActivityIndicator color="#176B55" style={styles.loader} /> : (
+      {loading ? <ActivityIndicator color="#8B2FC9" style={styles.loader} /> : (
         viewMode === 'list' ? (
           <FlatList
             data={listings}
             keyExtractor={(item) => String(item._id)}
             renderItem={renderListing}
             contentContainerStyle={styles.list}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor="#176B55" />}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor="#8B2FC9" />}
             ListEmptyComponent={<Text style={styles.empty}>{copy.empty}</Text>}
           />
         ) : Platform.OS === 'web' ? (
@@ -390,7 +401,7 @@ export default function MarketplaceBrowseScreen({ navigation }) {
             keyExtractor={(item) => String(item._id)}
             renderItem={renderListing}
             contentContainerStyle={styles.list}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor="#176B55" />}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor="#8B2FC9" />}
             ListEmptyComponent={<Text style={styles.empty}>{copy.noCoordinates}</Text>}
           />
         ) : (
@@ -431,7 +442,7 @@ export default function MarketplaceBrowseScreen({ navigation }) {
               <>
                 <ScrollView style={styles.applicationScroll} contentContainerStyle={styles.applicationContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                   {applicationSent ? <View style={styles.successContent}>
-                    <View style={styles.successIcon}><Check size={26} color="#176B55" /></View>
+                    <View style={styles.successIcon}><Check size={26} color="#8B2FC9" /></View>
                     <Text style={styles.successTitle}>{selected?.testOnly ? (isFrench ? 'Simulation terminée' : 'Demo completed') : (isFrench ? 'Candidature envoyée' : 'Application sent')}</Text>
                     <Text style={styles.successDescription}>{selected?.testOnly ? (isFrench ? 'Aucune candidature ni aucun CV n’a été envoyé.' : 'No application or resume was sent.') : (isFrench ? 'Votre candidature a été transmise à l’entreprise.' : 'Your application has been sent to the company.')}</Text>
                   </View> : <>
@@ -452,9 +463,9 @@ export default function MarketplaceBrowseScreen({ navigation }) {
                     ].map(({ key, label, ...props }) => <View key={key} style={styles.formField}><Text style={styles.fieldLabel}>{label}</Text><TextInput {...props} accessibilityLabel={label} placeholderTextColor="#929994" editable={!submitting} value={application[key]} onChangeText={(value) => setApplication((current) => ({ ...current, [key]: value }))} style={styles.fieldInput} maxLength={key === 'email' ? 254 : key === 'phone' ? 40 : 120} /></View>)}
                     <View style={styles.applicationSectionHeading}><Text style={styles.applicationSectionTitle}>{isFrench ? 'Votre CV' : 'Your resume'}</Text><Text style={styles.applicationRequired}>{isFrench ? 'Obligatoire' : 'Required'}</Text></View>
                     <TouchableOpacity style={[styles.resumePicker, resume && styles.resumePickerSelected]} onPress={pickResume} disabled={submitting} accessibilityRole="button" accessibilityLabel={resume ? (isFrench ? 'Modifier le CV' : 'Change resume') : (isFrench ? 'Ajouter un CV' : 'Add resume')}>
-                      <View style={styles.resumeIcon}>{resume ? <FileText size={20} color="#176B55" /> : <Upload size={20} color="#8B2FC9" />}</View>
+                      <View style={styles.resumeIcon}>{resume ? <FileText size={20} color="#8B2FC9" /> : <Upload size={20} color="#8B2FC9" />}</View>
                       <View style={styles.resumeCopy}><Text style={styles.resumeTitle} numberOfLines={2}>{resume?.name || (isFrench ? 'Ajouter votre CV' : 'Add your resume')}</Text><Text style={styles.resumeMeta}>{resume ? (isFrench ? 'Appuyer pour remplacer' : 'Tap to replace') : 'PDF / TXT · 20 MB max'}</Text></View>
-                      {resume ? <Check size={19} color="#176B55" /> : <ArrowRight size={19} color="#8B2FC9" />}
+                      {resume ? <Check size={19} color="#8B2FC9" /> : <ArrowRight size={19} color="#8B2FC9" />}
                     </TouchableOpacity>
                     <View style={styles.applicationSectionHeading}><Text style={styles.applicationSectionTitle}>{isFrench ? 'Message' : 'Message'}</Text><Text style={styles.applicationRequired}>{isFrench ? 'Facultatif' : 'Optional'}</Text></View>
                     <TextInput value={application.message} onChangeText={(message) => setApplication((current) => ({ ...current, message }))} editable={!submitting} style={[styles.fieldInput, styles.fieldMultiline]} multiline maxLength={2000} placeholder={isFrench ? 'Ajoutez un message à l’entreprise' : 'Add a message to the company'} placeholderTextColor="#929994" accessibilityLabel={isFrench ? 'Message facultatif' : 'Optional message'} />
@@ -478,7 +489,7 @@ export default function MarketplaceBrowseScreen({ navigation }) {
                     {selected?.priceMinor != null ? <Text style={styles.jobDetail}>{selectedPrice}{selected.salaryPeriod ? ` ${jobLabels[selected.salaryPeriod] || ''}` : ''}</Text> : null}
                     {selected?.jobType ? <Text style={styles.jobDetail}>{jobLabels[selected.jobType]}</Text> : null}
                     {selected?.workMode ? <Text style={styles.jobDetail}>{jobLabels[selected.workMode]}</Text> : null}
-                    {selected?.location ? <View style={styles.jobLocation}><MapPin size={18} color="#176B55" /><Text style={styles.jobDetail}>{selected.location}</Text></View> : null}
+                    {selected?.location ? <View style={styles.jobLocation}><MapPin size={18} color="#8B2FC9" /><Text style={styles.jobDetail}>{selected.location}</Text></View> : null}
                     {selected?.category ? <Text style={styles.jobDetail}>{selected.category}</Text> : null}
                   </View>
                   {selected?.description ? <View style={styles.jobSection}><Text style={styles.jobSectionTitle}>{isFrench ? 'Description du poste' : 'Job description'}</Text><Text style={styles.description}>{selected.description}</Text></View> : null}
@@ -506,7 +517,7 @@ export default function MarketplaceBrowseScreen({ navigation }) {
               </>}
               {selected?.testOnly ? <Text style={styles.demoNotice}>{copy.demoNotice}</Text> : null}
               {selected?.testOnly && selected?.listingType !== 'job' ? <TouchableOpacity style={styles.contactButton} onPress={startDemoContact} accessibilityRole="button"><Text style={styles.contactText}>{isFrench ? `Tester : ${contactLabel(selected)}` : `Try: ${contactLabel(selected)}`}</Text></TouchableOpacity> : null}
-              {!selected?.testOnly && selected?.coordinates && Platform.OS === 'web' ? <TouchableOpacity style={styles.outlineButton} onPress={() => openMap(selected)}><MapPin size={16} color="#176B55" /><Text style={styles.outlineButtonText}>{copy.map}</Text></TouchableOpacity> : null}
+              {!selected?.testOnly && selected?.coordinates && Platform.OS === 'web' ? <TouchableOpacity style={styles.outlineButton} onPress={() => openMap(selected)}><MapPin size={16} color="#8B2FC9" /><Text style={styles.outlineButtonText}>{copy.map}</Text></TouchableOpacity> : null}
               {!selected?.testOnly ? <TouchableOpacity style={styles.outlineButton} onPress={() => messageSeller(selected)}><Text style={styles.outlineButtonText}>{selected?.listingType === 'job' ? copy.message : contactLabel(selected)}</Text></TouchableOpacity> : null}
               {!selected?.testOnly ? <TouchableOpacity style={styles.contactButton} onPress={() => openSeller(selected)}><Text style={styles.contactText}>{copy.contact}</Text></TouchableOpacity> : null}
             </ScrollView>
@@ -531,71 +542,74 @@ export default function MarketplaceBrowseScreen({ navigation }) {
 
 function createStyles() {
   return StyleSheet.create({
-    root: { flex: 1, backgroundColor: '#F7F7F8' },
-    hero: { backgroundColor: '#DCE7FF', paddingBottom: 12, borderBottomLeftRadius: 16, borderBottomRightRadius: 16 },
+    root: { flex: 1, backgroundColor: '#FAF7FD' },
+    hero: { backgroundColor: '#F3E9FB', paddingBottom: 14, borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
     header: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingTop: 4, paddingBottom: 8 },
-    title: { color: '#171A20', fontSize: 20, fontWeight: '800' },
+    title: { color: '#1B1A22', fontSize: 21, fontWeight: '800', letterSpacing: -0.2 },
     headerActions: { flexDirection: 'row', gap: 4 },
     headerIconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-    opportunityPanel: { marginHorizontal: 16, marginTop: 4, padding: 14, borderRadius: 12, backgroundColor: '#FFFFFF' },
-    opportunityTitle: { color: '#8B2FC9', fontSize: 14, fontWeight: '800' },
-    opportunityDetail: { color: '#34383E', fontSize: 13, lineHeight: 18, marginTop: 4 },
-    opportunityButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 10, borderRadius: 8, backgroundColor: '#8B2FC9' },
+    opportunityPanel: { marginHorizontal: 16, marginTop: 4, padding: 14, borderRadius: 20, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#EFE2F9' },
+    opportunityHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
+    opportunityIcon: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F3E8FF' },
+    opportunityCopy: { flex: 1, minWidth: 0 },
+    opportunityTitle: { color: '#6A1FA0', fontSize: 14.5, fontWeight: '800' },
+    opportunityDetail: { color: '#4B4657', fontSize: 13, lineHeight: 18, marginTop: 3 },
+    opportunityButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12, paddingHorizontal: 16, paddingVertical: 11, borderRadius: 999, backgroundColor: '#8B2FC9' },
     opportunityButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-    preferencesHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14, marginHorizontal: 16 },
-    preferencesTitle: { color: '#20242A', fontSize: 13, fontWeight: '700' },
-    preferencesHint: { color: '#5D6470', fontSize: 11 },
-    filters: { gap: 7, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 3 },
-    filterChip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 13, borderRadius: 8, backgroundColor: '#FFFFFF' },
-    filterChipActive: { backgroundColor: '#8B2FC9' },
-    filterText: { color: '#4F5661', fontSize: 12, fontWeight: '700' },
+    preferencesHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, marginHorizontal: 16 },
+    preferencesTitle: { color: '#1B1A22', fontSize: 13.5, fontWeight: '800' },
+    preferencesHint: { color: '#8B2FC9', fontSize: 11.5, fontWeight: '600' },
+    filters: { gap: 8, paddingHorizontal: 16, paddingTop: 9, paddingBottom: 4 },
+    filterChip: { minHeight: 38, justifyContent: 'center', paddingHorizontal: 15, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#EADCF7' },
+    filterChipActive: { backgroundColor: '#8B2FC9', borderColor: '#8B2FC9' },
+    filterText: { color: '#514B5E', fontSize: 12.5, fontWeight: '700' },
     filterTextActive: { color: '#FFFFFF' },
-    searchRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12 },
-    searchBox: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E0E2E6' },
-    searchInput: { flex: 1, color: '#202823', fontSize: 14 },
-    searchButton: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#8B2FC9' },
-    transactionFilters: { flexDirection: 'row', alignSelf: 'flex-start', marginHorizontal: 16, marginTop: 10, padding: 3, borderRadius: 8, backgroundColor: '#E7E8EB' },
-    transactionFilter: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 6 },
+    searchRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 14 },
+    searchBox: { flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 14, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#EFE6F6' },
+    searchInput: { flex: 1, color: '#1B1A22', fontSize: 14 },
+    searchButton: { width: 46, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: '#8B2FC9' },
+    transactionFilters: { flexDirection: 'row', alignSelf: 'flex-start', marginHorizontal: 16, marginTop: 12, padding: 3, borderRadius: 999, backgroundColor: '#F1E5FA' },
+    transactionFilter: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 999 },
     transactionFilterActive: { backgroundColor: '#FFFFFF' },
-    transactionFilterText: { color: '#526057', fontSize: 12, fontWeight: '700' },
-    transactionFilterTextActive: { color: '#176B55' },
-    feedHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 18, marginBottom: 8 },
-    feedTitle: { color: '#282C32', fontSize: 16, fontWeight: '800' },
-    feedCount: { color: '#5D6470', fontSize: 12 },
-    viewToggle: { flexDirection: 'row', alignSelf: 'flex-start', marginHorizontal: 16, marginBottom: 8, padding: 3, borderRadius: 8, backgroundColor: '#E7E8EB' },
-    viewToggleButton: { minWidth: 76, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
+    transactionFilterText: { color: '#6A5F76', fontSize: 12, fontWeight: '700' },
+    transactionFilterTextActive: { color: '#6A1FA0' },
+    feedHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 20, marginBottom: 10 },
+    feedTitle: { color: '#1B1A22', fontSize: 18, fontWeight: '800', letterSpacing: -0.2 },
+    feedCount: { overflow: 'hidden', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: '#F3E8FF', color: '#6A1FA0', fontSize: 11.5, fontWeight: '800' },
+    viewToggle: { flexDirection: 'row', alignSelf: 'flex-start', marginHorizontal: 16, marginBottom: 10, padding: 3, borderRadius: 999, backgroundColor: '#F1E5FA' },
+    viewToggleButton: { minWidth: 78, minHeight: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 999 },
     viewToggleButtonActive: { backgroundColor: '#FFFFFF' },
-    viewToggleText: { color: '#526057', fontSize: 12, fontWeight: '700' },
+    viewToggleText: { color: '#6A5F76', fontSize: 12.5, fontWeight: '700' },
     viewToggleTextActive: { color: '#8B2FC9' },
     loader: { marginTop: 36 },
     list: { paddingHorizontal: 16, paddingBottom: 28, flexGrow: 1 },
     mapContainer: { flex: 1, position: 'relative', margin: 10, overflow: 'hidden', borderRadius: 12, borderWidth: 1, borderColor: '#DCE2EF' },
     map: { flex: 1 },
     mapEmpty: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: 'rgba(255,255,255,0.78)' },
-    card: { marginBottom: 11, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#E1E2E5', backgroundColor: '#FFFFFF' },
+    card: { marginBottom: 12, padding: 15, borderRadius: 20, borderWidth: 1, borderColor: '#EFE6F6', backgroundColor: '#FFFFFF' },
     cardTop: { minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
     badges: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
-    categoryBadge: { maxWidth: '75%', overflow: 'hidden', paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, backgroundColor: '#EAF0FF', color: '#134DB2', fontSize: 11, fontWeight: '700' },
-    recentBadge: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, backgroundColor: '#FCEBF3', color: '#A61B5B', fontSize: 11, fontWeight: '700' },
+    categoryBadge: { maxWidth: '75%', overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: '#F3E8FF', color: '#6A1FA0', fontSize: 11, fontWeight: '800' },
+    recentBadge: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 999, backgroundColor: '#FFEFE4', color: '#B4480E', fontSize: 11, fontWeight: '800' },
     demoBadge: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, backgroundColor: '#FFF0E8', color: '#A5410A', fontSize: 11, fontWeight: '800' },
     favoriteButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     listingRow: { flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 4 },
-    companyLogo: { width: 42, height: 42, borderRadius: 7, backgroundColor: '#F0F1F4' },
-    companyLogoFallback: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 7, backgroundColor: '#F3E8FF' },
+    companyLogo: { width: 46, height: 46, borderRadius: 14, backgroundColor: '#F5EFFA' },
+    companyLogoFallback: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: '#F3E8FF' },
     listingCopy: { flex: 1, minWidth: 0 },
     category: { color: '#8B2FC9', fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
-    listingTitle: { color: '#303238', fontSize: 16, lineHeight: 20, fontWeight: '800' },
+    listingTitle: { color: '#1B1A22', fontSize: 16.5, lineHeight: 21, fontWeight: '800' },
     company: { color: '#60646C', fontSize: 13, marginTop: 3 },
     transactionLabel: { color: '#176B55', fontSize: 12, fontWeight: '700', marginTop: 5 },
     metaRow: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 8 },
-    price: { maxWidth: '55%', paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, backgroundColor: '#F0F1F3', color: '#454950', fontSize: 12, fontWeight: '700', overflow: 'hidden' },
+    price: { maxWidth: '58%', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: '#FFF0E7', color: '#B4480E', fontSize: 12, fontWeight: '800', overflow: 'hidden' },
     locationRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
     locationText: { flex: 1, color: '#667085', fontSize: 12 },
     descriptionPreview: { color: '#51565F', fontSize: 13, lineHeight: 18, marginTop: 7 },
-    viewListingButton: { minHeight: 42, alignItems: 'center', justifyContent: 'center', marginTop: 11, borderRadius: 8, backgroundColor: '#8B2FC9' },
-    viewListingText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+    viewListingButton: { alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, backgroundColor: '#8B2FC9' },
+    viewListingText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
     error: { color: '#A83232', paddingHorizontal: 14, paddingVertical: 5, fontSize: 12 },
-    empty: { color: '#68756B', textAlign: 'center', marginTop: 42, fontSize: 14 },
+    empty: { color: '#6B6478', textAlign: 'center', marginTop: 42, fontSize: 14 },
     modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.42)' },
     modalSheet: { maxHeight: '90%', padding: 18, paddingBottom: Platform.OS === 'ios' ? 34 : 18, borderTopLeftRadius: 18, borderTopRightRadius: 18, backgroundColor: '#FFFFFF' },
     applicationSheet: { width: '100%', maxWidth: 600, alignSelf: 'center', height: '94%', maxHeight: '94%', padding: 0, backgroundColor: '#FFFFFF', overflow: 'hidden' },
@@ -643,7 +657,7 @@ function createStyles() {
     galleryArrowLeft: { left: 8 },
     galleryArrowRight: { right: 8 },
     galleryCount: { position: 'absolute', bottom: 8, right: 8, color: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 4, fontSize: 12, fontWeight: '700', overflow: 'hidden' },
-    photoViewer: { ...StyleSheet.absoluteFillObject, backgroundColor: '#111111', paddingHorizontal: 16 },
+    photoViewer: { ...StyleSheet.absoluteFillObject, backgroundColor: '#19151D', paddingHorizontal: 16 },
     photoViewerHeader: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     photoViewerCount: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
     photoViewerClose: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },

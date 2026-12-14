@@ -62,9 +62,9 @@ export function navigateToAppointmentDetails(appointmentId) {
   });
 }
 
-export function navigateToMyOrders() {
+export function navigateToMyOrders(params = {}) {
   runOrQueue(() => {
-    navigationRef.navigate('MyOrders');
+    navigationRef.navigate('MyOrders', params);
   });
 }
 

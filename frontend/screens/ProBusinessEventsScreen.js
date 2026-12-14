@@ -182,7 +182,7 @@ export default function ProBusinessEventsScreen({ companyId }) {
           contentContainerStyle={styles.list}
           refreshing={refreshing}
           onRefresh={() => load(true)}
-          ListEmptyComponent={<Text style={styles.empty}>{copy.empty}</Text>}
+          ListEmptyComponent={error ? null : <Text style={styles.empty}>{copy.empty}</Text>}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} />}
         />
       )}

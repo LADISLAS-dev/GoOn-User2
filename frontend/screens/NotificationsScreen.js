@@ -129,7 +129,7 @@ const NotificationsScreen = () => {
 
   const renderEmpty = () => (
     <View style={styles.emptyContainer}>
-      <Bell size={30} color="#78858B" />
+      <Bell size={30} color="#8A7F96" />
       <Text style={styles.emptyTitle}>{activeFilter === 'all' ? t('noNotifications') : (language === 'fr' ? 'Rien à afficher ici' : 'Nothing to show here')}</Text>
       <Text style={styles.emptyText}>{activeFilter === 'all' ? t('noNotificationsSub') : (language === 'fr' ? 'Les nouvelles notifications de cette catégorie apparaîtront ici.' : 'New notifications in this category will appear here.')}</Text>
       {hasMore ? <TouchableOpacity onPress={loadMoreNotifications} style={styles.loadMoreButton}><Text style={styles.loadMoreText}>{language === 'fr' ? 'Charger plus' : 'Load more'}</Text></TouchableOpacity> : null}
@@ -143,7 +143,7 @@ const NotificationsScreen = () => {
       </Text>
       {unreadCount > 0 && (
         <TouchableOpacity onPress={markAllRead} style={styles.markAllButton} accessibilityRole="button" accessibilityLabel={t('markAllRead')}>
-          <CheckCheck size={16} color="#176B55" />
+          <CheckCheck size={16} color="#8B2FC9" />
           <Text style={styles.markAllText}>{t('markAllRead')}</Text>
         </TouchableOpacity>
       )}
@@ -153,7 +153,7 @@ const NotificationsScreen = () => {
   if (isLoading && notifications.length === 0) {
     return (
       <SafeAreaView style={styles.container} edges={['bottom']}>
-        <View style={[styles.loadingContainer, { paddingTop: insets.top + 48 }]}>
+        <View style={[styles.loadingContainer, { paddingTop: insets.top + 8 }]}>
           <Text style={styles.title}>{language === 'fr' ? 'Notifications' : 'Notifications'}</Text>
           <NotificationSkeleton />
         </View>
@@ -163,7 +163,7 @@ const NotificationsScreen = () => {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
-      <View style={[styles.header, { paddingTop: insets.top + 48 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <View style={styles.titleRow}>
           <Text style={styles.title}>{language === 'fr' ? 'Notifications' : 'Notifications'}</Text>
           {unreadCount > 0 ? <View style={styles.unreadCount}><Text style={styles.unreadCountText}>{unreadCount}</Text></View> : null}
@@ -180,7 +180,7 @@ const NotificationsScreen = () => {
                 accessibilityRole="tab"
                 accessibilityState={{ selected }}
               >
-                <Icon size={15} color={selected ? '#FFFFFF' : '#516068'} />
+                <Icon size={15} color={selected ? '#FFFFFF' : '#68636F'} />
                 <Text style={[styles.filterText, selected && styles.filterTextSelected]}>{language === 'fr' ? filter.fr : filter.en}</Text>
               </TouchableOpacity>
             );
@@ -193,7 +193,7 @@ const NotificationsScreen = () => {
         renderItem={renderItem}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
-        ListFooterComponent={isLoadingMore ? <ActivityIndicator style={styles.footerLoader} color="#176B55" /> : null}
+        ListFooterComponent={isLoadingMore ? <ActivityIndicator style={styles.footerLoader} color="#8B2FC9" /> : null}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
         onEndReached={loadMoreNotifications}
@@ -202,8 +202,8 @@ const NotificationsScreen = () => {
           <RefreshControl
             refreshing={isLoading}
             onRefresh={() => fetchNotifications()}
-            tintColor="#176B55"
-            colors={['#176B55']}
+            tintColor="#8B2FC9"
+            colors={['#8B2FC9']}
           />
         }
       />
@@ -212,16 +212,16 @@ const NotificationsScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F3F6F5' },
-  header: { paddingTop: 0, paddingHorizontal: 20, paddingBottom: 4, backgroundColor: '#F3F6F5' },
+  container: { flex: 1, backgroundColor: '#F7F2FB' },
+  header: { paddingTop: 0, paddingHorizontal: 20, paddingBottom: 4, backgroundColor: '#F7F2FB' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 12 },
-  title: { color: '#202823', fontSize: 24, lineHeight: 30, fontWeight: '800' },
-  unreadCount: { minWidth: 24, height: 24, paddingHorizontal: 6, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#176B55' },
+  title: { color: '#19171D', fontSize: 26, lineHeight: 32, fontWeight: '900', letterSpacing: -0.5 },
+  unreadCount: { minWidth: 24, height: 24, paddingHorizontal: 6, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#8B2FC9' },
   unreadCountText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
   filters: { gap: 8, paddingRight: 20, paddingBottom: 10 },
-  filterButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 13, borderWidth: 1, borderColor: '#DDE5E1', borderRadius: 20, backgroundColor: '#FFFFFF' },
-  filterButtonSelected: { borderColor: '#176B55', backgroundColor: '#176B55' },
-  filterText: { color: '#516068', fontSize: 11, fontWeight: '700' },
+  filterButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 13, borderWidth: 1, borderColor: '#EBDFF7', borderRadius: 999, backgroundColor: '#FFFFFF' },
+  filterButtonSelected: { borderColor: '#8B2FC9', backgroundColor: '#8B2FC9' },
+  filterText: { color: '#68636F', fontSize: 12, fontWeight: '800' },
   filterTextSelected: { color: '#FFFFFF' },
   loadingContainer: {
     flex: 1,
@@ -233,12 +233,12 @@ const styles = StyleSheet.create({
   loadingText: { color: '#666', fontSize: 14 },
   skeletonList: { width: '100%', gap: 9, marginTop: 10 },
   skeletonRow: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12, backgroundColor: '#FFFFFF' },
-  skeletonImage: { width: 52, height: 52, borderRadius: 12, backgroundColor: '#E6ECE9' },
+  skeletonImage: { width: 52, height: 52, borderRadius: 12, backgroundColor: '#EFE4F8' },
   skeletonCopy: { flex: 1, gap: 7 },
-  skeletonTitle: { width: '54%', height: 11, borderRadius: 6, backgroundColor: '#E6ECE9' },
-  skeletonMessage: { width: '88%', height: 9, borderRadius: 5, backgroundColor: '#EEF2F0' },
-  skeletonMessageShort: { width: '62%', height: 9, borderRadius: 5, backgroundColor: '#EEF2F0' },
-  list: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 32 },
+  skeletonTitle: { width: '54%', height: 11, borderRadius: 6, backgroundColor: '#EFE4F8' },
+  skeletonMessage: { width: '88%', height: 9, borderRadius: 5, backgroundColor: '#F1EAF9' },
+  skeletonMessageShort: { width: '62%', height: 9, borderRadius: 5, backgroundColor: '#F1EAF9' },
+  list: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 32 },
   listHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -246,7 +246,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     marginBottom: 4,
   },
-  count: { fontSize: 12, color: '#69766F' },
+  count: { fontSize: 12, color: '#68636F' },
   markAllButton: {
     minHeight: 34,
     flexDirection: 'row',
@@ -254,9 +254,9 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 9,
     borderRadius: 8,
-    backgroundColor: '#E7F1EC',
+    backgroundColor: '#F3E9FB',
   },
-  markAllText: { color: '#176B55', fontSize: 11, fontWeight: '700' },
+  markAllText: { color: '#8B2FC9', fontSize: 11, fontWeight: '700' },
   emptyContainer: {
     flex: 1,
     alignItems: 'center',
@@ -265,10 +265,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   emptyEmoji: { fontSize: 48, marginBottom: 8 },
-  emptyTitle: { fontSize: 16, fontWeight: '700', color: '#202823' },
-  emptyText: { maxWidth: 280, fontSize: 12, lineHeight: 18, color: '#69766F', textAlign: 'center' },
+  emptyTitle: { fontSize: 16, fontWeight: '700', color: '#19171D' },
+  emptyText: { maxWidth: 280, fontSize: 12, lineHeight: 18, color: '#68636F', textAlign: 'center' },
   loadMoreButton: { minHeight: 38, justifyContent: 'center', paddingHorizontal: 12, marginTop: 10 },
-  loadMoreText: { color: '#176B55', fontSize: 12, fontWeight: '800' },
+  loadMoreText: { color: '#8B2FC9', fontSize: 12, fontWeight: '800' },
   footerLoader: { marginVertical: 14 },
 });
 

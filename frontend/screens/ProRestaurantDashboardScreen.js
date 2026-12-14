@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { Pencil } from 'lucide-react-native';
+import { CreditCard, Pencil } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
 import {
   createPayPalConnectLink,
@@ -26,7 +26,7 @@ import {
 } from '../services/api';
 
 const COLORS = {
-  background: '#0D0B12', surface: '#17141E', surfaceRaised: '#211B2B', border: '#30283B',
+  background: '#100D13', surface: '#19151D', surfaceRaised: '#211B2B', border: '#30283B',
   text: '#F6F2FA', muted: '#A9A1B3', violet: '#8B5CF6', violetLight: '#C4B5FD',
   green: '#53D69A', amber: '#F5BD62',
 };
@@ -81,7 +81,7 @@ export default function ProRestaurantDashboardScreen({ companyId, onboardingFlow
         setup: 'Terminez la vitrine de votre restaurant',
         setupDetail: 'Ajoutez vos photos, horaires et spécialités pour accueillir vos clients.',
         editProfile: 'Configurer ma vitrine', loading: 'Actualisation…',
-        payments: 'Encaissements', paymentAccountsDetail: 'Connectez votre compte Stripe existant. Gérez la banque ou la carte de versement dans Stripe. Commission GoOn : 3 % + 0,30 $ par commande Stripe.',
+        payments: 'Encaissements', paymentsAction: 'Paramétrer les paiements', paymentAccountsDetail: 'Connectez votre compte Stripe existant. Gérez la banque ou la carte de versement dans Stripe. Commission GoOn : 3 % + 0,30 $ par commande Stripe.',
         stripe: 'Compte Stripe', paypal: 'PayPal', connect: 'Connecter', connectStripe: 'Connecter Stripe', finishSetup: 'Terminer',
         debitCard: 'Carte de débit', bankAccount: 'Compte bancaire',
         continue: 'Continuer', cancel: 'Annuler', paypalConsentTitle: 'Autoriser PayPal',
@@ -99,7 +99,7 @@ export default function ProRestaurantDashboardScreen({ companyId, onboardingFlow
         setup: 'Finish your restaurant storefront',
         setupDetail: 'Add photos, opening hours and specialties to welcome customers.',
         editProfile: 'Set up storefront', loading: 'Refreshing…',
-        payments: 'Payments', paymentAccountsDetail: 'Connect your existing Stripe account. Manage your payout bank or card in Stripe. GoOn fee: 3% + $0.30 per Stripe order.',
+        payments: 'Payments', paymentsAction: 'Set up payments', paymentAccountsDetail: 'Connect your existing Stripe account. Manage your payout bank or card in Stripe. GoOn fee: 3% + $0.30 per Stripe order.',
         stripe: 'Stripe account', paypal: 'PayPal', connect: 'Connect', connectStripe: 'Connect Stripe', finishSetup: 'Finish setup',
         debitCard: 'Debit card', bankAccount: 'Bank account',
         continue: 'Continue', cancel: 'Cancel', paypalConsentTitle: 'Authorize PayPal',
@@ -317,6 +317,11 @@ export default function ProRestaurantDashboardScreen({ companyId, onboardingFlow
           <TouchableOpacity style={styles.operation} onPress={() => navigation.navigate('CompanyOverview', { companyId, editInfo: true })} accessibilityRole="button">
             <View style={styles.operationIcon}><Pencil size={18} color={COLORS.violetLight} /></View>
             <Text style={styles.operationLabel}>{isFrench ? 'Informations de l’entreprise' : 'Business information'}</Text>
+            <Text style={styles.operationArrow}>↗</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.operation} onPress={() => navigation.navigate('CompanyPaymentSettings', { companyId })} accessibilityRole="button">
+            <View style={styles.operationIcon}><CreditCard size={18} color={COLORS.violetLight} /></View>
+            <Text style={styles.operationLabel}>{copy.paymentsAction}</Text>
             <Text style={styles.operationArrow}>↗</Text>
           </TouchableOpacity>
           {MODULES.filter((module) => enabledModules.has(module.key)).map((module) => (

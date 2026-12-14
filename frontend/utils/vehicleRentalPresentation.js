@@ -61,6 +61,49 @@ export function getVehicleRentalCardImage(service, index, kind) {
   return service?.imageSource === 'owner' ? storedImages[0] || fallbackImage : fallbackImage;
 }
 
+// Build one clean title: "Honda Civic" + "Honda" must not read "Honda Civic Honda".
+export function getVehicleRentalDisplayName(service) {
+  const words = [service?.brand, service?.name]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+    .join(' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  const seen = new Set();
+  const unique = words.filter((word) => {
+    const key = word.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!key) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const title = unique.join(' ').trim();
+  return title || String(service?.name || '').trim();
+}
+
+export const VEHICLE_RENTAL_PRICE_UNITS = ['day', 'week', 'month'];
+
+export function getVehicleRentalPriceUnit(service) {
+  const unit = String(service?.priceUnit || '').toLowerCase();
+  return VEHICLE_RENTAL_PRICE_UNITS.includes(unit) ? unit : 'day';
+}
+
+export function getVehicleRentalPriceUnitLabel(service, isFrench = false) {
+  const unit = getVehicleRentalPriceUnit(service);
+  if (unit === 'week') return isFrench ? '/ semaine' : '/ week';
+  if (unit === 'month') return isFrench ? '/ mois' : '/ month';
+  return isFrench ? '/ jour' : '/ day';
+}
+
+// Number of billable periods for a rental of N days.
+export function getVehicleRentalBillingUnits(service, days) {
+  const count = Math.max(1, Number(days) || 1);
+  const unit = getVehicleRentalPriceUnit(service);
+  if (unit === 'week') return Math.ceil(count / 7);
+  if (unit === 'month') return Math.ceil(count / 30);
+  return count;
+}
+
 export function formatVehicleRentalPrice(service, isFrench = false) {
   const price = Number(service?.price);
   if (!Number.isFinite(price) || price <= 0) return isFrench ? 'Sur demande' : 'Price on request';

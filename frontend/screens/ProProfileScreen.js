@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { ArrowLeft } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { updateMyProfile } from '../services/api';
+import { updateMyProfile, uploadMediaAssetIfEnabled } from '../services/api';
 import { auth } from '../services/firebase';
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -44,6 +44,7 @@ export default function ProfileScreen() {
   const [email, setEmail] = useState('');
   const [bio, setBio] = useState('');
   const [avatar, setAvatar] = useState('');
+  const [avatarAsset, setAvatarAsset] = useState(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -51,6 +52,7 @@ export default function ProfileScreen() {
     setEmail(user?.email || '');
     setBio(user?.bio || '');
     setAvatar(user?.avatar || '');
+    setAvatarAsset(null);
   }, [user?.name, user?.email, user?.bio, user?.avatar]);
 
   const pickAvatar = async () => {
@@ -67,6 +69,7 @@ export default function ProfileScreen() {
 
       if (!result.canceled && result.assets?.[0]?.uri) {
         setAvatar(result.assets[0].uri);
+        setAvatarAsset(result.assets[0]);
       }
     } catch (e) {
       console.warn('Avatar picker error:', e?.message || e);
@@ -90,9 +93,24 @@ export default function ProfileScreen() {
     try {
       setSaving(true);
       const isLocalAvatar = isLocalAssetUri(avatar) && !String(avatar).includes('/uploads/');
+      const s3Avatar = isLocalAvatar && avatarAsset
+        ? await uploadMediaAssetIfEnabled({
+            asset: { ...avatarAsset, uri: avatar, fileName: avatarAsset.fileName || inferAvatarFileName(avatar), mimeType: avatarAsset.mimeType || inferAvatarMimeType(avatar) },
+            purpose: 'avatar',
+          })
+        : null;
 
       let payload;
-      if (isLocalAvatar) {
+      if (s3Avatar) {
+        payload = {
+          firebaseUid,
+          name: cleanName,
+          email: cleanEmail,
+          bio: cleanBio,
+          avatar: s3Avatar.url,
+          avatarMediaAssetId: s3Avatar.mediaAssetId,
+        };
+      } else if (isLocalAvatar) {
         const formData = new FormData();
         formData.append('firebaseUid', firebaseUid);
         formData.append('name', cleanName);
@@ -111,6 +129,7 @@ export default function ProfileScreen() {
           email: cleanEmail,
           bio: cleanBio,
           avatar: sanitizeAvatarForServer(avatar),
+          avatarMediaAssetId: avatar === user?.avatar ? user?.avatarMediaAssetId || null : null,
         };
       }
 

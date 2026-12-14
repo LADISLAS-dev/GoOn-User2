@@ -314,7 +314,7 @@ export default function ProProcurementScreen({ companyId }) {
           renderItem={activeTab === 'suppliers' ? renderSupplier : renderOrder}
           contentContainerStyle={styles.listContent}
           ItemSeparatorComponent={() => <View style={styles.separator} />}
-          ListEmptyComponent={<Text style={styles.empty}>{activeTab === 'suppliers' ? copy.noSuppliers : copy.noOrders}</Text>}
+          ListEmptyComponent={error ? null : <Text style={styles.empty}>{activeTab === 'suppliers' ? copy.noSuppliers : copy.noOrders}</Text>}
         />
       )}
 

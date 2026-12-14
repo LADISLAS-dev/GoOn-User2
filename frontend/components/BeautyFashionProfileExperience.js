@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Image, ImageBackground, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Alert, Image, ImageBackground, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Bell, Bike, CalendarDays, CarFront, Check, ChevronLeft, ChevronRight, Clock3, CreditCard, Grid2X2, Heart, ImagePlus, LayoutDashboard, MapPin, Minus, Pencil, Phone, Plus, Search, ShoppingBag, SlidersHorizontal, Sparkles, Star, Tags, Trash2, Truck, UserRound, X } from 'lucide-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
-import { getVehicleRentalCardImage, getVehicleRentalImageSet, getVehicleRentalKind, getVehicleRentalVocabulary } from '../utils/vehicleRentalPresentation';
+import { getVehicleRentalCardImage, getVehicleRentalDisplayName, getVehicleRentalImageSet, getVehicleRentalKind, getVehicleRentalPriceUnit, getVehicleRentalPriceUnitLabel, getVehicleRentalVocabulary } from '../utils/vehicleRentalPresentation';
 import BusinessAddressLink from './BusinessAddressLink';
 
 const ACCENT = '#F47732';
@@ -16,6 +16,13 @@ function displayPrice(service, isFrench) {
   const price = Number(service?.price);
   if (!Number.isFinite(price) || price <= 0) return isFrench ? 'Sur demande' : 'Price on request';
   return isFrench ? `${price.toLocaleString('fr-FR')} $` : `$${price.toFixed(2)}`;
+}
+
+function rentalUnitWord(service, isFrench) {
+  const unit = getVehicleRentalPriceUnit(service);
+  if (unit === 'week') return isFrench ? 'par semaine' : 'per week';
+  if (unit === 'month') return isFrench ? 'par mois' : 'per month';
+  return isFrench ? 'par jour' : 'per day';
 }
 
 function getServiceImages(service) {
@@ -114,6 +121,31 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
   const [rentalTypeFilter, setRentalTypeFilter] = useState('');
   const [rentalPickupLocation, setRentalPickupLocation] = useState(String(company?.location || company?.address || company?.city || '').trim());
   const [rentalPickupDraft, setRentalPickupDraft] = useState('');
+  // The card shows the saved address; the field starts empty for a new address.
+  const openRentalPickup = () => {
+    setRentalPickupDraft('');
+    setRentalPickupModalVisible(true);
+  };
+  const openRentalPickupInMaps = async () => {
+    const address = String(rentalPickupLocation || company?.location || company?.address || '').trim();
+    if (!address) return;
+    const url = Platform.OS === 'ios'
+      ? `http://maps.apple.com/?q=${encodeURIComponent(address)}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (supported) await Linking.openURL(url);
+    } catch (_) {
+      // Keep the sheet open when no map app is available.
+    }
+  };
+  const applyRentalPickup = () => {
+    Keyboard.dismiss();
+    const next = String(rentalPickupDraft || '').trim()
+      || String(company?.location || company?.address || company?.city || '').trim();
+    setRentalPickupLocation(next);
+    setRentalPickupModalVisible(false);
+  };
   const [rentalPickupModalVisible, setRentalPickupModalVisible] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [sortByPrice, setSortByPrice] = useState(false);
@@ -348,8 +380,8 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
           <TouchableOpacity style={homeStyles.rentalListingInfo} onPress={() => openServiceDetails(service)} activeOpacity={0.85}>
             {company?.location ? <BusinessAddressLink style={homeStyles.rentalLocationRow} address={company.location} onPress={onOpenLocation} isFrench={isFrench} textStyle={[homeStyles.rentalLocation, { color: designVisual?.muted || MUTED }]} iconColor={designVisual?.muted || MUTED} iconSize={11} /> : null}
             <View style={homeStyles.rentalListingTitleRow}>
-              <Text style={[homeStyles.rentalListingName, { color: designVisual?.text || INK }]} numberOfLines={2}>{service?.name}</Text>
-              <Text style={[homeStyles.rentalListingPrice, { color: accentColor || ACCENT }]} numberOfLines={2}>{displayPrice(service, isFrench)}{Number(service?.price) > 0 ? ` / ${isFrench ? 'jour' : 'day'}` : ''}</Text>
+              <Text style={[homeStyles.rentalListingName, { color: designVisual?.text || INK }]} numberOfLines={2}>{getVehicleRentalDisplayName(service) || service?.name}</Text>
+              <Text style={[homeStyles.rentalListingPrice, { color: accentColor || ACCENT }]} numberOfLines={2}>{displayPrice(service, isFrench)}{Number(service?.price) > 0 ? ` ${getVehicleRentalPriceUnitLabel(service, isFrench)}` : ''}</Text>
             </View>
             {service?.description ? <Text style={[homeStyles.rentalListingDescription, { color: designVisual?.muted || MUTED }]} numberOfLines={2}>{service.description}</Text> : null}
             {serviceCategory ? <Text style={[homeStyles.providerCategory, { color: accentColor || ACCENT }]} numberOfLines={1}>{serviceCategory}</Text> : null}
@@ -385,7 +417,7 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
           <Image source={{ uri: resolveAvatarUri(image, API_URL) }} style={homeStyles.rentalExploreImage} />
           <View style={homeStyles.rentalExploreCopy}>
             {!!category ? <Text style={[homeStyles.rentalExploreCategory, { color: accentColor || ACCENT }]} numberOfLines={1}>{category}</Text> : null}
-            <Text style={[homeStyles.rentalExploreName, { color: designVisual?.text || INK }]} numberOfLines={2}>{[service.brand, service.name].filter(Boolean).join(' ')}</Text>
+            <Text style={[homeStyles.rentalExploreName, { color: designVisual?.text || INK }]} numberOfLines={2}>{getVehicleRentalDisplayName(service)}</Text>
             {!!service.description ? <Text style={[homeStyles.rentalExploreDescription, { color: designVisual?.muted || MUTED }]} numberOfLines={2}>{service.description}</Text> : null}
             {!!company?.location ? <BusinessAddressLink style={homeStyles.rentalLocationRow} address={company.location} onPress={onOpenLocation} isFrench={isFrench} textStyle={[homeStyles.rentalLocation, { color: designVisual?.muted || MUTED }]} iconColor={designVisual?.muted || MUTED} iconSize={11} /> : null}
           </View>
@@ -395,7 +427,7 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
             <Heart size={16} color={saved ? accentColor || ACCENT : MUTED} fill={saved ? accentColor || ACCENT : 'transparent'} />
           </TouchableOpacity>
           <Text style={[homeStyles.rentalExplorePrice, { color: designVisual?.text || INK }]}>{displayPrice(service, isFrench)}</Text>
-          {Number(service.price) > 0 ? <Text style={[homeStyles.rentalPerDay, { color: designVisual?.muted || MUTED }]}>{isFrench ? 'par jour' : 'per day'}</Text> : null}
+          {Number(service.price) > 0 ? <Text style={[homeStyles.rentalPerDay, { color: designVisual?.muted || MUTED }]}>{rentalUnitWord(service, isFrench)}</Text> : null}
           <TouchableOpacity style={[homeStyles.rentalDetailsButton, { borderColor: accentColor || ACCENT }]} onPress={() => openServiceDetails(service)} accessibilityRole="button">
             <Text style={[homeStyles.rentalDetailsButtonText, { color: accentColor || ACCENT }]}>{copy.viewDetails}</Text>
           </TouchableOpacity>
@@ -424,13 +456,20 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
           <View style={homeStyles.rentalFeaturedTitleRow}>
             <View style={homeStyles.rentalFeaturedTitleCopy}>
               {!!serviceCategory ? <Text style={[homeStyles.rentalExploreCategory, { color: accentColor || ACCENT }]} numberOfLines={1}>{serviceCategory}</Text> : null}
-              <Text style={[homeStyles.rentalFeaturedName, { color: designVisual?.text || INK }]} numberOfLines={2}>{[service.brand, service.name].filter(Boolean).join(' ')}</Text>
+              <Text style={[homeStyles.rentalFeaturedName, { color: designVisual?.text || INK }]} numberOfLines={2}>{getVehicleRentalDisplayName(service)}</Text>
             </View>
             <Text style={[homeStyles.rentalFeaturedPrice, { color: accentColor || ACCENT }]} numberOfLines={2}>
-              {displayPrice(service, isFrench)}{Number(service.price) > 0 ? ` / ${isFrench ? 'jour' : 'day'}` : ''}
+              {displayPrice(service, isFrench)}{Number(service.price) > 0 ? ` ${getVehicleRentalPriceUnitLabel(service, isFrench)}` : ''}
             </Text>
           </View>
           {service?.description ? <Text style={[homeStyles.rentalExploreDescription, { color: designVisual?.muted || MUTED }]} numberOfLines={2}>{service.description}</Text> : null}
+          {(service?.seats || service?.transmission || service?.fuelType) ? (
+            <View style={homeStyles.rentalFeaturedSpecs}>
+              {service.seats ? <Text style={homeStyles.rentalFeaturedSpec}>{service.seats} {isFrench ? 'places' : 'seats'}</Text> : null}
+              {service.transmission ? <Text style={homeStyles.rentalFeaturedSpec}>{service.transmission}</Text> : null}
+              {service.fuelType ? <Text style={homeStyles.rentalFeaturedSpec}>{service.fuelType}</Text> : null}
+            </View>
+          ) : null}
           {(service.rating || service.reviewCount) ? <Text style={homeStyles.rentalFeaturedRating}>★ {service.rating || ''}{service.reviewCount ? ` (${service.reviewCount})` : ''}</Text> : null}
           <TouchableOpacity style={[homeStyles.rentalFeaturedButton, { backgroundColor: accentColor || ACCENT }]} onPress={() => openServiceDetails(service)} accessibilityRole="button">
             <Text style={homeStyles.rentalFeaturedButtonText}>{copy.viewDetails}</Text>
@@ -440,7 +479,7 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
     );
   };
   return (
-    <SafeAreaView style={[homeStyles.safeArea, isVehicleRental && { backgroundColor: designVisual?.background || '#F7F1EC' }]} edges={['bottom']}>
+    <View style={[homeStyles.safeArea, isVehicleRental && { backgroundColor: designVisual?.background || '#F7F1EC' }]}>
       <ScrollView style={[homeStyles.mainContent, isVehicleRental && { backgroundColor: designVisual?.background || '#F7F1EC' }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={homeStyles.content}>
         {isVehicleRental && rentalExplore ? (
           <View style={homeStyles.rentalExploreHeader}>
@@ -451,12 +490,6 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
               <Text style={[homeStyles.rentalExploreTitle, { color: designVisual?.text || INK }]}>{copy.exploreCars}</Text>
               <Text style={[homeStyles.rentalExploreCount, { color: designVisual?.muted || MUTED }]}>{matchingServices.length} {isFrench ? 'offres' : 'listings'}</Text>
             </View>
-          </View>
-        ) : null}
-        {isVehicleRental && !rentalExplore ? (
-          <View>
-            <Text style={[homeStyles.rentalHomeTitle, { color: designVisual?.text || INK }]}>{copy.findCar}</Text>
-            <Text style={[homeStyles.rentalHomeSubtitle, { color: designVisual?.muted || MUTED }]} numberOfLines={2}>{company?.description || copy.rentalSubtitle(services.length)}</Text>
           </View>
         ) : null}
         <View style={homeStyles.searchRow}>
@@ -486,15 +519,51 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
         ) : null}
 
         {isVehicleRental && !rentalExplore ? (
-          <TouchableOpacity style={[homeStyles.rentalPickupBar, { backgroundColor: designVisual?.text || INK }]} onPress={() => { setRentalPickupDraft(rentalPickupLocation); setRentalPickupModalVisible(true); }} accessibilityRole="button" accessibilityLabel={copy.pickupLocation}>
-              <MapPin size={15} color="#FFFFFF" />
+          <TouchableOpacity style={[homeStyles.rentalPickupBar, { backgroundColor: designVisual?.text || INK }]} onPress={openRentalPickup} accessibilityRole="button" accessibilityLabel={copy.pickupLocation}>
+              <View style={homeStyles.rentalPickupIcon}>
+                <MapPin size={16} color="#FFFFFF" />
+              </View>
               <View style={homeStyles.rentalPickupCopy}>
                 <Text style={homeStyles.rentalPickupEyebrow}>{copy.pickupLocation}</Text>
-                <Text style={homeStyles.rentalPickupValue} numberOfLines={1}>{company?.location || copy.pickupPending}</Text>
+                <Text style={homeStyles.rentalPickupValue} numberOfLines={2}>{rentalPickupLocation || company?.location || copy.pickupPending}</Text>
               </View>
-              <ChevronRight size={17} color="#FFFFFF" />
+              <View style={homeStyles.rentalPickupChange}>
+                <Text style={homeStyles.rentalPickupChangeText}>{isFrench ? 'Modifier' : 'Change'}</Text>
+                <ChevronRight size={15} color="#FFFFFF" />
+              </View>
           </TouchableOpacity>
-        ) : !isVehicleRental ? <TouchableOpacity style={homeStyles.hero} activeOpacity={0.92} disabled={!services.length} onPress={() => services[0] && onBookService?.(services[0])}>
+        ) : null}
+
+        {isVehicleRental && !rentalExplore ? (
+          <>
+            {cover ? (
+              <View style={[homeStyles.rentalCoverCard, { borderColor: designVisual?.shape || LINE }]}>
+                <ImageBackground source={{ uri: resolveAvatarUri(cover, API_URL) }} style={homeStyles.rentalCoverImage} imageStyle={homeStyles.rentalCoverImageStyle}>
+                  <View style={homeStyles.rentalCoverShade} />
+                  <View style={homeStyles.rentalCoverFooter}>
+                    {company?.logo ? (
+                      <Image source={{ uri: resolveAvatarUri(company.logo, API_URL) }} style={homeStyles.rentalCoverLogo} />
+                    ) : (
+                      <View style={homeStyles.rentalCoverLogoFallback}>
+                        <Text style={homeStyles.rentalCoverLogoText}>{(company?.name || '?')[0]?.toUpperCase()}</Text>
+                      </View>
+                    )}
+                    <View style={homeStyles.rentalCoverCopy}>
+                      <Text style={homeStyles.rentalCoverName} numberOfLines={1}>{company?.name}</Text>
+                      {!!businessTypeLabel ? <Text style={homeStyles.rentalCoverMeta} numberOfLines={1}>{businessTypeLabel}</Text> : null}
+                    </View>
+                  </View>
+                </ImageBackground>
+              </View>
+            ) : null}
+            <View style={homeStyles.rentalHomeHead}>
+              <Text style={[homeStyles.rentalHomeTitle, { color: designVisual?.text || INK }]}>{copy.findCar}</Text>
+              <Text style={[homeStyles.rentalHomeSubtitle, { color: designVisual?.muted || MUTED }]} numberOfLines={2}>{company?.description || copy.rentalSubtitle(services.length)}</Text>
+            </View>
+          </>
+        ) : null}
+
+        {!isVehicleRental ? (<TouchableOpacity style={homeStyles.hero} activeOpacity={0.92} disabled={!services.length} onPress={() => services[0] && onBookService?.(services[0])}>
             {cover ? <ImageBackground source={{ uri: resolveAvatarUri(cover, API_URL) }} style={homeStyles.heroImage} imageStyle={homeStyles.heroImageStyle}>
               <View style={homeStyles.heroShade} />
               <View style={homeStyles.heroCopy}>
@@ -509,7 +578,8 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
                 <View style={[homeStyles.heroCta, { backgroundColor: accentColor || ACCENT }]}><Text style={homeStyles.heroCtaText}>{copy.book}</Text></View>
               </View>
             )}
-        </TouchableOpacity> : null}
+        </TouchableOpacity>
+        ) : null}
 
         {isVehicleRental && !rentalExplore ? (
           categories.some((category) => category.id !== 'all') ? (
@@ -614,19 +684,56 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
         <View style={{ height: 8 }} />
       </ScrollView>
 
-      <Modal visible={rentalPickupModalVisible} animationType="slide" transparent onRequestClose={() => setRentalPickupModalVisible(false)}>
-        <View style={homeStyles.serviceModalOverlay}>
-          <View style={homeStyles.rentalFilterSheet}>
-            <View style={homeStyles.serviceModalHeader}>
-              <Text style={[homeStyles.rentalFilterTitle, { color: designVisual?.text || INK }]}>{copy.pickupLocation}</Text>
-              <TouchableOpacity onPress={() => setRentalPickupModalVisible(false)} accessibilityRole="button" accessibilityLabel={isFrench ? 'Fermer' : 'Close'}><X size={20} color={MUTED} /></TouchableOpacity>
+      <Modal visible={rentalPickupModalVisible} animationType="slide" transparent presentationStyle="overFullScreen" onRequestClose={() => setRentalPickupModalVisible(false)}>
+        {/* The keyboard view is the full-screen dim layer, so no empty strip stays under the sheet. */}
+        <KeyboardAvoidingView style={homeStyles.serviceModalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <View style={[homeStyles.rentalFilterSheet, { paddingBottom: Math.max(safeAreaInsets.bottom || 0, 18) }]}>
+              <View style={homeStyles.sheetHandle} />
+              <View style={homeStyles.serviceModalHeader}>
+                <Text style={[homeStyles.rentalFilterTitle, { color: designVisual?.text || INK }]}>{copy.pickupLocation}</Text>
+                <TouchableOpacity onPress={() => setRentalPickupModalVisible(false)} accessibilityRole="button" accessibilityLabel={isFrench ? 'Fermer' : 'Close'}><X size={20} color={MUTED} /></TouchableOpacity>
+              </View>
+              <TouchableOpacity
+                style={[homeStyles.rentalAddressCard, { borderColor: designVisual?.shape || LINE }]}
+                onPress={openRentalPickupInMaps}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={isFrench ? 'Ouvrir l’adresse dans la carte' : 'Open the address in maps'}
+              >
+                <View style={[homeStyles.rentalAddressIcon, { backgroundColor: designVisual?.shape || '#F1E7DF' }]}>
+                  <MapPin size={17} color={accentColor || ACCENT} />
+                </View>
+                <View style={homeStyles.rentalAddressCopy}>
+                  <Text style={homeStyles.rentalAddressEyebrow}>{isFrench ? 'Adresse de départ' : 'Departure address'}</Text>
+                  <Text style={[homeStyles.rentalAddressValue, { color: designVisual?.text || INK }]} numberOfLines={2}>{rentalPickupLocation || company?.location || copy.pickupPending}</Text>
+                </View>
+                <View style={homeStyles.rentalAddressLink}>
+                  <Text style={[homeStyles.rentalAddressLinkText, { color: accentColor || ACCENT }]}>{isFrench ? 'Carte' : 'Map'}</Text>
+                  <ChevronRight size={15} color={accentColor || ACCENT} />
+                </View>
+              </TouchableOpacity>
+              <Text style={homeStyles.rentalFieldLabel}>{isFrench ? 'Ou saisir une autre adresse' : 'Or type another address'}</Text>
+              <TextInput
+                value={rentalPickupDraft}
+                onChangeText={setRentalPickupDraft}
+                placeholder={isFrench ? 'Nouvelle adresse' : 'New address'}
+                placeholderTextColor={MUTED}
+                style={homeStyles.rentalPickupInput}
+                returnKeyType="done"
+                onSubmitEditing={applyRentalPickup}
+                blurOnSubmit
+              />
+              <TouchableOpacity
+                style={[homeStyles.rentalFilterApply, { backgroundColor: accentColor || ACCENT }]}
+                onPress={applyRentalPickup}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={isFrench ? 'Utiliser cette adresse' : 'Use this location'}
+              >
+                <Text style={homeStyles.rentalFilterApplyText}>{isFrench ? 'Utiliser cette adresse' : 'Use this location'}</Text>
+              </TouchableOpacity>
             </View>
-            <TextInput value={rentalPickupDraft} onChangeText={setRentalPickupDraft} placeholder={company?.location || copy.pickupPending} placeholderTextColor={MUTED} style={homeStyles.rentalPickupInput} returnKeyType="done" />
-            <TouchableOpacity style={[homeStyles.rentalFilterApply, { backgroundColor: accentColor || ACCENT }]} onPress={() => { setRentalPickupLocation(rentalPickupDraft.trim()); setRentalPickupModalVisible(false); }} accessibilityRole="button">
-              <Text style={homeStyles.rentalFilterApplyText}>{isFrench ? 'Utiliser cette adresse' : 'Use this location'}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal visible={serviceFiltersVisible && !isVehicleRental} animationType="slide" transparent onRequestClose={() => setServiceFiltersVisible(false)}>
@@ -823,7 +930,7 @@ function BeautyFashionUserHome({ company, services, isFrench, user, onBookServic
         </SafeAreaView>
       </Modal>
 
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -862,6 +969,7 @@ export default function BeautyFashionProfileExperience({
   activityFeed = null,
 }) {
   const isPro = mode === 'pro';
+  const screenInsets = useSafeAreaInsets();
   const [section, setSection] = useState('booking');
   const [categoryManagerVisible, setCategoryManagerVisible] = useState(false);
   const [categoryDraft, setCategoryDraft] = useState([]);
@@ -1001,11 +1109,14 @@ export default function BeautyFashionProfileExperience({
   }
 
   return (
-    <View style={styles.root}>
-      <View style={styles.cover}>
+    <View style={[styles.root, { paddingTop: 0 }]}>
+      {/* Keep the cover below the floating header so the whole photo shows. The header
+          still covers the top edge, so its rounded corners reveal the photo. */}
+      <View style={[styles.cover, { marginTop: screenInsets.top + 50 }]}>
         {coverImage ? (
           <ImageBackground source={{ uri: resolveAvatarUri(coverImage, API_URL) }} style={styles.coverImage} imageStyle={styles.coverImageStyle}>
             <View style={styles.coverShade} />
+            <View style={styles.coverBottomShade} />
           </ImageBackground>
         ) : (
           <View style={styles.coverFallback}><Sparkles size={32} color="#FFFFFF" /></View>
@@ -1239,18 +1350,21 @@ export default function BeautyFashionProfileExperience({
 
 const styles = StyleSheet.create({
   root: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
-  cover: { height: 190, marginHorizontal: -16, marginTop: -16, overflow: 'hidden', backgroundColor: '#B97B5C' },
+  cover: { height: 240, marginHorizontal: -16, overflow: 'hidden', backgroundColor: '#B97B5C' },
   coverImage: { flex: 1, justifyContent: 'flex-end' },
   coverImageStyle: { resizeMode: 'cover' },
   coverShade: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(25,17,14,0.12)' },
   coverFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#B97B5C' },
-  coverEditButton: { position: 'absolute', right: 12, bottom: 12, minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 18, backgroundColor: 'rgba(24,18,16,0.78)' },
+  coverBottomShade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 56, backgroundColor: 'rgba(20,12,8,0.30)' },
+
+  coverEditButton: { position: 'absolute', right: 12, top: 30, minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 17, backgroundColor: 'rgba(24,18,16,0.70)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.24)' },
   coverEditText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  profileCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginHorizontal: 10, marginTop: -26, borderRadius: 16, backgroundColor: '#FFFFFF', zIndex: 1 },
+  profileCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginHorizontal: 10, marginTop: -28, borderRadius: 16, backgroundColor: '#FFFFFF', zIndex: 1, shadowColor: '#241A14', shadowOpacity: 0.1, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 4 },
   avatarWrap: { width: 58, height: 58, borderRadius: 29, overflow: 'hidden' },
   avatar: { width: '100%', height: '100%', resizeMode: 'cover' },
   avatarFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF0E6' },
   profileCopy: { flex: 1 },
+
   companyName: { color: INK, fontSize: 18, lineHeight: 22, fontWeight: '800' },
   categoryLabel: { color: ACCENT, fontSize: 9, fontWeight: '800', marginTop: 3 },
   ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
@@ -1319,7 +1433,7 @@ const styles = StyleSheet.create({
 const homeStyles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#F7F1EC' },
   mainContent: { flex: 1, backgroundColor: '#F7F1EC' },
-  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 140 },
+  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 184 },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
   avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#F3D9CB' },
   avatarFallback: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
@@ -1351,9 +1465,24 @@ const homeStyles = StyleSheet.create({
   rentalBrandLocation: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   rentalBrandLocationText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', flexShrink: 1 },
   rentalBrandDescription: { color: 'rgba(255,255,255,0.86)', fontSize: 11, lineHeight: 16, maxWidth: '90%' },
+  rentalPickupIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)' },
+  rentalPickupChange: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  rentalPickupChangeText: { color: 'rgba(255,255,255,0.86)', fontSize: 12, fontWeight: '700' },
+  rentalHomeHead: { marginTop: 18 },
+  rentalCoverCard: { marginTop: 14, borderRadius: 22, overflow: 'hidden', borderWidth: 1, backgroundColor: '#2A211D' },
+  rentalCoverImage: { height: 190, justifyContent: 'flex-end' },
+  rentalCoverImageStyle: { resizeMode: 'cover' },
+  rentalCoverShade: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(20,12,8,0.30)' },
+  rentalCoverFooter: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
+  rentalCoverLogo: { width: 44, height: 44, borderRadius: 12, backgroundColor: '#FFFFFF' },
+  rentalCoverLogoFallback: { width: 44, height: 44, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' },
+  rentalCoverLogoText: { fontSize: 18, fontWeight: '900', color: '#2A211D' },
+  rentalCoverCopy: { flex: 1 },
+  rentalCoverName: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
+  rentalCoverMeta: { color: 'rgba(255,255,255,0.82)', fontSize: 11, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', marginTop: 3 },
   rentalHomeTitle: { fontSize: 23, lineHeight: 28, fontWeight: '900', marginTop: 16 },
   rentalHomeSubtitle: { fontSize: 11, lineHeight: 16, marginTop: 5, marginBottom: 17 },
-  rentalPickupBar: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4, paddingHorizontal: 14, borderRadius: 9, backgroundColor: INK },
+  rentalPickupBar: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: INK },
   rentalPickupCopy: { flex: 1, minWidth: 0 },
   rentalPickupEyebrow: { color: 'rgba(255,255,255,0.7)', fontSize: 8, fontWeight: '800', textTransform: 'uppercase' },
   rentalPickupValue: { color: '#FFFFFF', fontSize: 11, fontWeight: '700', marginTop: 3 },
@@ -1411,6 +1540,8 @@ const homeStyles = StyleSheet.create({
   rentalFeaturedName: { fontSize: 16, lineHeight: 20, fontWeight: '800' },
   rentalFeaturedPrice: { maxWidth: '38%', fontSize: 13, lineHeight: 17, fontWeight: '800', textAlign: 'right' },
   rentalFeaturedRating: { color: '#8A6420', fontSize: 10, fontWeight: '700' },
+  rentalFeaturedSpecs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  rentalFeaturedSpec: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7, backgroundColor: '#F2ECE5', color: '#5C5148', fontSize: 10, fontWeight: '700', overflow: 'hidden' },
   rentalFeaturedButton: { minHeight: 38, alignItems: 'center', justifyContent: 'center', marginTop: 2, borderRadius: 8 },
   rentalFeaturedButtonText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
   rentalExploreHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
@@ -1425,7 +1556,16 @@ const homeStyles = StyleSheet.create({
   rentalFilterText: { color: MUTED, fontSize: 10, fontWeight: '700' },
   rentalFilterTextActive: { color: '#FFFFFF' },
   rentalFilterSheet: { maxHeight: '82%', padding: 18, borderTopLeftRadius: 18, borderTopRightRadius: 18, backgroundColor: '#FFFFFF' },
-  rentalPickupInput: { minHeight: 48, paddingHorizontal: 12, borderWidth: 1, borderColor: LINE, borderRadius: 8, color: INK, fontSize: 13, backgroundColor: '#FFFFFF' },
+  rentalPickupInput: { minHeight: 48, paddingHorizontal: 12, borderWidth: 1, borderColor: LINE, borderRadius: 12, color: INK, fontSize: 14, backgroundColor: '#FFFFFF' },
+  sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#E3DCD6', marginBottom: 12 },
+  rentalAddressCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderWidth: 1, borderRadius: 14, backgroundColor: '#FFFFFF' },
+  rentalAddressIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  rentalAddressCopy: { flex: 1 },
+  rentalAddressEyebrow: { color: MUTED, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase' },
+  rentalAddressValue: { fontSize: 14, fontWeight: '700', lineHeight: 19, marginTop: 3 },
+  rentalAddressLink: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  rentalAddressLinkText: { fontSize: 12, fontWeight: '800' },
+  rentalFieldLabel: { color: MUTED, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase', marginTop: 14, marginBottom: 8 },
   rentalFilterTitle: { flex: 1, fontSize: 17, fontWeight: '800' },
   rentalFilterSectionTitle: { color: INK, fontSize: 12, fontWeight: '800', marginTop: 14, marginBottom: 7 },
   rentalFilterOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },

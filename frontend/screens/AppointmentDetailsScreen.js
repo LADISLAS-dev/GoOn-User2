@@ -723,6 +723,16 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
           {/* ── Banners de statut final ── */}
           {isCompleted && <CompletedBanner senderName={senderName} />}
 
+          {['paid', 'captured', 'completed'].includes(data.paymentStatus) && (
+            <TouchableOpacity
+              style={styles.rewardsClaimLink}
+              onPress={() => navigation.navigate('GoOnRewardsClaims', { sourceType: 'appointment', sourceId: String(data._id) })}
+              accessibilityRole="button"
+            >
+              <Text style={styles.rewardsClaimLinkText}>{t('rewardsMissingPoints')}</Text>
+            </TouchableOpacity>
+          )}
+
           {isCompleted && (
             <>
               <SectionLabel text={t('mutualAppreciationSection')} />
@@ -1165,6 +1175,8 @@ const styles = StyleSheet.create({
   // Message / note
   messageBox:  { padding: 16 },
   messageBlock: { padding: 16, gap: 6 },
+  rewardsClaimLink: { minHeight: 44, justifyContent: 'center' },
+  rewardsClaimLinkText: { color: '#8B5CF6', fontSize: 13, fontWeight: '700' },
   messageBlockLabel: {
     fontSize: 12,
     fontWeight: '600',

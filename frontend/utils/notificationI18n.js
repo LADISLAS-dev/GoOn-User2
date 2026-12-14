@@ -483,8 +483,16 @@ export function localizeNotificationContent(notification, language) {
   });
 }
 
-export function localizeNotificationTag(metaKey, t) {
+const TAG_LABELS = {
+  fr: { promotions: 'Promotions', message: 'Messages', messages: 'Messages', accepted: 'Acceptées', rejected: 'Refusées', order: 'Commandes', orders: 'Commandes', business: 'Entreprises', businesses: 'Entreprises', rewards: 'Récompenses', support: 'Support', bookings: 'Réservations' },
+  en: { promotions: 'Promotions', message: 'Messages', messages: 'Messages', accepted: 'Accepted', rejected: 'Rejected', order: 'Orders', orders: 'Orders', business: 'Businesses', businesses: 'Businesses', rewards: 'Rewards', support: 'Support', bookings: 'Bookings' },
+};
+
+export function localizeNotificationTag(metaKey, t, language = '') {
   const normalized = String(metaKey || '').toLowerCase();
+  const forced = String(language || '').toLowerCase().slice(0, 2);
+  const pack = TAG_LABELS[forced];
+  if (pack) return pack[normalized] || pack.bookings;
 
   if (normalized === 'promotion' || normalized === 'promotions') {
     return t('promotions', 'Promotions');
@@ -498,6 +506,37 @@ export function localizeNotificationTag(metaKey, t) {
   if (normalized === 'rejected') {
     return t('rejected', 'Rejected');
   }
+  if (normalized === 'order' || normalized === 'orders') {
+    return t('orders', 'Orders');
+  }
+  if (normalized === 'business' || normalized === 'businesses') {
+    return t('businesses', 'Businesses');
+  }
+  if (normalized === 'rewards') {
+    return t('rewards', 'Rewards');
+  }
+  if (normalized === 'support') {
+    return t('support', 'Support');
+  }
 
   return t('bookings', 'Bookings');
+}
+
+const FRENCH_TEXT_HINTS = /[àâäçéèêëîïôöùûüÿœ]|\b(commande|commandes|nouvelle|nouvelles|reçue|recue|reçu|recu|ouvre|ouvrir|accepter|acceptée|accepte|annulée|annule|refusée|refuse|prête|prete|servie|votre|vos|rendez-vous|entreprise|horaires|chez|pour|sur|points|livraison|retrait|panier|produit|facture|merci|bonjour|désactivé|desactive)\b/i;
+const ENGLISH_TEXT_HINTS = /\b(order|orders|new|accepted|rejected|cancelled|served|ready|your|you|appointment|business|hours|points|from|with|the|has|been|is|are|view|open|invoice|product|pickup|delivery|disabled)\b/i;
+
+// Pick the language of one notification, so its buttons match its own text.
+// The server writes some notifications in the user language, not the app language.
+export function detectNotificationLanguage(notification, title, message, fallbackLanguage = 'en') {
+  const fallback = String(fallbackLanguage || 'en').toLowerCase() || 'en';
+  const text = `${title || notification?.title || ''} ${message || notification?.message || ''}`.trim();
+  if (!text) return fallback;
+
+  const frenchHits = (text.match(new RegExp(FRENCH_TEXT_HINTS.source, 'gi')) || []).length;
+  const englishHits = (text.match(new RegExp(ENGLISH_TEXT_HINTS.source, 'gi')) || []).length;
+
+  if (frenchHits && !englishHits) return 'fr';
+  if (englishHits && !frenchHits) return 'en';
+  if (frenchHits && englishHits && frenchHits !== englishHits) return frenchHits > englishHits ? 'fr' : 'en';
+  return fallback;
 }

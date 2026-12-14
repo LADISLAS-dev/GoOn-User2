@@ -9,6 +9,9 @@ import { resolveAvatarUri } from '../utils/profileUtils';
 import AuthPromptModal from '../components/AuthPromptModal';
 import FullScreenPhoto from '../components/FullScreenPhoto';
 
+// GoOn brand colour, so the primary action matches the rest of the app.
+const GOON_PURPLE = '#8B2FC9';
+
 const formatEventDate = (value, isFrench, options = {}) => {
   if (!value) return '';
   const date = new Date(value);
@@ -208,10 +211,10 @@ export default function BusinessEventDetailScreen({ route, navigation }) {
       <SafeAreaView style={styles.actionSafe} edges={['bottom']}>
         <View style={styles.actions}>
           <TouchableOpacity style={styles.roundAction} onPress={() => navigation.goBack()}><X size={23} color="#202823" /></TouchableOpacity>
-          <TouchableOpacity style={styles.roundAction} onPress={() => setSaved((value) => !value)}><Star size={23} color={saved ? '#B87520' : '#202823'} fill={saved ? '#B87520' : 'transparent'} /></TouchableOpacity>
+          <TouchableOpacity style={styles.roundAction} onPress={() => setSaved((value) => !value)}><Star size={23} color={saved ? GOON_PURPLE : '#202823'} fill={saved ? GOON_PURPLE : 'transparent'} /></TouchableOpacity>
           <TouchableOpacity style={styles.roundAction} onPress={shareEvent}><Share2 size={23} color="#202823" /></TouchableOpacity>
           <TouchableOpacity style={[styles.participate, attending && styles.participateActive]} onPress={toggleAttendance}>
-            {pending ? <ActivityIndicator color={attending ? '#176B55' : '#FFFFFF'} /> : <Heart size={24} color={attending ? '#176B55' : '#FFFFFF'} fill={attending ? '#176B55' : 'transparent'} />}
+            {pending ? <ActivityIndicator color={attending ? GOON_PURPLE : '#FFFFFF'} /> : <Heart size={24} color={attending ? GOON_PURPLE : '#FFFFFF'} fill={attending ? GOON_PURPLE : 'transparent'} />}
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -225,8 +228,8 @@ const styles = StyleSheet.create({
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F5F7F4' },
   closeOnly: { position: 'absolute', top: 52, right: 18, width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
   notFound: { color: '#202823', fontSize: 15, fontWeight: '700' },
-  root: { flex: 1, backgroundColor: '#111827', overflow: 'hidden' },
-  cover: { marginBottom: 18, alignSelf: 'center', borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)', overflow: 'hidden', backgroundColor: '#111827' },
+  root: { flex: 1, backgroundColor: '#19151D', overflow: 'hidden' },
+  cover: { marginBottom: 18, alignSelf: 'center', borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)', overflow: 'hidden', backgroundColor: '#19151D' },
   fullCoverImage: { width: '100%', height: '100%' },
   coverFallback: { alignItems: 'center', justifyContent: 'center' },
   scrim: { position: 'absolute', width: '100%', height: '100%', backgroundColor: 'rgba(3,18,31,0.08)' },
@@ -260,7 +263,7 @@ const styles = StyleSheet.create({
   actionSafe: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 5, backgroundColor: 'rgba(255,255,255,0.12)' },
   actions: { height: 74, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 16 },
   roundAction: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.94)' },
-  participate: { flex: 1, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: '#7CBF24' },
+  participate: { flex: 1, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: GOON_PURPLE },
   participateActive: { backgroundColor: '#FFFFFF' },
   demoAvatar: { width: 32, height: 32, borderRadius: 16, borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   demoAvatarText: { color: '#FFFFFF', fontSize: 12, lineHeight: 14, fontWeight: '900' },

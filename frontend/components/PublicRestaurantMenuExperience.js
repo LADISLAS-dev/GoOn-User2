@@ -96,6 +96,13 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
   const [checkoutStep, setCheckoutStep] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+
+  // Fill the contact fields from the saved profile, without overwriting typing.
+  useEffect(() => {
+    if (isGuest || !user) return;
+    setCustomerName((current) => (current.trim() ? current : String(user.name || '').trim()));
+    setCustomerPhone((current) => (current.trim() ? current : String(user.phone || '').trim()));
+  }, [isGuest, user?.name, user?.phone]);
   const [tableNumber, setTableNumber] = useState('');
   const [fulfillmentType, setFulfillmentType] = useState('dine_in');
   const [filterVisible, setFilterVisible] = useState(false);
@@ -143,9 +150,9 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         detail: 'Détail du plat', add: 'Ajouter au panier', unavailable: 'Indisponible',
         cart: 'Mon panier', emptyCart: 'Ton panier est vide.', checkout: 'Passer la commande',
         checkoutTitle: 'Finaliser', backToCart: 'Retour au panier', tableHeading: 'Table', contactHeading: 'Contact', table: 'Numéro de table (facultatif)',
-        name: 'Ton nom', phone: 'Téléphone', tip: 'Pourboire', payOnSite: 'Paiement au restaurant',
+        name: 'Ton nom', phone: 'Téléphone', tip: 'Pourboire', tipNone: 'Sans pourboire', payOnSite: 'Paiement au restaurant',
         paymentMethod: 'Mode de paiement', payAtVenue: 'Sur place', payWithStripe: 'Visa · Stripe', payWithPaypal: 'PayPal',
-        payInApp: "Payer dans l'app", payAtRestaurant: 'Payer au restaurant', onlineUnavailable: "Le paiement dans l'app n'est pas encore activé par ce restaurant.", onlineUsdOnly: "Le paiement dans l'app est disponible en USD uniquement, avec des plats dans une seule devise.",
+        payInApp: "Payer dans l'app", payAtRestaurant: 'Payer au restaurant', onlineUnavailable: "Le paiement dans l'app n'est pas encore activé par ce restaurant.", onlineUsdOnly: "Le paiement dans l'app est disponible en USD uniquement, avec des plats dans une seule devise.", onlineUsdOnlyFor: (code) => `Le paiement dans l'app exige un menu en USD. Ce panier est en ${code}.`, onlineMixedCurrencies: "Le paiement dans l'app exige une seule devise dans le panier.",
         savedCard: 'Carte enregistrée', enterNewCard: 'Utiliser une nouvelle carte',
         secureCheckout: 'Le paiement s’ouvre sur la page sécurisée du prestataire.',
         placeOrder: 'Confirmer la commande', submitting: 'Envoi…',
@@ -172,9 +179,9 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         detail: 'Dish details', add: 'Add to cart', unavailable: 'Unavailable',
         cart: 'Your cart', emptyCart: 'Your cart is empty.', checkout: 'Proceed to checkout',
         checkoutTitle: 'Checkout', backToCart: 'Back to cart', tableHeading: 'Table', contactHeading: 'Contact', table: 'Table number (optional)',
-        name: 'Your name', phone: 'Phone', tip: 'Tip', payOnSite: 'Pay at the restaurant',
+        name: 'Your name', phone: 'Phone', tip: 'Tip', tipNone: 'No tip', payOnSite: 'Pay at the restaurant',
         paymentMethod: 'Payment method', payAtVenue: 'At the restaurant', payWithStripe: 'Visa · Stripe', payWithPaypal: 'PayPal',
-        payInApp: 'Pay in the app', payAtRestaurant: 'Pay at the restaurant', onlineUnavailable: 'This restaurant has not enabled in-app payment yet.', onlineUsdOnly: 'In-app payment is available in USD only, with dishes in a single currency.',
+        payInApp: 'Pay in the app', payAtRestaurant: 'Pay at the restaurant', onlineUnavailable: 'This restaurant has not enabled in-app payment yet.', onlineUsdOnly: 'In-app payment is available in USD only, with dishes in a single currency.', onlineUsdOnlyFor: (code) => `In-app payment needs a menu priced in USD. This cart is in ${code}.`, onlineMixedCurrencies: 'In-app payment needs a single currency in the cart.',
         savedCard: 'Saved card', enterNewCard: 'Use a new card',
         secureCheckout: 'Payment opens on the provider’s secure checkout page.',
         placeOrder: 'Place order', submitting: 'Submitting…',
@@ -777,7 +784,11 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
           setPaymentMethod(method);
           if (method !== 'stripe') setSelectedSavedCardId('');
         }}
-        onlineNote={!onlineAvailable ? (onlineMethods.length ? copy.onlineUsdOnly : copy.onlineUnavailable) : ''}
+        onlineNote={!onlineAvailable
+          ? (onlineMethods.length
+            ? (hasMixedCurrencies ? copy.onlineMixedCurrencies : copy.onlineUsdOnlyFor(currency))
+            : copy.onlineUnavailable)
+          : ''}
         isGuest={isGuest}
         savedCards={savedCards}
         savedCardsLoading={savedCardsLoading}

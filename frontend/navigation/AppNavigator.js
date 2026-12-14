@@ -6,12 +6,13 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { ActivityIndicator, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import api, { getCompanyById, getCompanyModules, getMyProAccess } from '../services/api';
+import api, { getCompanyById, getCompanyModules, getMyCompany, getMyProAccess } from '../services/api';
 
 import { useUser }       from "../context/UserContext";
 import { navigationRef, flushPendingNavigationActions } from "./navigationRef";
 import CustomTabBar      from "../navigation/MainTabs/CustomTabBar";
 import ProCustomTabBar   from "../navigation/MainTabs/ProCustomTabBar";
+import ProBackButton     from '../components/ProBackButton';
 
 import LoginScreen              from "../screens/LoginScreen";
 import OnboardingScreen         from "../screens/OnboardingScreen";
@@ -51,6 +52,11 @@ import ProProfileScreen from "../screens/ProProfileScreen";
 import PaymentMethodsScreen from "../screens/PaymentMethodsScreen";
 import ProPaymentSettingsScreen from "../screens/ProPaymentSettingsScreen";
 import MyOrdersScreen from "../screens/MyOrdersScreen";
+import GoOnRewardsScreen from "../screens/GoOnRewardsScreen";
+import GoOnRewardDetailScreen from "../screens/GoOnRewardDetailScreen";
+import GoOnRewardsNotificationsScreen from "../screens/GoOnRewardsNotificationsScreen";
+import GoOnRewardsClaimsScreen from "../screens/GoOnRewardsClaimsScreen";
+import GoOnPremiumScreen from "../screens/GoOnPremiumScreen";
 import SettingsScreen  from "../screens/SettingsScreen";
 import ProSettingsScreen from "../screens/ProSettingsScreen";
 import NotificationLabsScreen from "../screens/NotificationLabsScreen";
@@ -82,6 +88,11 @@ import ProTasksScreen from "../screens/ProTasksScreen";
 import ProWorkflowsScreen from "../screens/ProWorkflowsScreen";
 import ProDocumentsScreen from "../screens/ProDocumentsScreen";
 import ProAIContentDraftScreen from "../screens/ProAIContentDraftScreen";
+import ForYouScreen from "../screens/ForYouScreen";
+import GrowthOnboardingScreen from "../screens/GrowthOnboardingScreen";
+import EnterpriseScreen from "../screens/EnterpriseScreen";
+import HelpCenterScreen from "../screens/HelpCenterScreen";
+import ReferralScreen from "../screens/ReferralScreen";
 import VideoCallScreen from "../screens/VideoCallScreen";
 import ProVideoCallScreen from "../screens/ProVideoCallScreen";
 import ProSubscriptionPlanScreen from "../screens/ProSubscriptionPlanScreen";
@@ -93,6 +104,8 @@ const RootStack    = createNativeStackNavigator();
 const Tab          = createBottomTabNavigator();
 const CompanyStack = createNativeStackNavigator(); // Stack interne au Tab
 const APP_MODE_STORAGE_KEY = '@goon:app-mode';
+// Last screen, saved with its mode, so a reload or a restart reopens the same place.
+const NAV_STATE_STORAGE_KEY = '@goon:navigation-state';
 const PROTECTED_PRO_ROUTE_NAMES = new Set([
   'ProHome',
   'ProWorkspace',
@@ -130,6 +143,9 @@ const linking = {
       Notifications: 'notifications',
       NotificationDetail: 'notification/:notificationId',
       SupportCenter: 'support/:ticketId?',
+      HelpCenter: 'help',
+      Referral: 'invite/:code?',
+      GrowthOnboarding: 'personalize',
       SupportAdmin: 'support-admin',
       PromotionDetail: 'promotion/:promotionId',
       BusinessEventDetail: 'event/:eventId',
@@ -223,6 +239,21 @@ function CompanyTabStack({ route }) {
         component={CompanyDetailScreen}
         initialParams={{ companyId, currentUserId, onboardingFlow, justCreatedCompany }}
       />
+      <CompanyStack.Screen name="ServiceDetail" component={ServiceDetailScreen} />
+      <CompanyStack.Screen name="CreateAppointment" component={CreateAppointmentScreen} />
+      <CompanyStack.Screen name="AppointmentDetails" component={AppointmentDetailsScreen} />
+    </CompanyStack.Navigator>
+  );
+}
+
+/**
+ * Public business profile, reachable from a notification in both modes.
+ * The Pro tab shows the merchant's own company, so it cannot open another business.
+ */
+function PublicBusinessStack() {
+  return (
+    <CompanyStack.Navigator screenOptions={{ headerShown: false }}>
+      <CompanyStack.Screen name="PublicBusinessOverview" component={CompanyDetailScreen} />
       <CompanyStack.Screen name="ServiceDetail" component={ServiceDetailScreen} />
       <CompanyStack.Screen name="CreateAppointment" component={CreateAppointmentScreen} />
       <CompanyStack.Screen name="AppointmentDetails" component={AppointmentDetailsScreen} />
@@ -336,7 +367,33 @@ function ProCompanyTabStack({ route, moduleConfigs, isRestaurantCompany, isBeaut
     <CompanyStack.Navigator
       key={`${companyId || 'company'}-${isRestaurantCompany ? 'restaurant' : isBeautyCompany ? 'beauty' : 'business'}`}
       initialRouteName={isRestaurantCompany ? 'RestaurantDashboard' : isBeautyCompany ? 'BeautyDashboard' : 'BusinessDashboard'}
-      screenOptions={{ headerShown: false }}
+      screenOptions={({ route, navigation }) => {
+        const titleByRoute = {
+          Analytics: 'Dashboard', Booking: 'Bookings', Messages: 'Messages', Customers: 'Customers', Team: 'Team', AuditLogs: 'Activity',
+          Inventory: 'Products & stock', Procurement: 'Purchasing', Invoices: 'Invoices', SalesOrders: 'Sales orders', Promotions: 'Promotions',
+          Loyalty: 'Loyalty', MarketplaceListings: 'Marketplace', Tasks: 'Tasks', Workflows: 'Workflows', Documents: 'Documents', About: 'About',
+          BusinessEvents: 'Events',
+        };
+        return {
+          // These screens draw their own top bar: a native header would duplicate it.
+          headerShown: ![
+            'CompanyHome',
+            'CompanyOverview',
+            'CompanyPaymentSettings',
+            'AppointmentDetails',
+            'CreateAppointment',
+            'ServiceDetail',
+          ].includes(route.name),
+          headerTitle: titleByRoute[route.name] || route.name,
+          headerTitleAlign: 'left',
+          headerShadowVisible: false,
+          headerStyle: { backgroundColor: '#F7F5F1' },
+          headerTitleStyle: { color: '#17161D', fontSize: 19, fontWeight: '800' },
+          headerLeft: () => route.name !== 'CompanyHome'
+            ? <ProBackButton navigation={navigation} label="Back" />
+            : null,
+        };
+      }}
     >
       <CompanyStack.Screen
         name="CompanyOverview"
@@ -390,20 +447,44 @@ function ProMainTabs({ route }) {
     route?.params?.params ??
     route?.params;
 
-  const { companyId, currentUserId, onboardingFlow, justCreatedCompany } = navParams || {};
+  const { companyId: navCompanyId, currentUserId, onboardingFlow, justCreatedCompany } = navParams || {};
+  const [fallbackCompanyId, setFallbackCompanyId] = useState('');
+  // The tab params can arrive empty (deep link, push, resume). Load the active business then.
+  const companyId = navCompanyId || fallbackCompanyId;
   const [moduleConfigs, setModuleConfigs] = useState(null);
   const [isRestaurantCompany, setIsRestaurantCompany] = useState(null);
   const [isBeautyCompany, setIsBeautyCompany] = useState(null);
   const [isRetailCompany, setIsRetailCompany] = useState(null);
 
+  useEffect(() => {
+    if (navCompanyId) return undefined;
+    let active = true;
+    (async () => {
+      try {
+        const access = await getMyProAccess();
+        if (access?.companyId) {
+          if (active) setFallbackCompanyId(String(access.companyId));
+          return;
+        }
+        // Account-level Pro plans have no company on the access object: read the business itself.
+        const company = await getMyCompany();
+        const id = String(company?._id || company?.id || '').trim();
+        if (active && id) setFallbackCompanyId(id);
+      } catch (_) {
+        // Keep the empty id: the screen shows its own message.
+      }
+    })();
+    return () => { active = false; };
+  }, [navCompanyId]);
+
   useFocusEffect(useCallback(() => {
     let isCurrent = true;
-    setModuleConfigs(companyId ? [] : null);
-    setIsRestaurantCompany(companyId ? null : false);
-    setIsBeautyCompany(companyId ? null : false);
-    setIsRetailCompany(companyId ? null : false);
-
+    // Keep the current tab list while the modules load: an empty list closes the open tab.
     if (!companyId) {
+      setModuleConfigs(null);
+      setIsRestaurantCompany(false);
+      setIsBeautyCompany(false);
+      setIsRetailCompany(false);
       return () => {
         isCurrent = false;
       };
@@ -414,8 +495,8 @@ function ProMainTabs({ route }) {
         if (isCurrent) setModuleConfigs(modules);
       })
       .catch((error) => {
+        // Keep the previous list: emptying it would close the tab the user is on.
         console.warn('Unable to load company modules:', error?.message || error);
-        if (isCurrent) setModuleConfigs([]);
       });
 
     getCompanyById(companyId)
@@ -626,7 +707,7 @@ function ProMainTabs({ route }) {
 
       {hasModule('loyalty') && (
         <Tab.Screen name="Loyalty">
-          {(props) => <ProLoyaltyScreen {...props} companyId={companyId} />}
+          {(props) => <ProLoyaltyScreen {...props} companyId={companyId} isRestaurantCompany={isRestaurantCompany} isRetailCompany={isRetailCompany} isBeautyCompany={isBeautyCompany} />}
         </Tab.Screen>
       )}
 
@@ -688,6 +769,8 @@ export default function AppNavigator() {
   const [proEntryRoute, setProEntryRoute] = useState('UserHome');
   const [proCompanyId, setProCompanyId] = useState('');
   const [proAccessValidated, setProAccessValidated] = useState(false);
+  const [restoredNavState, setRestoredNavState] = useState(null);
+  const navStateSaveTimerRef = useRef(null);
   const proAccessCheckInFlightRef = useRef(false);
 
   useEffect(() => {
@@ -705,6 +788,9 @@ export default function AppNavigator() {
   }, []);
 
   useEffect(() => {
+    // Wait for the saved session: an early run would erase the saved Pro mode.
+    if (isLoading) return;
+
     const loadAppMode = async () => {
       try {
         const storedMode = await AsyncStorage.getItem(APP_MODE_STORAGE_KEY);
@@ -713,7 +799,8 @@ export default function AppNavigator() {
           setProAccessValidated(false);
           setProEntryRoute('UserHome');
           setProCompanyId('');
-          AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
+          // Keep the saved mode: the user finds Pro again after the next sign-in.
+          await AsyncStorage.removeItem(NAV_STATE_STORAGE_KEY).catch(() => {});
           return;
         }
 
@@ -730,6 +817,23 @@ export default function AppNavigator() {
           setProAccessValidated(false);
           setProEntryRoute('SubscriptionPlan');
           AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'user').catch(() => {});
+        }
+
+        // Reopen the last screen, but only when it belongs to the current mode.
+        try {
+          const nextMode = proAccess.hasActiveSubscription && storedMode === 'pro' ? 'pro' : 'user';
+          const [savedNavRaw, seenOnboarding] = await Promise.all([
+            AsyncStorage.getItem(NAV_STATE_STORAGE_KEY),
+            AsyncStorage.getItem('has_seen_onboarding'),
+          ]);
+          if (savedNavRaw && seenOnboarding === '1') {
+            const savedNav = JSON.parse(savedNavRaw);
+            if (savedNav?.mode === nextMode && Array.isArray(savedNav?.state?.routes) && savedNav.state.routes.length) {
+              setRestoredNavState(savedNav.state);
+            }
+          }
+        } catch (_) {
+          setRestoredNavState(null);
         }
 
         const currentRouteName = navigationRef.isReady()
@@ -761,7 +865,7 @@ export default function AppNavigator() {
     };
 
     loadAppMode();
-  }, [isAuthenticated]);
+  }, [isAuthenticated, isLoading]);
 
   if (isLoading || !onboardingLoaded || !appModeLoaded) return null;
 
@@ -781,6 +885,22 @@ export default function AppNavigator() {
   const MainTabsComponent = isProMode ? ProMainTabs : MainTabs;
 
   const handleNavigationStateChange = () => {
+    // Remember where the user is (screen and tab), together with the mode.
+    if (navigationRef.isReady?.()) {
+      const rootState = navigationRef.getRootState?.();
+      if (rootState?.routes?.length) {
+        if (navStateSaveTimerRef.current) clearTimeout(navStateSaveTimerRef.current);
+        const topRouteName = rootState.routes[rootState.index ?? 0]?.name || '';
+        const persistedMode = topRouteName === 'UserHome' ? 'user' : appMode;
+        navStateSaveTimerRef.current = setTimeout(() => {
+          AsyncStorage.setItem(
+            NAV_STATE_STORAGE_KEY,
+            JSON.stringify({ mode: persistedMode, state: rootState })
+          ).catch(() => {});
+        }, 400);
+      }
+    }
+
     const currentRouteName = navigationRef.getCurrentRoute()?.name;
     if (currentRouteName === 'UserHome') {
       if (appMode !== 'user' || proAccessValidated) {
@@ -835,11 +955,17 @@ export default function AppNavigator() {
   // Toujours montrer l'onboarding au premier lancement,
   // puis atterrir directement sur Home (invité ou connecté).
   const showOnboardingFirst = !hasSeenOnboarding;
+  const handleProAccessValidated = ({ companyId = '' } = {}) => {
+    setProCompanyId(String(companyId || ''));
+    setProAccessValidated(true);
+    setAppMode('pro');
+  };
 
   return (
     <NavigationContainer
       ref={navigationRef}
       linking={linking}
+      initialState={restoredNavState || undefined}
       onStateChange={handleNavigationStateChange}
       onReady={() => {
         flushPendingNavigationActions();
@@ -856,11 +982,9 @@ export default function AppNavigator() {
         )}
 
         {/* Écrans principaux — toujours accessibles */}
-        <RootStack.Screen
-          name="UserHome"
-          component={HomeScreen}
-          initialParams={{ appMode: 'user' }}
-        />
+        <RootStack.Screen name="UserHome" initialParams={{ appMode: 'user' }}>
+          {(props) => <HomeScreen {...props} onProAccessValidated={handleProAccessValidated} />}
+        </RootStack.Screen>
         <RootStack.Screen
           name="ProHome"
         >
@@ -879,9 +1003,19 @@ export default function AppNavigator() {
         <RootStack.Screen name="CreateCompany"      component={CreateCompanyComponent}     />
         <RootStack.Screen name="MyCompany"          component={MyCompanyComponent}         />
         <RootStack.Screen name="Profile"            component={ProfileComponent}           />
+        <RootStack.Screen name="Enterprise"         component={EnterpriseScreen}           />
         <RootStack.Screen name="PaymentMethods"     component={PaymentMethodsScreen}       />
         <RootStack.Screen name="SubscriptionPlan" component={ProSubscriptionPlanScreen} initialParams={{ companyId: proCompanyId }} />
         <RootStack.Screen name="MyOrders"           component={MyOrdersScreen}             />
+        <RootStack.Screen name="ForYou" component={ForYouScreen} />
+        <RootStack.Screen name="GrowthOnboarding" component={GrowthOnboardingScreen} />
+        <RootStack.Screen name="HelpCenter" component={HelpCenterScreen} />
+        <RootStack.Screen name="Referral" component={ReferralScreen} />
+        <RootStack.Screen name="GoOnRewards" component={GoOnRewardsScreen} />
+        <RootStack.Screen name="GoOnRewardDetail" component={GoOnRewardDetailScreen} />
+        <RootStack.Screen name="GoOnRewardsNotifications" component={GoOnRewardsNotificationsScreen} />
+        <RootStack.Screen name="GoOnRewardsClaims" component={GoOnRewardsClaimsScreen} />
+        <RootStack.Screen name="GoOnPremium" component={GoOnPremiumScreen} />
         <RootStack.Screen name="MarketplaceBrowse" component={MarketplaceBrowseScreen} />
         <RootStack.Screen name="JobApplications">
           {(props) => isProMode && proAccessValidated
@@ -896,6 +1030,7 @@ export default function AppNavigator() {
         <RootStack.Screen name="PromotionDetail" component={PromotionDetailScreen} />
         <RootStack.Screen name="BusinessEventDetail" component={BusinessEventDetailScreen} />
         <RootStack.Screen name="BusinessLocation" component={BusinessLocationScreen} />
+        <RootStack.Screen name="PublicBusiness" component={PublicBusinessStack} />
         <RootStack.Screen name="NotificationLabs"   component={NotificationLabsComponent}  />
         <RootStack.Screen name="AnalyticsDashboard" component={AnalyticsDashboardComponent} />
         <RootStack.Screen name="BusinessTimeline">

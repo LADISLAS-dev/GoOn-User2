@@ -5,7 +5,7 @@ import {
   initializeAuth,
   getReactNativePersistence
 } from "firebase/auth";
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import secureStorage from './secureStorage';
 import { Platform } from 'react-native';
 
 
@@ -27,7 +27,7 @@ const app = initializeApp(firebaseConfig);
 export const auth = Platform.OS === 'web'
   ? getAuth(app)
   : initializeAuth(app, {
-      persistence: getReactNativePersistence(AsyncStorage),
+      persistence: getReactNativePersistence(secureStorage),
     });
 
 export default app;

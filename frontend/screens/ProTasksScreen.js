@@ -185,7 +185,7 @@ export default function ProTasksScreen({ companyId }) {
           contentContainerStyle={styles.list}
           refreshing={refreshing}
           onRefresh={() => load(true)}
-          ListEmptyComponent={<Text style={styles.empty}>{copy.empty}</Text>}
+          ListEmptyComponent={error ? null : <Text style={styles.empty}>{copy.empty}</Text>}
         />
       )}
       <Modal visible={editorVisible} animationType="slide" onRequestClose={() => setEditorVisible(false)}>

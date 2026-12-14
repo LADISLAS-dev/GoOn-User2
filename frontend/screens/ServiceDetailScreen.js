@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { CalendarDays, ChevronLeft, MapPin, Star } from 'lucide-react-native';
 import { WebView } from "react-native-webview";
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
 import { useLanguage } from '../context/LanguageContext';
@@ -19,11 +19,10 @@ import { useUser } from '../context/UserContext';
 import AuthPromptModal from '../components/AuthPromptModal';
 import { getServiceRequestCategoryId, isInPersonServiceCategory } from '../utils/businessTypes';
 import { recordServiceView } from '../services/api';
+import { getVehicleRentalDisplayName, getVehicleRentalPriceUnitLabel } from '../utils/vehicleRentalPresentation';
 import FullScreenPhoto from '../components/FullScreenPhoto';
 
 const { width } = Dimensions.get("window");
-
-const PURPLE = "#7C3AED";
 
 const SERVICE_DETAIL_COPY = {
   fr: {
@@ -269,31 +268,34 @@ const buildVideoHtml = (url) => {
 
 const detailStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#F4F6F4' },
-  hero: { height: 350, position: 'relative', backgroundColor: '#171A19' },
+  hero: { height: 350, position: 'relative', backgroundColor: '#19151D' },
   heroImage: { width, height: 350, resizeMode: 'cover' },
   heroFallback: { width, height: 350, alignItems: 'center', justifyContent: 'center', backgroundColor: '#25352E' },
   heroFallbackText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   heroScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.12)' },
-  videoBox: { width, height: 350, backgroundColor: '#101312', overflow: 'hidden' },
+  heroFadeHigh: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 170, backgroundColor: 'rgba(12,16,14,0.10)' },
+  heroFadeLow: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 104, backgroundColor: 'rgba(12,16,14,0.24)' },
+  videoBox: { width, height: 350, backgroundColor: '#19151D', overflow: 'hidden' },
   backButton: { position: 'absolute', top: 52, left: 18, width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: 'rgba(17,21,19,0.68)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
-  galleryCount: { position: 'absolute', right: 18, bottom: 40, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, backgroundColor: 'rgba(17,21,19,0.72)', color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  galleryCount: { position: 'absolute', right: 18, bottom: 40, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 12, backgroundColor: 'rgba(17,21,19,0.78)', color: '#FFFFFF', fontSize: 12, fontWeight: '800', letterSpacing: 0.3, overflow: 'hidden' },
   pagination: { position: 'absolute', bottom: 18, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 5 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.55)' },
   activeDot: { width: 18, backgroundColor: '#FFFFFF' },
-  scroll: { flex: 1, marginTop: -22, zIndex: 1 },
-  content: { paddingHorizontal: 18, paddingTop: 22, paddingBottom: 22, borderTopLeftRadius: 22, borderTopRightRadius: 22, backgroundColor: '#FFFFFF' },
-  companyName: { color: '#6A766F', fontSize: 10, fontWeight: '800', textTransform: 'uppercase', marginBottom: 7 },
-  categoryBadge: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: '#E8F2ED', marginBottom: 10 },
-  categoryText: { color: '#176B55', fontSize: 10, fontWeight: '800' },
-  name: { color: '#202823', fontSize: 25, lineHeight: 31, fontWeight: '900' },
-  metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 12 },
-  location: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 },
-  locationText: { color: '#68756B', fontSize: 11, flexShrink: 1 },
+  sheet: { flex: 1, marginTop: -22, zIndex: 1, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: '#FFFFFF', overflow: 'hidden' },
+  scroll: { flex: 1 },
+  content: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 28 },
+  companyName: { color: '#6A766F', fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1.2, marginBottom: 8 },
+  categoryBadge: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: '#E8F2ED', marginBottom: 12 },
+  categoryText: { color: '#176B55', fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
+  name: { color: '#202823', fontSize: 29, lineHeight: 35, fontWeight: '800', letterSpacing: -0.4 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 14 },
+  location: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
+  locationText: { color: '#68756B', fontSize: 13, lineHeight: 18, flexShrink: 1 },
   rating: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 12, backgroundColor: '#FFF5E3' },
   ratingText: { color: '#805A15', fontSize: 10, fontWeight: '800' },
-  section: { paddingTop: 22 },
-  sectionTitle: { color: '#202823', fontSize: 15, fontWeight: '800', marginBottom: 8 },
-  description: { color: '#526057', fontSize: 14, lineHeight: 21 },
+  section: { paddingTop: 24 },
+  sectionTitle: { color: '#6A766F', fontSize: 11, fontWeight: '800', letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 10 },
+  description: { color: '#3B463F', fontSize: 15, lineHeight: 22 },
   rentalSpecsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
   rentalSpec: { minWidth: '30%', minHeight: 62, flexGrow: 1, justifyContent: 'center', paddingHorizontal: 11, paddingVertical: 9, borderRadius: 8, borderWidth: 1 },
   rentalSpecLabel: { fontSize: 9, fontWeight: '700', textTransform: 'uppercase' },
@@ -301,14 +303,17 @@ const detailStyles = StyleSheet.create({
   rentalFeatures: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   rentalFeature: { paddingHorizontal: 10, paddingVertical: 7, borderWidth: 1, borderRadius: 8, fontSize: 10, fontWeight: '700', overflow: 'hidden' },
   videoLabel: { color: '#176B55', fontSize: 11, fontWeight: '700', marginTop: 8 },
-  priceCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 20, padding: 14, borderRadius: 12, backgroundColor: '#F4F7F4', borderWidth: 1, borderColor: '#E1E9E2' },
-  priceLabel: { color: '#68756B', fontSize: 11, fontWeight: '700' },
-  price: { color: '#176B55', fontSize: 17, fontWeight: '900', marginTop: 4 },
+  priceCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 24, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 14, backgroundColor: '#F7F5F2', borderWidth: 1, borderColor: '#E9E3DA' },
+  priceLabel: { color: '#6A766F', fontSize: 10, fontWeight: '800', letterSpacing: 1.1, textTransform: 'uppercase' },
+  price: { color: '#176B55', fontSize: 22, fontWeight: '800', letterSpacing: -0.3, marginTop: 4 },
   quotePill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: '#E8F2ED' },
   quoteText: { color: '#176B55', fontSize: 10, fontWeight: '800' },
-  footer: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 10, backgroundColor: '#FFFFFF', borderTopWidth: 1, borderTopColor: '#E7ECE8' },
-  button: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, borderRadius: 12, backgroundColor: '#176B55' },
-  buttonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12, backgroundColor: '#FFFFFF', borderTopWidth: 1, borderTopColor: '#EAE4DA' },
+  footerPrice: { maxWidth: '42%' },
+  footerPriceLabel: { color: '#6A766F', fontSize: 10, fontWeight: '800', letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 2 },
+  footerPriceValue: { color: '#202823', fontSize: 18, fontWeight: '800', letterSpacing: -0.3 },
+  button: { flex: 1, minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 12, borderRadius: 14, backgroundColor: '#176B55' },
+  buttonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: '#F4F6F4' },
   notFound: { color: '#526057', fontSize: 14 },
 });
@@ -343,6 +348,7 @@ export default function ServiceDetailScreen({ route, navigation }) {
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [fullImageIndex, setFullImageIndex] = useState(null);
+  const safeAreaInsets = useSafeAreaInsets();
   const copy = SERVICE_DETAIL_COPY[resolveLanguageCode(language)] || SERVICE_DETAIL_COPY.en;
   const hasVideo = !!service?.video;
   const videoUrl = hasVideo ? (resolveAvatarUri(service.video, API_URL) || null) : null;
@@ -359,6 +365,9 @@ export default function ServiceDetailScreen({ route, navigation }) {
     ['Transmission', service?.transmission, 'Boîte', 'Transmission'],
     ['Fuel', service?.fuelType, 'Carburant', 'Fuel'],
     ['Luggage', service?.luggage, 'Bagages', 'Bags'],
+    ['Trunk', service?.trunkCapacity, 'Coffre', 'Trunk capacity'],
+    ['Engine', service?.engine, 'Moteur', 'Engine'],
+    ['Economy', service?.fuelEconomy, 'Consommation', 'Fuel economy'],
     ['Type', service?.vehicleType, 'Type', 'Type'],
   ].filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== '') : [];
   const rentalFeatures = Array.isArray(service?.features) ? service.features.filter(Boolean) : [];
@@ -384,10 +393,11 @@ export default function ServiceDetailScreen({ route, navigation }) {
     return text && text.length > 100;
   };
 
+  const displayName = isVehicleRental ? (getVehicleRentalDisplayName(service) || service.name) : service.name;
   const priceLabel = isQuoteBased
     ? t('serviceRequestPriceLabel', copy.priceOnRequest)
     : isVehicleRental
-      ? `$${Number(service.price || 0).toFixed(2)} / ${language === 'fr' ? 'jour' : 'day'}`
+      ? `$${Number(service.price || 0).toFixed(2)} ${getVehicleRentalPriceUnitLabel(service, language === 'fr')}`
       : `$${Number(service.price || 0).toFixed(2)}`;
   const actionLabel = isVehicleRental
     ? (language === 'fr' ? 'Choisir les dates' : 'Choose dates')
@@ -458,6 +468,8 @@ export default function ServiceDetailScreen({ route, navigation }) {
             <View style={detailStyles.heroFallback}><Text style={detailStyles.heroFallbackText}>{categoryLabel || copy.details}</Text></View>
           )}
           <View style={detailStyles.heroScrim} pointerEvents="none" />
+          <View style={detailStyles.heroFadeHigh} pointerEvents="none" />
+          <View style={detailStyles.heroFadeLow} pointerEvents="none" />
           <TouchableOpacity onPress={() => navigation.goBack()} style={detailStyles.backButton} accessibilityRole="button" accessibilityLabel={copy.back}>
             <ChevronLeft size={22} color="#FFFFFF" />
           </TouchableOpacity>
@@ -469,10 +481,13 @@ export default function ServiceDetailScreen({ route, navigation }) {
           ) : null}
         </View>
 
-        <ScrollView style={detailStyles.scroll} contentContainerStyle={detailStyles.content} showsVerticalScrollIndicator={false}>
+        {/* Extra bottom space so the last card (price) scrolls above the fixed footer bar. */}
+        {/* Fixed white sheet on the photo: only its text block scrolls, the rounded corners stay in place. */}
+        <View style={[detailStyles.sheet, isVehicleRental && { marginTop: -44 }]}>
+        <ScrollView style={detailStyles.scroll} contentContainerStyle={[detailStyles.content, { paddingBottom: safeAreaInsets.bottom + 116 }]} showsVerticalScrollIndicator={false}>
           {companyName ? <Text style={[detailStyles.companyName, isVehicleRental && { color: rentalColors.muted }]}>{companyName}</Text> : null}
           {categoryLabel ? <View style={[detailStyles.categoryBadge, isVehicleRental && { backgroundColor: rentalColors.shape }]}><Text style={[detailStyles.categoryText, isVehicleRental && { color: rentalColors.accent }]}>{copy.category} · {categoryLabel}</Text></View> : null}
-          <Text style={[detailStyles.name, isVehicleRental && { color: rentalColors.text }]}>{service.name}</Text>
+          <Text style={[detailStyles.name, isVehicleRental && { color: rentalColors.text }]}>{displayName}</Text>
           {videoUrl ? <Text style={detailStyles.videoLabel}>{copy.videoContentAvailable}</Text> : null}
 
           {(route?.params?.appointmentLocation || service.location || service.rating || service.reviewCount) ? (
@@ -486,10 +501,12 @@ export default function ServiceDetailScreen({ route, navigation }) {
             </View>
           ) : null}
 
-          <View style={detailStyles.section}>
-            <Text style={[detailStyles.sectionTitle, isVehicleRental && { color: rentalColors.text }]}>{copy.details}</Text>
-            <Text style={[detailStyles.description, isVehicleRental && { color: rentalColors.muted }]}>{service.description || copy.noDescription}</Text>
-          </View>
+          {!isVehicleRental ? (
+            <View style={detailStyles.section}>
+              <Text style={detailStyles.sectionTitle}>{copy.details}</Text>
+              <Text style={detailStyles.description}>{service.description || copy.noDescription}</Text>
+            </View>
+          ) : null}
 
           {isVehicleRental && rentalSpecs.length ? (
             <View style={detailStyles.section}>
@@ -514,16 +531,31 @@ export default function ServiceDetailScreen({ route, navigation }) {
             </View>
           ) : null}
 
-          <View style={[detailStyles.priceCard, isVehicleRental && { backgroundColor: rentalColors.background, borderColor: rentalColors.shape }]}>
-            <View><Text style={[detailStyles.priceLabel, isVehicleRental && { color: rentalColors.muted }]}>{copy.price}</Text><Text style={[detailStyles.price, isVehicleRental && { color: rentalColors.accent }]}>{priceLabel}</Text></View>
-            {isQuoteBased && !isVehicleRental ? <View style={detailStyles.quotePill}><Text style={detailStyles.quoteText}>{t('serviceRequestPriceLabel', copy.priceOnRequest)}</Text></View> : null}
-          </View>
+          {isVehicleRental ? (
+            <View style={detailStyles.section}>
+              <Text style={[detailStyles.sectionTitle, { color: rentalColors.text }]}>{copy.details}</Text>
+              <Text style={[detailStyles.description, { color: rentalColors.muted }]}>{service.description || copy.noDescription}</Text>
+            </View>
+          ) : null}
+
+          {/* The footer already shows the rate, so the card stays for non-rental services only. */}
+          {!isVehicleRental ? (
+            <View style={detailStyles.priceCard}>
+              <View><Text style={detailStyles.priceLabel}>{copy.price}</Text><Text style={detailStyles.price}>{priceLabel}</Text></View>
+              {isQuoteBased ? <View style={detailStyles.quotePill}><Text style={detailStyles.quoteText}>{t('serviceRequestPriceLabel', copy.priceOnRequest)}</Text></View> : null}
+            </View>
+          ) : null}
         </ScrollView>
+        </View>
 
         <View style={[detailStyles.footer, isVehicleRental && { backgroundColor: rentalColors.background, borderTopColor: rentalColors.shape }]}>
+          <View style={detailStyles.footerPrice}>
+            <Text style={[detailStyles.footerPriceLabel, isVehicleRental && { color: rentalColors.muted }]}>{copy.price}</Text>
+            <Text style={[detailStyles.footerPriceValue, isVehicleRental && { color: rentalColors.text }]} numberOfLines={1}>{priceLabel}</Text>
+          </View>
           <TouchableOpacity style={[detailStyles.button, isVehicleRental && { backgroundColor: rentalColors.accent }]} onPress={requestService} accessibilityRole="button">
             <CalendarDays size={18} color="#FFFFFF" />
-            <Text style={detailStyles.buttonText}>{actionLabel}</Text>
+            <Text style={detailStyles.buttonText} numberOfLines={1}>{actionLabel}</Text>
           </TouchableOpacity>
         </View>
         <FullScreenPhoto visible={fullImageIndex !== null} uri={imgUrl(serviceImages[fullImageIndex])} onClose={() => setFullImageIndex(null)} isFrench={language === 'fr'} />
@@ -540,191 +572,3 @@ export default function ServiceDetailScreen({ route, navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: "#FFFFFF",
-  },
-
-  image: {
-    width: width,
-    height: 500,
-      backgroundColor: "#F5F7F4",
-    position: "absolute",
-
-    mediaGallery: { width, height: 370, position: 'relative', backgroundColor: '#17141E' },
-    top: 0,
-    left: 0,
-    right: 0,
-      height: 370,
-  videoBox: {
-    left: 0,
-    imageFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#202823' },
-    imageFallbackText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-    imagePagination: { position: 'absolute', right: 18, bottom: 17, flexDirection: 'row', gap: 5, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.42)' },
-    imageDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.5)' },
-    imageDotActive: { width: 16, backgroundColor: '#FFFFFF' },
-    right: 0,
-    backgroundColor: "#000",
-    overflow: "hidden",
-      height: 370,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    paddingTop: 16,
-  },
-
-      marginTop: -22,
-    position: "absolute",
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
-      paddingTop: 22,
-      zIndex: 1,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "rgba(0,0,0,0.45)",
-    justifyContent: "center",
-    alignItems: "center",
-    zIndex: 20,
-  },
-
-  backText: {
-    color: "#FFF",
-    fontSize: 24,
-    fontWeight: "400",
-  },
-
-  content: {
-    paddingHorizontal: 20,
-    paddingBottom: 48,
-  },
-
-  companyName: { color: '#6B746D', fontSize: 11, fontWeight: '800', textTransform: 'uppercase', marginBottom: 7 },
-  categoryBadge: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, marginBottom: 10, borderRadius: 14, backgroundColor: '#E8F2ED' },
-  categoryBadgeText: { color: '#176B55', fontSize: 10, fontWeight: '800' },
-
-  name: {
-    fontSize: 27,
-    lineHeight: 33,
-    fontWeight: "800",
-    color: "#1A1A1A",
-    marginBottom: 6,
-  },
-  mediaLabel: {
-    marginTop: 8,
-    color: PURPLE,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-
-  locationRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 12,
-    marginBottom: 16,
-  },
-  locationItem: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 },
-
-  location: {
-    fontSize: 14,
-    color: "#666666",
-    fontWeight: "500",
-  },
-
-  ratingContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#F8F8F8",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
-  },
-
-  ratingStar: {
-    fontSize: 12,
-    marginRight: 4,
-  },
-
-  rating: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#1A1A1A",
-    marginRight: 4,
-  },
-
-  reviewCount: {
-    fontSize: 12,
-    color: "#999999",
-  },
-
-  detailsTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#1A1A1A",
-    marginTop: 16,
-    marginBottom: 12,
-    letterSpacing: -0.3,
-  },
-
-  descriptionContainer: {
-    marginBottom: 20,
-  },
-
-  description: {
-    fontSize: 15,
-    color: "#444444",
-    lineHeight: 22,
-  },
-
-  seeMore: {
-    color: PURPLE,
-    fontWeight: "600",
-  },
-
-  seeLess: {
-    color: PURPLE,
-    fontWeight: "600",
-  },
-
-  priceContainer: {
-    marginTop: 8,
-    marginBottom: 18,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: '#F5F7F4',
-    borderTopWidth: 0,
-    borderBottomWidth: 0,
-  },
-
-  priceLabel: {
-    fontSize: 13,
-    color: "#999999",
-    fontWeight: "500",
-    marginBottom: 4,
-  },
-
-  price: {
-    fontSize: 21,
-    fontWeight: "800",
-    color: PURPLE,
-  },
-
-  button: {
-    minHeight: 52,
-    marginTop: 12,
-    backgroundColor: '#176B55',
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-
-  buttonText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-    fontSize: 16,
-    letterSpacing: 0.5,
-  },
-});

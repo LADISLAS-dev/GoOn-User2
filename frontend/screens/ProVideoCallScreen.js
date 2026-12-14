@@ -12,70 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { useLanguage } from '../context/LanguageContext';
-
-function addMeetingDefaults(url) {
-  const raw = String(url || '').trim();
-  if (!raw) return '';
-
-  try {
-    const parsed = new URL(raw);
-    const host = String(parsed.hostname || '').toLowerCase();
-    if (host !== 'meet.jit.si' && !host.endsWith('.jit.si')) {
-      return raw;
-    }
-  } catch (_) {
-    return raw;
-  }
-
-  if (raw.includes('#')) {
-    return `${raw}&config.prejoinPageEnabled=false&config.startWithAudioMuted=false&config.disableDeepLinking=true`;
-  }
-
-  return `${raw}#config.prejoinPageEnabled=false&config.startWithAudioMuted=false&config.disableDeepLinking=true`;
-}
-
-function toHttpsUrl(value) {
-  const text = String(value || '').trim();
-  if (!text) return '';
-  if (/^https?:\/\//i.test(text)) return text;
-  return `https://${text.replace(/^\/+/, '')}`;
-}
-
-function toTalkyWhenNeeded(value) {
-  const text = String(value || '').trim();
-  if (!text) return '';
-
-  const fromJitsiScheme = text.replace(/^org\.jitsi\.meet:\/\//i, 'https://meet.jit.si/');
-  const httpsUrl = toHttpsUrl(fromJitsiScheme);
-
-  try {
-    const parsed = new URL(httpsUrl);
-    const host = String(parsed.hostname || '').toLowerCase();
-
-    if (host === 'talky.io' && parsed.pathname.startsWith('/room/')) {
-      return parsed.toString();
-    }
-
-    if (host === 'meet.jit.si' || host.endsWith('.jit.si')) {
-      const room = String(parsed.pathname || '')
-        .split('/')
-        .filter(Boolean)
-        .pop();
-
-      const safeRoom = String(room || '')
-        .replace(/[^a-zA-Z0-9_-]/g, '')
-        .slice(0, 90);
-
-      if (safeRoom) {
-        return `https://talky.io/room/${safeRoom}`;
-      }
-    }
-
-    return parsed.toString();
-  } catch (_) {
-    return httpsUrl;
-  }
-}
+import { normalizeMeetingUrl, isAllowedMeetingNavigation } from '../utils/videoMeetingUrl';
 
 export default function VideoCallScreen({ route, navigation }) {
   const { t } = useLanguage();
@@ -89,10 +26,7 @@ export default function VideoCallScreen({ route, navigation }) {
   const [loadProgress, setLoadProgress] = useState(0);
   const hasUsablePageRef = useRef(false);
 
-  const finalUrl = useMemo(() => {
-    const normalized = toTalkyWhenNeeded(meetingUrl);
-    return addMeetingDefaults(normalized);
-  }, [meetingUrl]);
+  const finalUrl = useMemo(() => normalizeMeetingUrl(meetingUrl), [meetingUrl]);
 
   useEffect(() => {
     setLoadedOnce(false);
@@ -229,22 +163,8 @@ export default function VideoCallScreen({ route, navigation }) {
               setShowStuckHelp(true);
             }
           }}
-          originWhitelist={["http://*", "https://*"]}
-          onShouldStartLoadWithRequest={(request) => {
-            const url = String(request?.url || '');
-            if (!url) return false;
-
-            // Keep users inside the in-app web call even when Jitsi tries app deep links.
-            if (url.startsWith('org.jitsi.meet://')) {
-              return false;
-            }
-
-            if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('about:blank')) {
-              return true;
-            }
-            Linking.openURL(url).catch(() => {});
-            return false;
-          }}
+          originWhitelist={['*']}
+          onShouldStartLoadWithRequest={(request) => isAllowedMeetingNavigation(request?.url)}
         />
       )}
 
@@ -269,7 +189,8 @@ export default function VideoCallScreen({ route, navigation }) {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: '#04141B',
+    // Same colour as the header: no empty strip under the status bar.
+    backgroundColor: '#082333',
   },
   header: {
     minHeight: 52,

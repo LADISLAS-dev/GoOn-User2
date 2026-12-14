@@ -18,19 +18,19 @@ import { useUser } from '../context/UserContext';
 import { useNavigation } from '@react-navigation/native';
 import AuthPromptModal from '../components/AuthPromptModal';
 const COLORS = {
-  bg: '#F4F7FB',
+  bg: '#F7F2FB',
   card: '#FFFFFF',
-  title: '#0F172A',
-  body: '#334155',
-  muted: '#64748B',
-  accent: '#2563EB',
-  accentSoft: '#DBEAFE',
-  success: '#059669',
-  warning: '#D97706',
-  danger: '#DC2626',
-  border: '#E2E8F0',
-  violet: '#7C3AED',
-  slate: '#64748B',
+  title: '#19171D',
+  body: '#3F3A46',
+  muted: '#68636F',
+  accent: '#8B2FC9',
+  accentSoft: '#F3E9FB',
+  success: '#157347',
+  warning: '#B45309',
+  danger: '#B42318',
+  border: '#EBDFF7',
+  violet: '#8B2FC9',
+  slate: '#68636F',
 };
 const { width } = Dimensions.get('window');
 function toNumber(value) {
@@ -100,7 +100,7 @@ function buildStatusBreakdown(summary) {
     { key: 'accepted', label: 'Accepted', value: summary.accepted, color: '#10B981' },
     { key: 'completed', label: 'Completed', value: summary.completed, color: '#2563EB' },
     { key: 'rejected', label: 'Rejected', value: summary.rejected, color: '#EF4444' },
-    { key: 'cancelled', label: 'Cancelled', value: summary.cancelled, color: '#64748B' },
+    { key: 'cancelled', label: 'Cancelled', value: summary.cancelled, color: '#8A7F96' },
   ];
   return items
     .map((item) => ({
@@ -166,7 +166,7 @@ function TrendCurveChart({ data = [] }) {
           <Path
             key={`grid-${idx}`}
             d={`M ${paddingX} ${g.y} L ${chartWidth - paddingX} ${g.y}`}
-            stroke="#E2E8F0"
+            stroke="#EFE6F8"
             strokeWidth="1"
           />
         ))}
@@ -348,7 +348,7 @@ export default function AnalyticsDashboardScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
         <View style={styles.headerRow}>
-          <View>
+          <View style={styles.headerCopy}>
             <Text style={styles.title}>{t('analyticsTitle')}</Text>
             <Text style={styles.subtitle}>{t('analyticsSubtitle')}</Text>
             {selectedCompany ? (
@@ -393,9 +393,12 @@ export default function AnalyticsDashboardScreen() {
           <>
             <View style={styles.grid}>
               {topKpis.map((kpi) => (
-                <View key={kpi.key} style={styles.kpiCard}>
-                  <Text style={styles.kpiLabel}>{kpi.label}</Text>
-                  <Text style={[styles.kpiValue, { color: kpi.tone }]}>{kpi.value}</Text>
+                <View key={kpi.key} style={styles.kpiCell}>
+                  <View style={styles.kpiCard}>
+                    <View style={[styles.kpiBar, { backgroundColor: kpi.tone }]} />
+                    <Text style={styles.kpiLabel} numberOfLines={2}>{kpi.label}</Text>
+                    <Text style={[styles.kpiValue, { color: kpi.tone }]}>{kpi.value}</Text>
+                  </View>
                 </View>
               ))}
             </View>
@@ -506,9 +509,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bg,
   },
   content: {
-    padding: 16,
-    paddingBottom: 28,
-    gap: 12,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 32,
+    gap: 14,
   },
   loadingWrap: {
     flex: 1,
@@ -523,34 +527,46 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
+    alignItems: 'flex-start',
+    gap: 12,
+    marginBottom: 2,
+  },
+  headerCopy: {
+    flex: 1,
+    minWidth: 0,
   },
   title: {
     color: COLORS.title,
-    fontSize: 24,
-    fontWeight: '800',
+    fontSize: 26,
+    lineHeight: 32,
+    fontWeight: '900',
+    letterSpacing: -0.5,
   },
   subtitle: {
-    marginTop: 4,
+    marginTop: 5,
     color: COLORS.muted,
     fontSize: 13,
+    lineHeight: 18,
   },
   companyName: {
     marginTop: 8,
     color: COLORS.accent,
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
   refreshBtn: {
+    flexShrink: 0,
+    marginTop: 2,
     backgroundColor: COLORS.accentSoft,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
   },
   refreshText: {
     color: COLORS.accent,
-    fontWeight: '700',
+    fontWeight: '800',
     fontSize: 12,
   },
   errorText: {
@@ -562,22 +578,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   companyList: {
-    paddingTop: 4,
+    paddingTop: 12,
     paddingBottom: 2,
     gap: 8,
   },
   companyChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: COLORS.border,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     marginRight: 8,
   },
   companyChipActive: {
     backgroundColor: COLORS.accentSoft,
-    borderColor: '#93C5FD',
+    borderColor: '#D9C0F0',
   },
   companyChipText: {
     color: COLORS.body,
@@ -585,33 +601,61 @@ const styles = StyleSheet.create({
   },
   companyChipTextActive: {
     color: COLORS.accent,
+    fontWeight: '800',
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     marginHorizontal: -6,
+    marginTop: 2,
   },
-  kpiCard: {
+  kpiCell: {
     width: '50%',
     paddingHorizontal: 6,
-    marginBottom: 10,
+    marginBottom: 12,
+  },
+  kpiCard: {
+    flex: 1,
+    minHeight: 98,
+    justifyContent: 'flex-start',
+    backgroundColor: COLORS.card,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  kpiBar: {
+    width: 26,
+    height: 3,
+    borderRadius: 2,
+    marginBottom: 9,
   },
   card: {
     backgroundColor: COLORS.card,
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: COLORS.border,
-    padding: 14,
+    padding: 16,
+    shadowColor: '#2A1B3D',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    elevation: 1,
   },
   kpiLabel: {
     color: COLORS.muted,
-    fontSize: 12,
-    marginBottom: 6,
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontWeight: '600',
+    marginBottom: 8,
   },
   kpiValue: {
     color: COLORS.title,
-    fontSize: 24,
-    fontWeight: '800',
+    fontSize: 25,
+    lineHeight: 30,
+    fontWeight: '900',
+    letterSpacing: -0.5,
   },
   sectionTitle: {
     color: COLORS.title,
@@ -623,18 +667,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 6,
+    minHeight: 42,
+    paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: '#F2EAF9',
   },
   metricLabel: {
+    flex: 1,
+    minWidth: 0,
     color: COLORS.body,
-    fontSize: 14,
+    fontSize: 13.5,
+    lineHeight: 18,
   },
   metricValue: {
     color: COLORS.title,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '800',
+    marginLeft: 12,
   },
   statusChartWrap: {
     marginTop: 12,
@@ -667,7 +716,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 8,
     borderRadius: 999,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: '#EFE6F8',
     overflow: 'hidden',
   },
   statusFill: {

@@ -6,11 +6,11 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-  Switch,
   Alert,
   StatusBar,
   SafeAreaView,
 } from 'react-native';
+import GoonSwitch from '../components/GoonSwitch';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
 import { useHomeScreen } from '../hooks/useHomeScreen';
 import { createAppointment, getCompanyById } from '../services/api';
@@ -1426,7 +1426,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               <Text style={styles.rowLabel}>{ui.reminder}</Text>
               <Text style={styles.rowSublabel}>{ui.reminderSub}</Text>
             </View>
-            <Switch
+            <GoonSwitch
               value={reminder}
               onValueChange={setReminder}
               trackColor={{ false: C.separator, true: C.primary }}
@@ -1511,11 +1511,12 @@ const MOCK_USERS = [
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
+  // The safe area is white so the nav bar reaches the status bar.
   safe: {
     flex: 1,
-    backgroundColor: C.bg,
+    backgroundColor: '#FFFFFF',
   },
-  scroll: { flex: 1 },
+  scroll: { flex: 1, backgroundColor: C.bg },
   scrollContent: { paddingBottom: 20 },
 
   // Nav

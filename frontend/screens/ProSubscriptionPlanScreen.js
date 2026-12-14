@@ -53,7 +53,12 @@ export default function ProSubscriptionPlanScreen({ navigation, route }) {
 
   const selectPlan = (planKey) => {
     if (planKey === selectedPlan) return;
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    LayoutAnimation.configureNext({
+      duration: 240,
+      create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
+      update: { type: LayoutAnimation.Types.easeInEaseOut },
+      delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
+    });
     setSelectedPlan(planKey);
   };
 
@@ -235,7 +240,7 @@ export default function ProSubscriptionPlanScreen({ navigation, route }) {
       {loading ? <View style={styles.loader}><ActivityIndicator color={COLORS.violet} /></View> : (
         <ScrollView
           style={{ flex: 1, backgroundColor: COLORS.background }}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, !hasActiveSubscription && styles.contentWithFooter]}
           showsVerticalScrollIndicator={false}
           pointerEvents="auto"
           keyboardShouldPersistTaps="handled"
@@ -287,7 +292,7 @@ export default function ProSubscriptionPlanScreen({ navigation, route }) {
             {['monthly', 'yearly'].map((cycle) => (
               <Pressable key={cycle} style={[styles.billingOption, billingCycle === cycle && styles.billingOptionActive]} onPress={() => setBillingCycle(cycle)} accessibilityRole="button" accessibilityState={{ selected: billingCycle === cycle }} hitSlop={4}>
                 <Text style={[styles.billingText, billingCycle === cycle && styles.billingTextActive]}>{cycle === 'monthly' ? copy.monthly : copy.yearly}</Text>
-                {cycle === 'yearly' ? <View style={styles.saveBadge}><Text style={styles.saveText}>{copy.save} 17%</Text></View> : null}
+                {cycle === 'yearly' ? <View style={styles.saveBadge}><Text style={styles.saveText} numberOfLines={1}>{copy.save} 17%</Text></View> : null}
               </Pressable>
             ))}
           </View>
@@ -305,7 +310,13 @@ export default function ProSubscriptionPlanScreen({ navigation, route }) {
               <Pressable
                 key={key}
                 onPress={() => {
-                  LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                  // Open the list smoothly instead of jumping.
+                  LayoutAnimation.configureNext({
+                    duration: 240,
+                    create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
+                    update: { type: LayoutAnimation.Types.easeInEaseOut },
+                    delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
+                  });
                   setSelectedPlan(key);
                 }}
                 style={({ pressed }) => [styles.planCard, selected && styles.planCardSelected, selected && styles.planCardFeatured, pressed && styles.planPressed]}
@@ -337,6 +348,7 @@ export default function ProSubscriptionPlanScreen({ navigation, route }) {
                   {billingCycle === 'monthly' ? (isFrench ? 'Facturé mensuellement' : 'Billed monthly') : (isFrench ? 'Facturé annuellement' : 'Billed yearly')}
                 </Text>
 
+                {/* Closed card: name and price only. The list opens when you pick the plan. */}
                 {selected ? (
                   <>
                     <View style={[styles.featureDivider, styles.featureDividerLight]} />
@@ -350,9 +362,9 @@ export default function ProSubscriptionPlanScreen({ navigation, route }) {
                       </View>
                     ))}
                     {key === 'business' ? (
-                      <View style={[styles.allFeaturesRow, selected && styles.allFeaturesRowLight]}>
-                        <Crown size={14} color={selected ? '#FFFFFF' : COLORS.violet} />
-                        <Text style={[styles.allFeaturesText, selected && styles.allFeaturesTextLight]}>{copy.allFeatures}</Text>
+                      <View style={[styles.allFeaturesRow, styles.allFeaturesRowLight]}>
+                        <Crown size={14} color="#FFFFFF" />
+                        <Text style={[styles.allFeaturesText, styles.allFeaturesTextLight]}>{copy.allFeatures}</Text>
                       </View>
                     ) : null}
                   </>
@@ -365,26 +377,34 @@ export default function ProSubscriptionPlanScreen({ navigation, route }) {
         </ScrollView>
       )}
 
+      {/* Slim footer: the three plans stay visible above it. */}
       {!loading && !hasActiveSubscription ? (
         <View style={styles.checkoutFooter}>
-          <BlurView intensity={48} tint="light" style={StyleSheet.absoluteFill} pointerEvents="none" />
-          <BlurView intensity={28} tint="light" style={styles.trialCardFloating} pointerEvents="none">
-            <View style={styles.trialIcon}><Sparkles size={18} color={COLORS.violet} /></View>
-            <View style={styles.trialCopy}>
-              <Text style={styles.trialTitle}>{copy.trial}</Text>
-              <Text style={styles.trialDetail}>{copy.trialDetail}</Text>
+          {/* See-through footer: the plans stay visible behind the button. */}
+          <BlurView intensity={32} tint="light" style={StyleSheet.absoluteFill} pointerEvents="none" />
+          <View pointerEvents="none" style={styles.footerVeil} />
+          <View style={styles.footerCard}>
+            <View style={styles.trialRow}>
+              <View style={styles.trialIcon}><Sparkles size={14} color={COLORS.violet} /></View>
+              <View style={styles.trialCopy}>
+                <Text style={styles.trialTitle}>{copy.trial}</Text>
+                <Text style={styles.trialDetail} numberOfLines={2}>{copy.trialDetail}</Text>
+              </View>
             </View>
-          </BlurView>
-          {(() => {
-            const selectedPlanRow = planRows.find((plan) => plan.key === selectedPlan);
-            const selectedPlanTitle = selectedPlan === 'starter' ? copy.starter : selectedPlan === 'business' ? copy.business : copy.growth;
-            const selectedAmount = selectedPlanRow ? amountLabel(selectedPlanRow) : '';
-            return selectedAmount ? (
-              <Text style={styles.renewalSummary}>
-                {`${selectedPlanTitle} · ${isFrench ? 'Puis' : 'Then'} ${selectedAmount}${billingCycle === 'monthly' ? (isFrench ? '/mois' : '/month') : (isFrench ? '/an, facturé annuellement' : '/year, billed annually')}. ${isFrench ? 'Résiliable à tout moment.' : 'Cancel anytime.'}`}
-              </Text>
-            ) : null;
-          })()}
+            {(() => {
+              const selectedPlanRow = planRows.find((plan) => plan.key === selectedPlan);
+              const selectedPlanTitle = selectedPlan === 'starter' ? copy.starter : selectedPlan === 'business' ? copy.business : copy.growth;
+              const selectedAmount = selectedPlanRow ? amountLabel(selectedPlanRow) : '';
+              return selectedAmount ? (
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryPlan}>{selectedPlanTitle}</Text>
+                  <Text style={styles.summaryText} numberOfLines={1}>
+                    {`· ${isFrench ? 'Puis' : 'Then'} ${selectedAmount}${billingCycle === 'monthly' ? (isFrench ? '/mois' : '/month') : (isFrench ? '/an' : '/year')} · ${isFrench ? 'Résiliable à tout moment' : 'Cancel anytime'}`}
+                  </Text>
+                </View>
+              ) : null;
+            })()}
+          </View>
           <Pressable
             style={({ pressed }) => [styles.nextButtonFloating, pressed && styles.nextButtonPressed]}
             onPress={startCheckout}
@@ -393,7 +413,7 @@ export default function ProSubscriptionPlanScreen({ navigation, route }) {
             hitSlop={8}
             pointerEvents="auto"
           >
-            {working ? <ActivityIndicator color="#FFFFFF" /> : <><Text style={styles.nextText}>{copy.subscribe}</Text><Text style={styles.nextArrow}>→</Text></>}
+            {working ? <ActivityIndicator color="#FFFFFF" /> : <><Text style={styles.nextText}>{copy.subscribe}</Text><ArrowLeft size={17} color="#FFFFFF" style={{ transform: [{ rotate: '180deg' }] }} /></>}
           </Pressable>
         </View>
       ) : null}
@@ -465,39 +485,44 @@ export default function ProSubscriptionPlanScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: 'transparent' },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingTop: 8, paddingBottom: 12 },
-  backButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
-  headerCopy: { flex: 1 }, title: { color: COLORS.ink, fontSize: 24, lineHeight: 30, fontWeight: '900' }, subtitle: { color: COLORS.muted, fontSize: 14, lineHeight: 19, marginTop: 2 },
-  loader: { flex: 1, alignItems: 'center', justifyContent: 'center' }, content: { paddingHorizontal: 18, paddingBottom: 20 },
+  safeArea: { flex: 1, backgroundColor: COLORS.background },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 8 },
+  backButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
+  headerCopy: { flex: 1, minWidth: 0 }, title: { color: COLORS.ink, fontSize: 20, lineHeight: 25, fontWeight: '900', letterSpacing: -0.4 }, subtitle: { color: COLORS.muted, fontSize: 11.5, lineHeight: 15, marginTop: 2 },
+  loader: { flex: 1, alignItems: 'center', justifyContent: 'center' }, content: { paddingHorizontal: 16, paddingTop: 0, paddingBottom: 14 },
+  contentWithFooter: { paddingBottom: 182 },
   statusCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13, marginBottom: 14, borderRadius: 14, borderWidth: 1, borderColor: '#D8CBEA', backgroundColor: '#FCFBFF' },
   noticeCard: { flexDirection: 'row', alignItems: 'center', gap: 9, padding: 12, marginBottom: 10, borderRadius: 12, borderWidth: 1, borderColor: '#B8DFC9', backgroundColor: '#F0FAF4' }, noticeText: { flex: 1, color: '#155D3A', fontSize: 13, lineHeight: 18, fontWeight: '700' },
   enterProButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginBottom: 14, borderRadius: 12, backgroundColor: COLORS.violet }, enterProText: { color: COLORS.surface, fontSize: 14, fontWeight: '800' },
   statusIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.violetSoft }, statusIconEnding: { backgroundColor: COLORS.amberSoft }, statusCopy: { flex: 1 }, statusTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '900' }, statusDetail: { color: COLORS.muted, fontSize: 11, marginTop: 3 },
   cancelButton: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: '#FBECEC' }, cancelText: { color: COLORS.danger, fontSize: 11, fontWeight: '800' }, resumeButton: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: COLORS.violetSoft }, resumeText: { color: COLORS.violet, fontSize: 11, fontWeight: '800' },
-  billingToggle: { flexDirection: 'row', padding: 4, marginBottom: 12, borderRadius: 14, backgroundColor: COLORS.violetSoft }, billingOption: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', borderRadius: 11 }, billingOptionActive: { backgroundColor: COLORS.ink }, billingText: { color: COLORS.muted, fontSize: 13, fontWeight: '800' }, billingTextActive: { color: COLORS.surface }, saveBadge: { marginLeft: 6, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 999, backgroundColor: COLORS.violetSoft }, saveText: { color: COLORS.violetDark, fontSize: 9, fontWeight: '900' },
-  planCard: { marginBottom: 10, minHeight: 116, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 18, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, shadowColor: COLORS.ink, shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1 }, planCardSelected: { borderWidth: 2, borderColor: COLORS.violet }, planCardFeatured: { borderWidth: 2, borderColor: COLORS.violet, backgroundColor: COLORS.darkSurface, shadowColor: COLORS.violet, shadowOpacity: 0.10, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
-  popularBadge: { position: 'absolute', right: 12, top: 10, minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: 999, backgroundColor: COLORS.violetSoft, borderWidth: 1, borderColor: '#D9C7F1' }, popularText: { color: COLORS.violetDark, fontSize: 9, fontWeight: '900' },
-  planHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 2 }, planTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 }, planName: { color: COLORS.ink, fontSize: 17, fontWeight: '900' }, planNameLight: { color: COLORS.surface, fontSize: 20 },
-  priceRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 6 }, price: { color: COLORS.ink, fontSize: 26, lineHeight: 32, fontWeight: '900' }, priceLight: { color: '#FFFFFF', fontSize: 30, lineHeight: 36 }, pricePeriod: { color: COLORS.muted, fontSize: 12, marginLeft: 5 }, pricePeriodLight: { color: COLORS.darkMuted, fontSize: 13 }, billedText: { color: COLORS.muted, fontSize: 10, marginTop: 1 }, billedTextLight: { color: COLORS.darkMuted, fontSize: 10 },
-  featureDivider: { height: 1, backgroundColor: '#ECE8EF', marginVertical: 8 }, featureDividerLight: { height: 1, borderStyle: 'dashed', borderWidth: 1, borderColor: COLORS.darkBorder, backgroundColor: 'transparent', marginVertical: 8 }, featureHeading: { color: COLORS.ink, fontSize: 12, fontWeight: '900', marginBottom: 5 }, featureHeadingLight: { color: COLORS.surface, fontSize: 13 }, featureRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 4 }, featureCheck: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.violetSoft }, featureCheckLight: { backgroundColor: COLORS.success }, featureText: { flex: 1, color: COLORS.muted, fontSize: 12, lineHeight: 16 }, featureTextLight: { color: '#F4F1F7', fontSize: 12, lineHeight: 16 },
+  billingToggle: { flexDirection: 'row', padding: 4, marginBottom: 10, borderRadius: 999, backgroundColor: COLORS.violetSoft }, billingOption: { flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, borderRadius: 999, paddingHorizontal: 8 }, billingOptionActive: { backgroundColor: COLORS.ink }, billingText: { color: COLORS.inkSoft, fontSize: 13, fontWeight: '800' }, billingTextActive: { color: COLORS.surface }, saveBadge: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D9C7F1' }, saveText: { color: COLORS.violetDark, fontSize: 9, fontWeight: '900' },
+  planCard: { marginBottom: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, borderRadius: 16, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, shadowColor: COLORS.ink, shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1 }, planCardSelected: { borderWidth: 2, borderColor: COLORS.violet }, planCardFeatured: { borderWidth: 2, borderColor: COLORS.violet, backgroundColor: COLORS.darkSurface, shadowColor: COLORS.violet, shadowOpacity: 0.10, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
+  popularBadge: { position: 'absolute', right: 12, top: 12, minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, borderRadius: 999, backgroundColor: COLORS.violetSoft, borderWidth: 1, borderColor: '#D9C7F1' }, popularText: { color: COLORS.violetDark, fontSize: 9, fontWeight: '900' },
+  planHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 92 }, planTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 }, planName: { color: COLORS.ink, fontSize: 16, fontWeight: '900' }, planNameLight: { color: COLORS.surface, fontSize: 18 },
+  priceRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 3 }, price: { color: COLORS.ink, fontSize: 22, lineHeight: 27, fontWeight: '900', letterSpacing: -0.6 }, priceLight: { color: '#FFFFFF', fontSize: 24, lineHeight: 29 }, pricePeriod: { color: COLORS.muted, fontSize: 12, marginLeft: 6 }, pricePeriodLight: { color: COLORS.darkMuted, fontSize: 12.5 }, billedText: { color: COLORS.muted, fontSize: 10, marginTop: 1 }, billedTextLight: { color: COLORS.darkMuted, fontSize: 10 },
+  featureDivider: { height: 1, backgroundColor: '#ECE8EF', marginTop: 12, marginBottom: 10 }, featureDividerLight: { height: 1, borderStyle: 'dashed', borderWidth: 1, borderColor: COLORS.darkBorder, backgroundColor: 'transparent', marginTop: 12, marginBottom: 10 }, featureHeading: { color: COLORS.ink, fontSize: 11, fontWeight: '900', letterSpacing: 0.4, textTransform: 'uppercase', marginBottom: 8 }, featureHeadingLight: { color: COLORS.surface, fontSize: 11 }, featureRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }, featureCheck: { width: 19, height: 19, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.violetSoft }, featureCheckLight: { backgroundColor: '#FFFFFF' }, featureText: { flex: 1, color: COLORS.inkSoft, fontSize: 12.5, lineHeight: 17 }, featureTextLight: { color: '#F4F1F7', fontSize: 12.5, lineHeight: 17 },
+
   errorText: { color: COLORS.danger, fontSize: 12, textAlign: 'center', marginVertical: 10 }, nextButton: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 10, borderRadius: 16, backgroundColor: COLORS.violet },
-  checkoutFooter: { position: 'relative', paddingHorizontal: 18, paddingTop: 8, paddingBottom: 8, gap: 8, overflow: 'hidden', backgroundColor: 'transparent', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(227,224,231,0.55)' },
-  nextButtonFloating: { width: '100%', minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: COLORS.violet },
+  checkoutFooter: { position: 'absolute', left: 10, right: 10, bottom: 14, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, gap: 8, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.55)', overflow: 'hidden', backgroundColor: 'transparent' },
+  footerVeil: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(255,255,255,0.30)' },
+  footerCard: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 14, borderWidth: 1, borderColor: '#EADDF7', backgroundColor: '#F8F3FC' },
+  trialRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  trialCopy: { flex: 1, minWidth: 0 },
+  trialTitle: { color: COLORS.ink, fontSize: 12, lineHeight: 15, fontWeight: '800' },
+  trialDetail: { color: COLORS.muted, fontSize: 10.5, lineHeight: 13, marginTop: 1 },
+  summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#EADDF7' },
+  summaryPlan: { color: COLORS.violet, fontSize: 11, fontWeight: '900' },
+  summaryText: { flex: 1, minWidth: 0, color: COLORS.inkSoft, fontSize: 11 },
+  nextButtonFloating: { width: '100%', minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 16, backgroundColor: COLORS.violet, shadowColor: COLORS.violet, shadowOpacity: 0.28, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 6 },
   nextButtonPressed: { opacity: 0.88, transform: [{ scale: 0.995 }] },
   planPressed: { opacity: 0.94 },
-  trialCardFloating: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 16, overflow: 'hidden', backgroundColor: 'rgba(246,245,247,0.72)' },
-  trialIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
-  trialCopy: { flex: 1 },
-  trialTitle: { color: COLORS.ink, fontSize: 14, fontWeight: '700' },
-  trialDetail: { color: COLORS.muted, fontSize: 12, marginTop: 2 },
-  renewalSummary: { color: COLORS.muted, fontSize: 11, lineHeight: 15, textAlign: 'center', paddingHorizontal: 4 },
+  trialIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.violetSoft },
   allFeaturesRow: { marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 7, paddingHorizontal: 9, borderRadius: 10, backgroundColor: COLORS.violetSoft },
   allFeaturesRowLight: { backgroundColor: 'rgba(139,47,201,0.18)' },
   allFeaturesText: { color: COLORS.violetDark, fontSize: 11, fontWeight: '900' },
   allFeaturesTextLight: { color: '#FFFFFF' },
   nextText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
-  nextArrow: { color: '#FFFFFF', fontSize: 17, fontWeight: '800', marginLeft: 6 },
   cancelModalBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20, backgroundColor: 'rgba(20,16,24,0.56)' },
   cancelModalCard: { width: '100%', maxWidth: 420, padding: 20, borderRadius: 20, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, shadowColor: COLORS.ink, shadowOpacity: 0.18, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 12 },
   cancelModalHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },

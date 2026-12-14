@@ -6,12 +6,12 @@ import {
   SafeAreaView,
   Share,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import GoonSwitch from '../components/GoonSwitch';
 import { useFocusEffect } from '@react-navigation/native';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -321,7 +321,7 @@ export default function ProTeamScreen({ companyId }) {
               ))}
             </View>
           ) : null}
-          ListEmptyComponent={<Text style={styles.emptyText}>{copy.empty}</Text>}
+          ListEmptyComponent={error ? null : <Text style={styles.emptyText}>{copy.empty}</Text>}
           contentContainerStyle={styles.listContent}
           ItemSeparatorComponent={() => <View style={styles.separator} />}
         />
@@ -359,7 +359,7 @@ export default function ProTeamScreen({ companyId }) {
                 return (
                   <View style={styles.permissionRow}>
                     <Text style={styles.permissionLabel}>{label}</Text>
-                    <Switch
+                    <GoonSwitch
                       value={rolePermissions.includes(item.key)}
                       onValueChange={(enabled) => toggleRolePermission(item.key, enabled)}
                       trackColor={{ false: '#D6D1CA', true: '#BFA0F3' }}

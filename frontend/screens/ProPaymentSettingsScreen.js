@@ -7,8 +7,8 @@ import { useLanguage } from '../context/LanguageContext';
 import { createPayPalConnectLink, createStripeConnectLink, getCompanyPaymentAccounts } from '../services/api';
 
 const COLORS = {
-  background: '#0D0B12',
-  surface: '#17141E',
+  background: '#100D13',
+  surface: '#19151D',
   surfaceRaised: '#211B2B',
   border: '#30283B',
   text: '#F6F2FA',
@@ -31,6 +31,10 @@ export default function ProPaymentSettingsScreen({ navigation, route }) {
   const copy = isFrench
     ? {
         title: 'Paiements', subtitle: 'Comptes de versement de l’entreprise', stripe: 'Stripe', paypal: 'PayPal',
+        hint: 'Un seul écran suffit : identité, entreprise et compte bancaire. L’argent arrive ensuite directement sur ce compte.',
+        bankOnFile: 'Compte de versement',
+        needsTitle: 'Stripe attend encore ces informations :',
+        verifying: 'Stripe vérifie vos informations. Cela peut prendre quelques minutes.',
         stripeDetail: 'Recevez les acomptes et paiements par carte.', paypalDetail: 'Recevez les paiements via PayPal.',
         connected: 'Connecté', pending: 'Configuration en cours', unavailable: 'Non connecté',
         connectStripe: 'Configurer Stripe', connectPaypal: 'Configurer PayPal', finish: 'Terminer la configuration',
@@ -41,6 +45,10 @@ export default function ProPaymentSettingsScreen({ navigation, route }) {
       }
     : {
         title: 'Payments', subtitle: 'Company payout accounts', stripe: 'Stripe', paypal: 'PayPal',
+        hint: 'One page is enough: identity, business and bank account. Money then goes straight to that account.',
+        bankOnFile: 'Payout account',
+        needsTitle: 'Stripe still needs:',
+        verifying: 'Stripe is checking your details. This can take a few minutes.',
         stripeDetail: 'Receive deposits and card payments.', paypalDetail: 'Receive payments through PayPal.',
         connected: 'Connected', pending: 'Setup in progress', unavailable: 'Not connected',
         connectStripe: 'Set up Stripe', connectPaypal: 'Set up PayPal', finish: 'Finish setup',
@@ -136,6 +144,7 @@ export default function ProPaymentSettingsScreen({ navigation, route }) {
 
       <ScrollView contentContainerStyle={styles.content}>
         {loading ? <ActivityIndicator color={COLORS.violetLight} style={styles.loader} /> : null}
+        <Text style={styles.hint}>{copy.hint}</Text>
         {providers.map(({ key, title, detail, ready, status, action, Icon }) => (
           <View key={key} style={styles.providerCard}>
             <View style={styles.providerTop}>
@@ -165,6 +174,25 @@ export default function ProPaymentSettingsScreen({ navigation, route }) {
             </View>
           </View>
         ))}
+        {accounts?.stripe?.connected && !stripeReady ? (
+          <View style={styles.needsCard}>
+            {Array.isArray(accounts?.stripe?.requirementsDue) && accounts.stripe.requirementsDue.length ? (
+              <>
+                <Text style={styles.needsTitle}>{copy.needsTitle}</Text>
+                {accounts.stripe.requirementsDue.map((item) => (
+                  <Text key={item} style={styles.needsItem}>• {item}</Text>
+                ))}
+              </>
+            ) : (
+              <Text style={styles.needsItem}>{copy.verifying}</Text>
+            )}
+          </View>
+        ) : null}
+        {accounts?.stripe?.payoutDestination?.last4 ? (
+          <Text style={styles.payoutText}>
+            {copy.bankOnFile} · {accounts.stripe.payoutDestination.bankName || accounts.stripe.payoutDestination.brand || ''} ••••{accounts.stripe.payoutDestination.last4}
+          </Text>
+        ) : null}
         {error ? <Text style={styles.errorText} accessibilityRole="alert">{error}</Text> : null}
       </ScrollView>
     </SafeAreaView>
@@ -181,6 +209,11 @@ const styles = StyleSheet.create({
   refreshButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: COLORS.surfaceRaised },
   content: { padding: 18, gap: 12 },
   loader: { marginVertical: 28 },
+  hint: { color: COLORS.muted, fontSize: 12, lineHeight: 17, padding: 12, borderRadius: 10, backgroundColor: COLORS.surface },
+  payoutText: { color: COLORS.violetLight, fontSize: 12, fontWeight: '600', paddingHorizontal: 2 },
+  needsCard: { padding: 12, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surfaceRaised, gap: 4 },
+  needsTitle: { color: COLORS.text, fontSize: 12, fontWeight: '700' },
+  needsItem: { color: COLORS.muted, fontSize: 12, lineHeight: 17 },
   providerCard: { padding: 16, borderRadius: 14, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
   providerTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   providerIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: COLORS.surfaceRaised },

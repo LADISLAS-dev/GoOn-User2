@@ -6,12 +6,12 @@ import {
   SafeAreaView,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import GoonSwitch from '../components/GoonSwitch';
 import { useFocusEffect } from '@react-navigation/native';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -267,7 +267,7 @@ export default function ProAdminCatalogScreen() {
         <Text style={styles.itemTitle}>{item.labels?.[activeLanguage] || item.labels?.en || item.key}</Text>
         <Text style={styles.itemMeta}>{item.key}{item.mandatory ? ' · required' : ''}</Text>
       </View>
-      <Switch
+      <GoonSwitch
         value={item.active}
         onValueChange={() => toggleModuleActive(item)}
         disabled={item.mandatory}
@@ -491,14 +491,14 @@ export default function ProAdminCatalogScreen() {
                 <TextInput style={[styles.input, styles.iconInput]} value={form.icon} onChangeText={(icon) => setForm((current) => ({ ...current, icon }))} placeholder={copy.icon} maxLength={12} />
                 <View style={styles.activeToggle}>
                   <Text style={styles.itemMeta}>{copy.active}</Text>
-                  <Switch value={form.active} onValueChange={(active) => setForm((current) => ({ ...current, active }))} />
+                  <GoonSwitch value={form.active} onValueChange={(active) => setForm((current) => ({ ...current, active }))} />
                 </View>
               </View>
               <Text style={styles.permissionsHeading}>{copy.defaults}</Text>
               {catalog.businessModules.map((module) => (
                 <View key={module.key} style={styles.permissionRow}>
                   <Text style={styles.permissionLabel}>{module.icon} {module.labels?.[activeLanguage] || module.labels?.en || module.key}</Text>
-                  <Switch
+                  <GoonSwitch
                     value={form.moduleKeys.includes(module.key)}
                     onValueChange={(enabled) => toggleModuleKey(module.key, enabled)}
                     disabled={!module.active}

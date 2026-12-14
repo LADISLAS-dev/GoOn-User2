@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import FullScreenPhoto from '../components/FullScreenPhoto';
 import { useNotifications } from '../context/NotificationContext';
 import { useLanguage } from '../context/LanguageContext';
-import { getLocalizedNotificationCopy } from '../utils/notificationI18n';
+import { detectNotificationLanguage, getLocalizedNotificationCopy } from '../utils/notificationI18n';
 import { getAdminNotificationMedia, isAdminGoOnAnnouncement } from '../utils/adminNotificationPresentation';
 import { getNotificationById, recordNotificationInteraction } from '../services/api';
 import { API_URL } from '../env';
@@ -75,27 +75,29 @@ export default function NotificationDetailScreen({ route, navigation }) {
     fallbackTitle: notification.title,
     fallbackMessage: notification.message,
   });
+  // The action button follows the language of the notification text, not only the app language.
+  const contentFrench = detectNotificationLanguage(notification, copy.title, copy.message, language) === 'fr';
   const actionLabel = isAdminAnnouncement
-    ? (isFrench ? 'Fermer' : 'Close')
+    ? (contentFrench ? 'Fermer' : 'Close')
     : type === 'job_application'
-    ? (isFrench ? 'Voir les candidatures' : 'View applications')
+    ? (contentFrench ? 'Voir les candidatures' : 'View applications')
     : targetType === 'PRODUCT'
-    ? (isFrench ? 'Voir le produit' : 'View product')
+    ? (contentFrench ? 'Voir le produit' : 'View product')
     : targetType === 'BUSINESS_EVENT'
-      ? (isFrench ? 'Voir l’événement' : 'View event')
+      ? (contentFrench ? 'Voir l’événement' : 'View event')
     : targetType === 'PROMOTION'
-      ? (isFrench ? 'Voir l’offre' : 'View offer')
+      ? (contentFrench ? 'Voir l’offre' : 'View offer')
       : targetType === 'APPOINTMENT'
-        ? (isFrench ? 'Voir la réservation' : 'View booking')
+        ? (contentFrench ? 'Voir la réservation' : 'View booking')
         : targetType === 'ORDER'
-          ? (isFrench ? 'Voir mes commandes' : 'View my orders')
+          ? (contentFrench ? 'Ouvrir la commande' : 'Open order')
           : targetType === 'CONVERSATION'
-            ? (isFrench ? 'Ouvrir la conversation' : 'Open conversation')
+            ? (contentFrench ? 'Ouvrir la conversation' : 'Open conversation')
             : targetType === 'SUPPORT'
-              ? (isFrench ? 'Voir ma demande' : 'View support request')
+              ? (contentFrench ? 'Voir ma demande' : 'View support request')
               : targetType === 'DISCOVERY'
-              ? (isFrench ? 'Découvrir les entreprises' : 'Discover businesses')
-              : (isFrench ? 'Découvrir l’entreprise' : 'View business');
+              ? (contentFrench ? 'Découvrir les entreprises' : 'Discover businesses')
+              : (contentFrench ? 'Découvrir l’entreprise' : 'View business');
 
     useEffect(() => {
         if (!notificationId || isLocalPreview) return undefined;
@@ -153,7 +155,7 @@ export default function NotificationDetailScreen({ route, navigation }) {
           <View style={[styles.categoryIcon, { backgroundColor: `${category.color}14` }]}>
             <CategoryIcon size={14} color={category.color} />
           </View>
-          <Text style={[styles.categoryText, { color: category.color }]}>{isFrench ? category.fr : category.en}</Text>
+          <Text style={[styles.categoryText, { color: category.color }]}>{contentFrench ? category.fr : category.en}</Text>
           {!notification.read ? <View style={styles.unreadDot} /> : null}
         </View>
         <Text style={styles.title}>{copy.title}</Text>
@@ -183,7 +185,7 @@ export default function NotificationDetailScreen({ route, navigation }) {
           style={[styles.primaryButton, { backgroundColor: category.color }]}
           accessibilityRole="button"
         >
-          <Text style={styles.primaryButtonText}>{isLocalPreview || isAdminAnnouncement ? (isFrench ? 'Fermer' : 'Close') : actionLabel}</Text>
+          <Text style={styles.primaryButtonText}>{isLocalPreview || isAdminAnnouncement ? (contentFrench ? 'Fermer' : 'Close') : actionLabel}</Text>
           {!isLocalPreview && !isAdminAnnouncement ? <ArrowRight size={17} color="#FFFFFF" /> : null}
         </TouchableOpacity>
       </View>

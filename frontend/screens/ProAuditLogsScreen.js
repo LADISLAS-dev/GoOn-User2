@@ -140,6 +140,7 @@ export default function ProAuditLogsScreen({ companyId, navigation }) {
         data={FILTERS}
         keyExtractor={(item) => item}
         showsHorizontalScrollIndicator={false}
+        style={styles.filtersList}
         contentContainerStyle={styles.filters}
         renderItem={({ item }) => (
           <TouchableOpacity style={[styles.filterButton, filter === item && styles.filterButtonActive]} onPress={() => setFilter(item)}>
@@ -171,7 +172,7 @@ export default function ProAuditLogsScreen({ companyId, navigation }) {
           ListFooterComponent={isLoadingMore ? <ActivityIndicator color={COLORS.accent} style={styles.footerLoader} /> : null}
         />
       ) : (
-        <View style={styles.emptyState}><Text style={styles.emptyText}>{copy.empty}</Text></View>
+        <View style={styles.emptyState}>{!error && <Text style={styles.emptyText}>{copy.empty}</Text>}</View>
       )}
     </SafeAreaView>
   );
@@ -185,7 +186,8 @@ const styles = StyleSheet.create({
   subtitle: { color: COLORS.textSoft, fontSize: 13, marginTop: 5 },
   timelineLink: { alignSelf: 'flex-start', minHeight: 34, justifyContent: 'center', marginTop: 10, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: COLORS.border },
   timelineLinkText: { color: COLORS.accent, fontSize: 12, fontWeight: '800' },
-  filters: { paddingHorizontal: 18, paddingVertical: 10, gap: 7 },
+  filtersList: { flexGrow: 0, flexShrink: 0 },
+  filters: { paddingHorizontal: 18, paddingVertical: 10, gap: 7, alignItems: 'center' },
   filterButton: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: COLORS.border },
   filterButtonActive: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
   filterText: { color: COLORS.textSoft, fontSize: 12, fontWeight: '700' },

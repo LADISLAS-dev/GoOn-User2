@@ -23,8 +23,18 @@ import {
   Pressable,
   Linking,
 } from 'react-native';
+import ScreenStatusBar from '../components/ScreenStatusBar';
+import BannerScrim from '../components/BannerScrim';
+import {
+  downloadBannerMedia, getCachedBannerMediaUri, loadBannerMediaMap,
+  readBannerListCache, saveBannerListCache, subscribeBannerMedia, videoPosterUrl,
+} from '../utils/bannerMediaCache';
 import * as ImagePicker from 'expo-image-picker';
-import { ArrowRight, ArrowUpRight, CheckCheck, Newspaper, Search, X } from 'lucide-react-native';
+import {
+  ArrowRight, ArrowUpRight, BarChart3, Bell, Building2, CalendarDays, CheckCheck, ChevronRight,
+  ClipboardList, CreditCard, Gift, Globe, Home, LifeBuoy, LogIn, LogOut, MessageCircle,
+  Newspaper, Search, Settings, Sparkles, Trash2, X,
+} from 'lucide-react-native';
 import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Swipeable } from 'react-native-gesture-handler';
@@ -34,6 +44,7 @@ import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useNotifications } from '../context/NotificationContext';
 import { API_URL } from '../env';
+import { APP_TRANSITION_DURATION_MS } from '../constants/animationDurations';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createBanner,
@@ -52,23 +63,35 @@ import {
   recordBannerView,
   uploadBannerMedia,
   updateBanner,
+  subscribeOfflineApiCache,
 } from '../services/api';
 import api from '../services/api';
 import { resolveAvatarUri } from '../utils/profileUtils';
-import { getLocalizedNotificationCopy, getNotificationTagKey } from '../utils/notificationI18n';
+import { detectNotificationLanguage, getLocalizedNotificationCopy, getNotificationTagKey, localizeNotificationTag } from '../utils/notificationI18n';
 import { isCompanyPubliclyVisible } from '../utils/companyVisibility';
 import { getDemoMarketplaceListings } from '../utils/marketplaceDemoListings';
 import { useBusinessTypes } from '../hooks/useBusinessTypes';
 import { syncNearbyBusinessGeofences } from '../services/backgroundGeofencing';
 import BusinessDiscoveryHomeSection from '../components/BusinessDiscoveryHomeSection';
+import ForYouPreview from '../components/ForYouPreview';
+import BannerStoryViewer from '../components/BannerStoryViewer';
+import { useUserPreferences } from '../hooks/useUserPreferences';
+import { orderCategoriesByPreference } from '../utils/userPreferences';
 import FeaturedBusinessCarousel from '../components/FeaturedBusinessCarousel';
 import NotificationCard from '../components/NotificationCard';
+import BannerDetailsContent from '../components/BannerDetailsContent';
 
 const { width } = Dimensions.get('window');
-const BANNER_CARD_WIDTH = width - 48;
+// Apple style: the card sits in the middle and both neighbours show on the sides.
 const BANNER_GAP = 12;
+const BANNER_PEEK = 20;
+const BANNER_SIDE_PADDING = BANNER_PEEK + BANNER_GAP;
+const BANNER_CARD_WIDTH = width - BANNER_SIDE_PADDING * 2;
 const BANNER_SNAP_INTERVAL = BANNER_CARD_WIDTH + BANNER_GAP;
-const BANNER_AUTO_SCROLL_MS = 3800;
+// Same proportions as an App Store card from the Today tab.
+const BANNER_CARD_HEIGHT = Math.round(BANNER_CARD_WIDTH * 0.64);
+const GOON_LOGO_ICON = require('../assets/icon.png');
+const BANNER_AUTO_SCROLL_MS = 6000;
 
 // ─── Palette (reprend les couleurs de l'app) ──────────────────────────────────
 const C = {
@@ -271,7 +294,7 @@ const getLocalizedBannerField = (banner, field, language) => {
 };
 
 const localizeBannerForLanguage = (banner, language) => {
-  const fallbackId = resolveDefaultBannerId(banner);
+  const fallbackId = banner?._id ? null : resolveDefaultBannerId(banner);
   const fallbackBanner = getDefaultBannerForLanguage(fallbackId, language);
 
   const title = String(getLocalizedBannerField(banner, 'title', language) || fallbackBanner?.title || '').trim();
@@ -996,7 +1019,7 @@ const MARKETPLACE_SEEN_LISTINGS_KEY_PREFIX = __DEV__
   ? '@goon:marketplace-demo-seen-listings:v1:'
   : '@goon:marketplace-seen-listings:';
 const APP_MODE_STORAGE_KEY = '@goon:app-mode';
-const MODE_SWITCH_GIF_DURATION_MS = 4400;
+const MODE_SWITCH_GIF_DURATION_MS = APP_TRANSITION_DURATION_MS;
 const INLINE_BANNER_VIDEO_ENABLED = true;
 const isSafeHttpUrl = (value) => {
   const raw = String(value || '').trim();
@@ -1095,6 +1118,11 @@ function BannerVideo({
 
   useEffect(() => {
     if (!uri) return;
+    const subscription = player.addListener('statusChange', ({ status }) => {
+      if (status === 'readyToPlay' && autoPlay && isActive) {
+        safePlayerCall(() => player.play());
+      }
+    });
     safePlayerCall(() => {
       player.loop = looping;
       player.muted = muted;
@@ -1110,6 +1138,7 @@ function BannerVideo({
     } else {
       safePlayerCall(() => player.pause());
     }
+    return () => subscription.remove();
   }, [player, uri, looping, muted, autoPlay, startAtBeginning, isActive, safePlayerCall]);
 
   useEffect(() => {
@@ -1126,6 +1155,7 @@ function BannerVideo({
       style={style}
       contentFit={contentFit}
       nativeControls={nativeControls}
+      playsInline
       pointerEvents={pointerEvents}
     />
   );
@@ -1145,7 +1175,6 @@ function BannerCard({
   deleteLabel = 'Supprimer',
   ctaLabel = 'Decouvrir',
 }) {
-  const shimmerX = useRef(new Animated.Value(-BANNER_CARD_WIDTH)).current;
   const inputRange = [
     (index - 1) * BANNER_SNAP_INTERVAL,
     index * BANNER_SNAP_INTERVAL,
@@ -1154,68 +1183,89 @@ function BannerCard({
 
   const cardScale = scrollX.interpolate({
     inputRange,
-    outputRange: [0.94, 1, 0.94],
+    outputRange: [0.97, 1, 0.97],
     extrapolate: 'clamp',
   });
 
   const cardTranslateY = scrollX.interpolate({
     inputRange,
-    outputRange: [8, 0, 8],
+    outputRange: [4, 0, 4],
     extrapolate: 'clamp',
   });
 
   const cardOpacity = scrollX.interpolate({
     inputRange,
-    outputRange: [0.86, 1, 0.86],
+    outputRange: [0.92, 1, 0.92],
     extrapolate: 'clamp',
   });
 
   const contentParallax = scrollX.interpolate({
     inputRange,
-    outputRange: [14, 0, -14],
+    outputRange: [6, 0, -6],
     extrapolate: 'clamp',
   });
 
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(shimmerX, {
-        toValue: BANNER_CARD_WIDTH,
-        duration: 3200,
-        easing: Easing.inOut(Easing.quad),
-        useNativeDriver: true,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [shimmerX]);
-
   const bannerBgColor = String(item?.bg?.[0] || '#2D1B69');
   const bannerAccentColor = String(item?.bg?.[1] || '#7B2FBE');
-  const mediaUrl = String(item?.mediaUrl || '').trim();
-  const hasSafeMediaUrl = isSafeHttpUrl(mediaUrl);
-  const showImage = item?.mediaType === 'image' && hasSafeMediaUrl;
+  const displayOptions = item?.displayOptions || {};
+  const showTitle = displayOptions.title !== false;
+  const showSubtitle = displayOptions.subtitle !== false && !!String(item?.subtitle || '').trim();
+  const showPrice = displayOptions.price !== false && !!String(item?.price || '').trim();
+  const showButton = displayOptions.button !== false;
+  const rawMediaUrl = String(item?.mediaUrl || '').trim();
+  const cachedMediaUri = getCachedBannerMediaUri(rawMediaUrl);
+  const mediaUrl = cachedMediaUri || resolveAvatarUri(rawMediaUrl, API_URL);
+  const hasSafeMediaUrl = isSafeHttpUrl(mediaUrl) || /^file:\/\//i.test(mediaUrl);
+  const showImage = displayOptions.media !== false && item?.mediaType === 'image' && hasSafeMediaUrl;
   const showVideo =
+    displayOptions.media !== false &&
     INLINE_BANNER_VIDEO_ENABLED &&
     videosEnabled &&
     item?.mediaType === 'video' &&
     hasSafeMediaUrl;
+  // With an image, the poster carries its own text: nothing is drawn on top of it.
+  const hasMedia = showImage || showVideo;
+  // A still frame keeps the card visible while the video loads, and for neighbours.
+  const posterUrl = showVideo ? videoPosterUrl(rawMediaUrl) : '';
+  const bannerLogo = resolveAvatarUri(String(item?.logo || item?.ownerId?.logo || item?.ownerId?.avatar || '').trim(), API_URL);
+  const hasBannerLogo = /^(https?|file):\/\//i.test(bannerLogo);
+
+  const entrance = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(entrance, {
+      toValue: 1,
+      duration: 380,
+      delay: Math.min(index, 4) * 70,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [entrance, index]);
 
   return (
     <Animated.View
       style={{
-        transform: [{ scale: cardScale }, { translateY: cardTranslateY }],
-        opacity: cardOpacity,
+        transform: [
+          { translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
+          { scale: cardScale },
+          { translateY: cardTranslateY },
+        ],
+        opacity: Animated.multiply(cardOpacity, entrance),
       }}
     >
       <View style={[styles.banner, { backgroundColor: bannerBgColor }]}> 
-      <View style={[styles.bannerAccentOrbA, { backgroundColor: `${bannerAccentColor}66` }]} />
-      <View style={[styles.bannerAccentOrbB, { backgroundColor: `${bannerAccentColor}33` }]} />
+      {hasMedia ? (
+        <View pointerEvents="none" style={styles.bannerFallback}>
+          <Image source={GOON_LOGO_ICON} style={styles.bannerFallbackLogo} resizeMode="contain" />
+        </View>
+      ) : null}
       {showImage ? (
         <ImageBackground source={{ uri: mediaUrl }} style={styles.bannerMediaBg} imageStyle={styles.bannerMediaImage}>
-          <View style={styles.bannerMediaOverlay} />
         </ImageBackground>
       ) : showVideo ? (
         <View style={styles.bannerMediaVideoWrap}>
+          {posterUrl ? (
+            <Image source={{ uri: posterUrl }} style={styles.bannerMediaBg} resizeMode="cover" />
+          ) : null}
           <BannerVideo
             uri={mediaUrl}
             style={styles.bannerMediaVideoBg}
@@ -1226,64 +1276,72 @@ function BannerCard({
             isActive={showVideo}
             nativeControls={false}
           />
-          <View style={styles.bannerMediaOverlay} />
         </View>
       ) : null}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.bannerShimmer,
-          {
-            transform: [
-              { translateX: shimmerX },
-              { rotate: '-18deg' },
-            ],
-          },
-        ]}
-      />
+      {hasMedia ? (
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onPressView}
+          accessibilityRole="button"
+          accessibilityLabel={`${ctaLabel} : ${item.title}`}
+        />
+      ) : null}
+      {hasMedia ? <BannerScrim height={150} id={`banner-${item?._id || index}`} /> : null}
+      {hasMedia ? (
+        <View style={styles.bannerFooter} pointerEvents="box-none">
+          <View style={styles.bannerFooterCopy} pointerEvents="none">
+            <View style={styles.bannerIcon}>
+              {hasBannerLogo
+                ? <Image source={{ uri: bannerLogo }} style={styles.bannerIconImage} resizeMode="cover" />
+                : <Image source={GOON_LOGO_ICON} style={styles.bannerIconImage} resizeMode="cover" />}
+            </View>
+            <View style={styles.bannerFooterText}>
+              {showTitle ? <Text style={styles.bannerFooterTitle} numberOfLines={1} ellipsizeMode="tail">{item.title}</Text> : null}
+              {showSubtitle ? <Text style={styles.bannerFooterSubtitle} numberOfLines={1} ellipsizeMode="tail">{item.subtitle}</Text> : null}
+            </View>
+          </View>
+          {showButton ? (
+            <Pressable
+              style={({ pressed }) => [styles.bannerFooterCta, pressed && styles.bannerFooterCtaPressed]}
+              onPress={onPressView}
+              accessibilityRole="button"
+              accessibilityLabel={`${ctaLabel} : ${item.title}`}
+            >
+              <Text style={styles.bannerFooterCtaText} numberOfLines={1}>{ctaLabel}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {!hasMedia ? (
       <Animated.View
         style={[
           styles.bannerContent,
           { transform: [{ translateX: contentParallax }] },
         ]}
       >
-        {canManage ? (
-          <View style={styles.bannerTopRow}>
-            {/* <View style={styles.bannerOwnerActions}>
-              <TouchableOpacity style={styles.bannerOwnerBtn} onPress={onPressEdit} activeOpacity={0.86}>
-                <Text style={styles.bannerOwnerBtnText}>{editLabel}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.bannerOwnerBtn, styles.bannerOwnerBtnDanger]}
-                onPress={onPressDelete}
-                activeOpacity={0.86}
-              >
-                <Text style={[styles.bannerOwnerBtnText, styles.bannerOwnerBtnTextDanger]}>{deleteLabel}</Text>
-              </TouchableOpacity>
-            </View> */}
-          </View>
-        ) : null}
-        <View style={styles.bannerTextBlock}>
-          <Text style={styles.bannerTitle} numberOfLines={2} ellipsizeMode="tail">
+        {(showTitle || showSubtitle) && <View style={[styles.bannerTextBlock, { borderLeftColor: bannerAccentColor }]}>
+          {showTitle && <Text style={styles.bannerTitle} numberOfLines={2} ellipsizeMode="tail">
             {item.title}
-          </Text>
-          {!!String(item?.subtitle || '').trim() && (
-            <Text style={styles.bannerSubtitle} numberOfLines={1} ellipsizeMode="tail">
+          </Text>}
+          {showSubtitle && (
+            <Text style={styles.bannerSubtitle} numberOfLines={2} ellipsizeMode="tail">
               {item.subtitle}
             </Text>
           )}
-        </View>
-        {!!String(item?.price || '').trim() && (
-          <View style={styles.bannerPriceBadge}>
-            <Text style={styles.bannerPrice}>{item.price}</Text>
-          </View>
-        )}
-        <View style={styles.bannerBottomRow}>
-          <TouchableOpacity style={styles.bannerViewBtn} onPress={onPressView} activeOpacity={0.86}>
-            <Text style={styles.bannerViewBtnText}>{ctaLabel}  →</Text>
-          </TouchableOpacity>
-        </View>
+        </View>}
+        {(showPrice || showButton) && <View style={styles.bannerBottomRow}>
+          {showPrice && (
+            <View style={styles.bannerPriceBadge}>
+              <Text style={styles.bannerPrice} numberOfLines={1} ellipsizeMode="tail">{item.price}</Text>
+            </View>
+          )}
+          {showButton && <TouchableOpacity style={styles.bannerViewBtn} onPress={onPressView} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`${ctaLabel} : ${item.title}`}>
+            <Text style={styles.bannerViewBtnText} numberOfLines={1} ellipsizeMode="tail">{ctaLabel}</Text>
+            <ArrowRight size={15} color="#241B35" strokeWidth={2.2} />
+          </TouchableOpacity>}
+        </View>}
       </Animated.View>
+      ) : null}
       </View>
     </Animated.View>
   );
@@ -1322,9 +1380,26 @@ function timeAgo(t, dateStr) {
 function getNotificationMeta(notification) {
   const type = String(notification?.type || '').toLowerCase();
   const status = String(notification?.status || '').toLowerCase();
+  const targetType = String(notification?.targetType || '').toUpperCase();
+
+  if (type === 'order' || type === 'sales_order' || targetType === 'ORDER') {
+    return { icon: '🛍️', tone: '#426A8A', key: 'order' };
+  }
 
   if (type === 'message') {
     return { icon: '💬', tone: C.blue, key: 'message' };
+  }
+
+  if (type === 'business_update' || type === 'business_created' || targetType === 'BUSINESS') {
+    return { icon: '🏢', tone: '#8B2FC9', key: 'business' };
+  }
+
+  if (type === 'rewards' || type === 'goal') {
+    return { icon: '🎁', tone: '#7C3AED', key: 'rewards' };
+  }
+
+  if (type === 'support_reply' || targetType === 'SUPPORT') {
+    return { icon: '🛟', tone: '#0E7490', key: 'support' };
   }
 
   if (status === 'accepted') {
@@ -1371,7 +1446,7 @@ function dedupeReminderNotifications(list = []) {
 }
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
-export default function HomeScreen() {
+export default function HomeScreen({ onProAccessValidated } = {}) {
   const navigation = useNavigation();
   const route = useRoute();
   const { user, isGuest, logout, deleteAccount, refreshUserProfile, pushReadiness, resyncPushToken } = useUser();
@@ -1380,6 +1455,7 @@ export default function HomeScreen() {
     notifications = [],
     fetchNotifications,
     markOneAsRead,
+    handleNotificationNavigation,
   } = useNotifications();
   const tr = useCallback((key, fallback) => {
     const value = t(key);
@@ -1431,6 +1507,13 @@ export default function HomeScreen() {
   const [bannerAds, setBannerAds] = useState([]);
   const [refreshingHome, setRefreshingHome] = useState(false);
   const [bannerDetails, setBannerDetails] = useState(null);
+  const [bannerStoryIndex, setBannerStoryIndex] = useState(null);
+  // Titles already shown in "What's new": the For you rail must not repeat them.
+  const [highlightTitles, setHighlightTitles] = useState([]);
+  const handleHighlightTitles = useCallback((titles) => {
+    const next = Array.isArray(titles) ? titles : [];
+    setHighlightTitles((current) => (current.join('|') === next.join('|') ? current : next));
+  }, []);
   const [bannerMediaViewer, setBannerMediaViewer] = useState(null);
   const [bannerEditorOpen, setBannerEditorOpen] = useState(false);
   const [bannerEditId, setBannerEditId] = useState(null);
@@ -1455,27 +1538,41 @@ export default function HomeScreen() {
   const bannerIsAnimatingRef = useRef(false);
   const bannerAutoAnimRef = useRef(null);
   const modeSwitchTimeoutRef = useRef(null);
+
+  // Read the scroll position from the animated value, not from the native event.
+  // The native event of a native-driven scroll is released before this listener runs.
+  useEffect(() => {
+    const listenerId = bannerScrollX.addListener(({ value }) => {
+      bannerCurrentOffsetRef.current = value;
+    });
+    return () => bannerScrollX.removeListener(listenerId);
+  }, [bannerScrollX]);
+
   const homeRefreshInFlightRef = useRef(false);
   const lastHomeRefreshAtRef = useRef(0);
 
-  const defaultBanners = useMemo(() => {
-    return DEFAULT_BANNERS_BY_LANGUAGE?.[activeLanguage] || DEFAULT_BANNERS_BY_LANGUAGE.en || BANNERS;
-  }, [activeLanguage]);
   const businessTypes = useBusinessTypes(CATEGORIES, activeLanguage);
 
+  const preferredCategoryIds = useUserPreferences();
+
   const localizedCategories = useMemo(() => {
-    return businessTypes.map((cat) => ({
+    const localized = businessTypes.map((cat) => ({
       ...cat,
       label: cat.label || t(`category_${cat.id}`, cat.label),
     }));
-  }, [businessTypes, t]);
+    // Categories picked in "Personalize your experience" come first.
+    return orderCategoriesByPreference(localized, preferredCategoryIds);
+  }, [businessTypes, t, preferredCategoryIds]);
 
   const activeBanners = useMemo(() => {
-    if (Array.isArray(bannerAds) && bannerAds.length > 0) {
-      return bannerAds.map((banner) => localizeBannerForLanguage(banner, activeLanguage));
-    }
-    return defaultBanners;
-  }, [bannerAds, defaultBanners, activeLanguage]);
+    return bannerAds.map((banner) => localizeBannerForLanguage(banner, activeLanguage));
+  }, [bannerAds, activeLanguage]);
+
+  const [bannerMediaVersion, setBannerMediaVersion] = useState(0);
+  useEffect(() => {
+    loadBannerMediaMap();
+    return subscribeBannerMedia(() => setBannerMediaVersion((version) => version + 1));
+  }, []);
 
   const bannerMediaViewerUrl = useMemo(() => String(bannerMediaViewer?.url || '').trim(), [bannerMediaViewer?.url]);
 
@@ -1561,14 +1658,16 @@ export default function HomeScreen() {
   }, [isProMode, marketplaceSeenKey]));
 
   const handleLogout = async () => {
+    setDrawerOpen(false);
     try {
       await logout();
+    } catch (err) {
+      console.warn('Logout error:', err?.message || err);
+    } finally {
       navigation.reset({
         index: 0,
         routes: [{ name: 'Login' }],
       });
-    } catch (err) {
-      console.warn('Logout error:', err.message);
     }
   };
 
@@ -1727,50 +1826,10 @@ export default function HomeScreen() {
       }
     }
 
-    const type = String(notification?.type || '').toLowerCase();
     setNotifOpen(false);
 
-    if (type === 'order') {
-      navigation.navigate('MyOrders');
-      return;
-    }
-
-    if (type === 'appointment' && notification?.appointmentId) {
-      navigation.navigate('MainTabs', {
-        screen: 'CompanyHome',
-        params: {
-          screen: 'AppointmentDetails',
-          params: {
-            id: String(notification.appointmentId),
-            appointmentId: String(notification.appointmentId),
-          },
-        },
-      });
-      return;
-    }
-
-    if (type === 'message') {
-      const companyId = String(
-        notification?.companyId?._id || notification?.companyId || ''
-      ).trim();
-      const selectedUserId = String(
-        notification?.senderId?._id || notification?.senderId || ''
-      ).trim();
-      const selectedUserName =
-        String(notification?.senderId?.name || '').trim() || undefined;
-
-      navigation.navigate('MainTabs', {
-        screen: 'Messages',
-        params: {
-          ...(companyId ? { companyId } : {}),
-          ...(selectedUserId ? { selectedUserId } : {}),
-          ...(selectedUserName ? { selectedUserName } : {}),
-        },
-      });
-      return;
-    }
-
-    navigation.navigate('MainTabs', { screen: 'Booking' });
+    // One router for every type: it opens the screen that belongs to the notification.
+    await handleNotificationNavigation(notification, { source: 'center' });
   };
 
   const handleDeleteNotification = async (notificationId) => {
@@ -1881,17 +1940,27 @@ export default function HomeScreen() {
           ? data.banners
           : [];
       setBannerAds(nextBanners);
+      // Keep the list and its media on the phone: the rail still shows offline.
+      saveBannerListCache(nextBanners);
+      downloadBannerMedia(nextBanners);
+      // Warm the still frames so the cards at the sides show an image at once.
+      nextBanners.forEach((banner) => {
+        const poster = videoPosterUrl(String(banner?.mediaUrl || ''));
+        if (poster) Image.prefetch(poster).catch(() => {});
+      });
     } catch (err) {
       console.warn('load banners error:', err?.message || err);
+      const cachedBanners = await readBannerListCache();
+      if (cachedBanners.length) setBannerAds(cachedBanners);
     }
   }, []);
 
-  const refreshHomeData = useCallback(async ({ manual = false } = {}) => {
+  const refreshHomeData = useCallback(async ({ manual = false, cacheUpdate = false } = {}) => {
     if (homeRefreshInFlightRef.current) return;
 
     const now = Date.now();
     const minAutoRefreshGapMs = 30 * 1000;
-    if (!manual && now - lastHomeRefreshAtRef.current < minAutoRefreshGapMs) {
+    if (!manual && !cacheUpdate && now - lastHomeRefreshAtRef.current < minAutoRefreshGapMs) {
       return;
     }
 
@@ -1932,6 +2001,12 @@ export default function HomeScreen() {
     hydrateCachedCompanies();
     refreshHomeData();
 
+    const unsubscribeCache = subscribeOfflineApiCache(({ url }) => {
+      if (url === '/companies/discover' || url === '/banners') {
+        void refreshHomeData({ cacheUpdate: true });
+      }
+    });
+
     const focusUnsub = navigation.addListener('focus', () => {
       refreshHomeData();
     });
@@ -1948,6 +2023,7 @@ export default function HomeScreen() {
 
     return () => {
       isMounted = false;
+      unsubscribeCache();
       focusUnsub?.();
       appStateSub.remove();
       clearInterval(autoRefreshInterval);
@@ -2008,8 +2084,8 @@ export default function HomeScreen() {
             Alert.alert(
               language?.startsWith('fr') ? 'Alertes de proximite en arriere-plan' : 'Background nearby alerts',
               language?.startsWith('fr')
-                ? 'GoOn peut vous alerter pres des commerces que vous suivez ou avez visites, meme lorsque l’application est fermee. Votre position n’est pas conservee et vous pouvez desactiver cette option.'
-                : 'GoOn can alert you near businesses you follow or have visited, even when the app is closed. Your location is not stored, and you can turn this off at any time.',
+                ? 'GoOn peut vous alerter pres des commerces que vous suivez ou avez visites lorsque l’application est en arriere-plan. Vous pouvez desactiver cette option.'
+                : 'GoOn can alert you near businesses you follow or have visited while the app is in the background. You can turn this off at any time.',
               [
                 {
                   text: language?.startsWith('fr') ? 'Pas maintenant' : 'Not now',
@@ -2085,27 +2161,24 @@ export default function HomeScreen() {
       return;
     }
 
+    if (reduceMotion !== false) {
+      bannerCurrentOffsetRef.current = targetOffset;
+      bannerListRef.current?.scrollToOffset?.({ offset: targetOffset, animated: false });
+      setBannerIndex(boundedIndex);
+      return;
+    }
+
     bannerAutoAnimRef.current?.stop?.();
     bannerIsAnimatingRef.current = true;
     bannerAutoDriver.stopAnimation();
     bannerAutoDriver.setValue(startOffset);
 
-    const midOffset = startOffset + (targetOffset - startOffset) * 0.72;
-
-    bannerAutoAnimRef.current = Animated.sequence([
-      Animated.timing(bannerAutoDriver, {
-        toValue: midOffset,
-        duration: 240,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: false,
-      }),
-      Animated.timing(bannerAutoDriver, {
-        toValue: targetOffset,
-        duration: 520,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }),
-    ]);
+    bannerAutoAnimRef.current = Animated.timing(bannerAutoDriver, {
+      toValue: targetOffset,
+      duration: 560,
+      easing: Easing.inOut(Easing.cubic),
+      useNativeDriver: false,
+    });
 
     bannerAutoAnimRef.current.start(({ finished }) => {
       bannerIsAnimatingRef.current = false;
@@ -2113,9 +2186,9 @@ export default function HomeScreen() {
       bannerCurrentOffsetRef.current = targetOffset;
       setBannerIndex(boundedIndex);
     });
-  }, [bannerAutoDriver, activeBanners.length]);
+  }, [bannerAutoDriver, activeBanners.length, reduceMotion]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (activeBanners.length <= 1) return undefined;
 
     const intervalId = setInterval(() => {
@@ -2125,8 +2198,13 @@ export default function HomeScreen() {
       animateBannerToIndex(nextIndex);
     }, BANNER_AUTO_SCROLL_MS);
 
-    return () => clearInterval(intervalId);
-  }, [animateBannerToIndex, activeBanners.length]);
+    return () => {
+      clearInterval(intervalId);
+      bannerAutoAnimRef.current?.stop?.();
+      bannerAutoDriver.stopAnimation();
+      bannerIsAnimatingRef.current = false;
+    };
+  }, [animateBannerToIndex, activeBanners.length, bannerAutoDriver, bannerIndex]));
 
   const openCreateBanner = () => {
     setBannerEditId(null);
@@ -2237,6 +2315,14 @@ export default function HomeScreen() {
 
       const asset = result.assets[0];
       const isVideo = String(asset?.type || '').toLowerCase() === 'video';
+      // Business ad videos stay short: 15 s is the modern maximum (6-10 s is ideal).
+      if (isVideo && Number(asset?.duration) > 15000) {
+        Alert.alert(
+          tr('videoTooLong', 'Vidéo trop longue'),
+          tr('videoTooLongBody', 'Une publicité vidéo dure 15 secondes maximum. Choisissez une vidéo plus courte : 6 à 10 secondes est idéal.')
+        );
+        return;
+      }
       const fileName = asset?.fileName || `${Date.now()}-${isVideo ? 'video' : 'image'}`;
       const mimeType = asset?.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg');
 
@@ -2373,6 +2459,7 @@ export default function HomeScreen() {
         return;
       }
 
+      onProAccessValidated?.({ companyId });
       AsyncStorage.setItem(APP_MODE_STORAGE_KEY, 'pro').catch(() => {});
       modeSwitchTimeoutRef.current = setTimeout(() => {
         setIsSwitchingMode(false);
@@ -2385,34 +2472,73 @@ export default function HomeScreen() {
         activeLanguage === 'fr' ? 'Impossible de vérifier votre accès pour le moment. Réessayez dans un instant.' : 'Unable to verify your access right now. Please try again shortly.',
       );
     }
-  }, [activeLanguage, closeDrawer, isGuest, navigation, isProMode, isSwitchingMode]);
+  }, [activeLanguage, closeDrawer, isGuest, navigation, isProMode, isSwitchingMode, onProAccessValidated]);
 
-  const drawerMainItems = [
-    { key: 'home', icon: '🏠', label: t('drawerHome'), active: true, onPress: () => openScreenFromDrawer(isProMode ? 'ProHome' : 'UserHome') },
-    { key: 'discover-businesses', icon: '🔎', label: activeLanguage === 'fr' ? 'Découvrir des boutiques' : 'Discover businesses', onPress: () => openScreenFromDrawer('BusinessDiscovery') },
-    { key: 'dashboard', icon: '📊', label: t('drawerDashboard'), onPress: () => openScreenFromDrawer('AnalyticsDashboard') },
-    { key: 'payment-methods', icon: '💳', label: tr('drawerPaymentMethods', activeLanguage === 'fr' ? 'Mes cartes' : 'My cards'), onPress: () => openScreenFromDrawer('PaymentMethods') },
-    { key: 'my-orders', icon: '🧾', label: tr('drawerMyOrders', activeLanguage === 'fr' ? 'Mes commandes' : 'My orders'), onPress: () => openScreenFromDrawer('MyOrders') },
-    { key: 'messages', icon: '💬', label: t('tabMessages'), onPress: openDrawerMessages },
+  const drawerSections = [
     {
-      key: 'bookings',
-      icon: '🗓️',
-      label: t('bookings'),
-      onPress: openDrawerBookings,
+      key: 'navigation',
+      label: null,
+      items: [
+        { key: 'home', icon: Home, label: t('drawerHome'), active: true, onPress: () => openScreenFromDrawer(isProMode ? 'ProHome' : 'UserHome') },
+        { key: 'discover-businesses', icon: Search, label: activeLanguage === 'fr' ? 'Découvrir des boutiques' : 'Discover businesses', onPress: () => openScreenFromDrawer('BusinessDiscovery') },
+        {
+          key: 'categories',
+          icon: Globe,
+          label: t('drawerCategories'),
+          onPress: () => openScreenFromDrawer('AllCompanies', {
+            categoryId: '',
+            categoryName: tr('allCategories', 'All Categories'),
+            categoryIcon: '🌐',
+            categoryColor: C.purple,
+          }),
+        },
+        { key: 'dashboard', icon: BarChart3, label: t('drawerDashboard'), onPress: () => openScreenFromDrawer('AnalyticsDashboard') },
+      ],
     },
     {
-      key: 'notification-labs',
-      icon: '🔔',
-      label: tr('drawerNotificationLabs', 'Notification Labs'),
-      onPress: () => openScreenFromDrawer('NotificationLabs'),
+      key: 'account',
+      label: activeLanguage === 'fr' ? 'MON COMPTE' : 'MY ACCOUNT',
+      items: [
+        { key: 'payment-methods', icon: CreditCard, label: tr('drawerPaymentMethods', activeLanguage === 'fr' ? 'Mes cartes' : 'My cards'), onPress: () => openScreenFromDrawer('PaymentMethods') },
+        { key: 'my-orders', icon: ClipboardList, label: tr('drawerMyOrders', activeLanguage === 'fr' ? 'Mes commandes' : 'My orders'), onPress: () => openScreenFromDrawer('MyOrders') },
+        { key: 'goon-rewards', icon: Gift, label: 'GoOn Rewards', onPress: () => openScreenFromDrawer(isGuest ? 'Login' : 'GoOnRewards') },
+        { key: 'messages', icon: MessageCircle, label: t('tabMessages'), onPress: openDrawerMessages },
+        { key: 'bookings', icon: CalendarDays, label: t('bookings'), onPress: openDrawerBookings },
+        { key: 'notification-labs', icon: Bell, label: tr('drawerNotificationLabs', 'Notification Labs'), onPress: () => openScreenFromDrawer('NotificationLabs') },
+      ],
     },
     {
-      key: 'support-center',
-      icon: '🛟',
-      label: activeLanguage === 'fr' ? 'Centre d’aide' : 'Help center',
-      onPress: () => openScreenFromDrawer('SupportCenter', { audience: 'client' }),
+      key: 'help',
+      label: activeLanguage === 'fr' ? 'AIDE ET RÉGLAGES' : 'HELP AND SETTINGS',
+      items: [
+        { key: 'support-center', icon: LifeBuoy, label: activeLanguage === 'fr' ? 'Centre d’aide' : 'Help center', onPress: () => openScreenFromDrawer('SupportCenter', { audience: 'client' }) },
+        { key: 'settings', icon: Settings, label: t('drawerSettings'), onPress: () => openScreenFromDrawer('Settings') },
+      ],
     },
-    { key: 'settings', icon: '⚙️', label: t('drawerSettings'), onPress: () => openScreenFromDrawer('Settings') },
+  ];
+
+  const drawerQuickItems = [
+    {
+      key: 'personalize-home',
+      icon: Sparkles,
+      label: activeLanguage === 'fr' ? 'Personnaliser mon accueil' : 'Personalize my home',
+      subtitle: activeLanguage === 'fr' ? 'Centres d’intérêt, catégories et notifications.' : 'Interests, categories and notifications.',
+      onPress: () => openScreenFromDrawer(isGuest ? 'Login' : 'GrowthOnboarding'),
+    },
+    {
+      key: 'faq-guides',
+      icon: LifeBuoy,
+      label: activeLanguage === 'fr' ? 'FAQ et guides' : 'FAQ and guides',
+      subtitle: activeLanguage === 'fr' ? 'Réponses rapides, guides et tutoriels.' : 'Quick answers, guides and tutorials.',
+      onPress: () => openScreenFromDrawer('HelpCenter'),
+    },
+    {
+      key: 'referrals',
+      icon: Gift,
+      label: activeLanguage === 'fr' ? 'Parrainage' : 'Referrals',
+      subtitle: activeLanguage === 'fr' ? 'Invitez vos proches et suivez vos récompenses.' : 'Invite friends and track your rewards.',
+      onPress: () => openScreenFromDrawer(isGuest ? 'Login' : 'Referral'),
+    },
   ];
 
 
@@ -2453,36 +2579,60 @@ export default function HomeScreen() {
             </View>
 
             <ScrollView style={styles.drawerMenuScroll} contentContainerStyle={styles.drawerMenuSection} showsVerticalScrollIndicator={false}>
-              {drawerMainItems.map((item) => (
-                <TouchableOpacity
-                  key={item.key}
-                  style={[styles.drawerMenuItem, item.active && styles.drawerMenuItemActive]}
-                  onPress={item.onPress}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.drawerMenuIcon}>{item.icon}</Text>
-                  <Text style={[styles.drawerMenuText, item.active && styles.drawerMenuTextActive]}>
-                    {item.label}
-                  </Text>
-                </TouchableOpacity>
+              <View style={styles.drawerQuickSection}>
+                <Text style={styles.drawerQuickLabel}>{activeLanguage === 'fr' ? 'ACCÈS RAPIDE' : 'QUICK ACCESS'}</Text>
+                {drawerQuickItems.map((item) => {
+                  const QuickIcon = item.icon;
+                  return (
+                    <TouchableOpacity
+                      key={item.key}
+                      style={styles.drawerQuickCard}
+                      onPress={item.onPress}
+                      activeOpacity={0.86}
+                      accessibilityRole="button"
+                      accessibilityLabel={item.label}
+                    >
+                      <View style={styles.drawerQuickIcon}>
+                        <QuickIcon size={18} color={C.purple} />
+                      </View>
+                      <View style={styles.drawerQuickCopy}>
+                        <Text style={styles.drawerQuickTitle}>{item.label}</Text>
+                        <Text style={styles.drawerQuickSubtitle}>{item.subtitle}</Text>
+                      </View>
+                      <ArrowRight size={16} color={C.purple} />
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              {drawerSections.map((section) => (
+                <View key={section.key} style={styles.drawerMenuGroup}>
+                  {section.label ? <Text style={styles.drawerSectionLabel}>{section.label}</Text> : null}
+                  {section.items.map((item) => {
+                    const ItemIcon = item.icon;
+                    return (
+                      <TouchableOpacity
+                        key={item.key}
+                        style={[styles.drawerMenuItem, item.active && styles.drawerMenuItemActive]}
+                        onPress={item.onPress}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityState={item.active ? { selected: true } : undefined}
+                      >
+                        <View style={[styles.drawerMenuIcon, item.active && styles.drawerMenuIconActive]}>
+                          <ItemIcon size={18} color={item.active ? '#FFFFFF' : '#655A73'} />
+                        </View>
+                        <Text style={[styles.drawerMenuText, item.active && styles.drawerMenuTextActive]}>
+                          {item.label}
+                        </Text>
+                        {!item.active ? <ChevronRight size={16} color="#C4BCCB" /> : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
               ))}
             </ScrollView>
 
             <View style={styles.drawerBottomSection}>
-              <TouchableOpacity
-                style={styles.drawerBottomItem}
-                onPress={() =>
-                  openScreenFromDrawer('AllCompanies', {
-                    categoryId: "",
-                    categoryName: tr('allCategories', 'All Categories'),
-                    categoryIcon: '🌐',
-                    categoryColor: C.purple,
-                  })
-                }
-              >
-                <Text style={styles.drawerBottomText}>🌐 {t('drawerCategories')}</Text>
-              </TouchableOpacity>
-
               <TouchableOpacity
                 style={[styles.drawerBottomItem, styles.drawerBottomItemPrimary]}
                 onPress={handleSwitchToProSpace}
@@ -2491,28 +2641,47 @@ export default function HomeScreen() {
                 accessibilityState={{ busy: isSwitchingMode, disabled: isSwitchingMode }}
                 activeOpacity={0.85}
               >
+                <View style={styles.drawerBottomIcon}>
+                  {isProMode ? <LogIn size={18} color="#6A1FA0" /> : <Building2 size={18} color="#6A1FA0" />}
+                </View>
                 <Text style={[styles.drawerBottomText, styles.drawerBottomTextPrimary]}>
                   {isProMode
-                    ? `👤 ${tr('switchToUserMode', 'Passer en mode User')}`
-                    : `🏢 ${tr('switchToProMode', 'Passer en mode Pro')}`}
+                    ? tr('switchToUserMode', 'Passer en mode User')
+                    : tr('switchToProMode', 'Ouvrir l’espace Pro')}
                 </Text>
+                <ChevronRight size={16} color="#8B2FC9" />
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.drawerBottomItem} onPress={handleLogout}>
-                <Text style={styles.drawerBottomText}>⎋ {t('logout')}</Text>
-              </TouchableOpacity>
+              {isGuest ? (
+                <TouchableOpacity
+                  style={styles.drawerBottomItem}
+                  onPress={() => { closeDrawer(); navigation.navigate('Login'); }}
+                >
+                  <View style={styles.drawerBottomIcon}><LogIn size={18} color="#5B5266" /></View>
+                  <Text style={styles.drawerBottomText}>{tr('signIn', 'Se connecter')}</Text>
+                  <ChevronRight size={16} color="#C4BCCB" />
+                </TouchableOpacity>
+              ) : (
+                <>
+                  <TouchableOpacity style={styles.drawerBottomItem} onPress={handleLogout}>
+                    <View style={styles.drawerBottomIcon}><LogOut size={18} color="#5B5266" /></View>
+                    <Text style={styles.drawerBottomText}>{t('logout')}</Text>
+                  </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[styles.drawerBottomItem, styles.drawerBottomItemDanger, accountDeletionPending && styles.drawerBottomItemDisabled]}
-                onPress={handleDeleteAccount}
-                disabled={accountDeletionPending}
-              >
-                <Text style={[styles.drawerBottomText, styles.drawerBottomTextDanger]}>
-                  🗑 {accountDeletionPending
-                    ? tr('deletingAccount', 'Suppression du compte...')
-                    : tr('deleteAccountCta', 'Supprimer mon compte')}
-                </Text>
-              </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.drawerBottomItem, styles.drawerBottomItemDanger, accountDeletionPending && styles.drawerBottomItemDisabled]}
+                    onPress={handleDeleteAccount}
+                    disabled={accountDeletionPending}
+                  >
+                    <View style={styles.drawerBottomIcon}><Trash2 size={17} color="#B42318" /></View>
+                    <Text style={[styles.drawerBottomText, styles.drawerBottomTextDanger]}>
+                      {accountDeletionPending
+                        ? tr('deletingAccount', 'Suppression du compte...')
+                        : tr('deleteAccountCta', 'Supprimer mon compte')}
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )}
             </View>
           </Pressable>
         </Pressable>
@@ -2535,7 +2704,7 @@ export default function HomeScreen() {
                 </Text>
               </View>
               <TouchableOpacity style={styles.notifCloseBtn} onPress={() => setNotifOpen(false)} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Fermer' : 'Close'}>
-                <X size={19} color="#44534B" />
+                <X size={19} color="#55515D" />
               </TouchableOpacity>
             </View>
             <View style={styles.notifHeaderActions}>
@@ -2545,7 +2714,7 @@ export default function HomeScreen() {
                   accessibilityRole="button"
                 >
                   <Text style={styles.notifFullCenterText}>{language === 'fr' ? 'Centre complet' : 'Full center'}</Text>
-                  <ArrowUpRight size={15} color="#176B55" />
+                  <ArrowUpRight size={15} color="#8B2FC9" />
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.notifActionBtn, effectiveUnreadCount === 0 && { opacity: 0.45 }]}
@@ -2553,7 +2722,7 @@ export default function HomeScreen() {
                   onPress={handleMarkAllRead}
                   accessibilityRole="button"
                 >
-                  <CheckCheck size={15} color="#625AA6" />
+                  <CheckCheck size={15} color="#6A1FA0" />
                   <Text style={styles.notifActionText}>{t('markAllRead')}</Text>
                 </TouchableOpacity>
             </View>
@@ -2636,7 +2805,10 @@ export default function HomeScreen() {
                   fallbackTitle: item?.title || t('notificationCenter'),
                   fallbackMessage: item?.message || '',
                 });
-                const tagLabel = t(getNotificationTagKey(item), meta.key);
+                // One card, one language: text and buttons use the language of this notification.
+                const itemLanguage = detectNotificationLanguage(item, displayTitle, displayMessage, activeLanguage);
+                const tagLabel = localizeNotificationTag(getNotificationTagKey(item), t, itemLanguage);
+                const goToLabel = itemLanguage === String(activeLanguage || '').slice(0, 2) ? t('goTo') : (itemLanguage === 'fr' ? 'Ouvrir' : 'Open');
                 return (
                   <Swipeable
                     overshootRight={false}
@@ -2676,7 +2848,7 @@ export default function HomeScreen() {
 
                         <View style={styles.notifCardFooter}>
                           <Text style={[styles.notifCardType, { color: meta.tone }]}>#{tagLabel}</Text>
-                          <Text style={styles.notifCardAction}>{t('goTo')}</Text>
+                          <Text style={styles.notifCardAction}>{goToLabel}</Text>
                         </View>
                       </View>
                     </TouchableOpacity>
@@ -2813,101 +2985,25 @@ export default function HomeScreen() {
       </Modal>
 
       <Modal
-        visible={!!bannerDetails}
+        visible={!!bannerDetails || !!bannerMediaViewer}
         transparent
         animationType="slide"
-        onRequestClose={closeBannerDetails}
+        onRequestClose={bannerMediaViewer ? closeBannerMediaViewer : closeBannerDetails}
       >
         <SafeAreaProvider>
-        <View style={styles.bannerDetailsOverlay}>
+        <View style={[styles.bannerDetailsOverlay, bannerMediaViewer && { display: 'none' }]}>
           <Pressable style={styles.bannerDetailsBackdrop} onPress={closeBannerDetails} />
-          <SafeAreaView style={styles.bannerDetailsScreen}>
-            <View style={styles.bannerDetailsHeader}>
-              <Text style={styles.bannerEditorTitle}>{tr('viewAd', 'Voir la publicite')}</Text>
-              <TouchableOpacity style={styles.bannerDetailsCloseBtn} onPress={closeBannerDetails}>
-                <Text style={styles.bannerDetailsCloseBtnText}>{tr('close', 'Fermer')}</Text>
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              style={styles.bannerDetailsScroll}
-              contentContainerStyle={styles.bannerDetailsScrollContent}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              <Text style={styles.bannerDetailsTitle}>{bannerDetails?.title || homeText('defaultAdTitle', 'Publicite')}</Text>
-              {!!bannerDetails?.subtitle && <Text style={styles.bannerDetailsSubtitle}>{bannerDetails.subtitle}</Text>}
-              {!!bannerDetails?.ownerId?.name && (
-                <Text style={styles.bannerDetailsOwner}>{tr('publishedBy', 'Publie par')}: {bannerDetails.ownerId.name}</Text>
-              )}
-              {!!String(bannerDetails?.price || '').trim() && (
-                <Text style={styles.bannerDetailsPrice}>{bannerDetails.price}</Text>
-              )}
-              {!!bannerDetails?.mediaUrl && bannerDetails?.mediaType === 'image' && (
-                <Pressable
-                  style={styles.bannerDetailsImageWrap}
-                  onPress={() => setBannerMediaViewer({ type: 'image', url: String(bannerDetails.mediaUrl) })}
-                >
-                  <Image
-                    source={{ uri: String(bannerDetails.mediaUrl) }}
-                    style={styles.bannerDetailsImage}
-                    resizeMode="contain"
-                  />
-                </Pressable>
-              )}
-              {!!bannerDetails?.mediaUrl && bannerDetails?.mediaType === 'video' && (
-                <View style={styles.bannerDetailsVideoWrap}>
-                  <BannerVideo
-                    uri={isSafeHttpUrl(bannerDetails?.mediaUrl) ? String(bannerDetails.mediaUrl) : ''}
-                    style={styles.bannerDetailsVideo}
-                    contentFit="contain"
-                    looping
-                    autoPlay
-                    muted={false}
-                    startAtBeginning
-                    isActive={!!bannerDetails && !bannerMediaViewer}
-                    nativeControls={false}
-                    pointerEvents="none"
-                  />
-                </View>
-              )}
-              {!!String(bannerDetails?.mediaType || '').trim() && bannerDetails?.mediaType !== 'none' && (
-                <Text style={styles.bannerDetailsMeta}>{tr('mediaType', 'Type de media')}: {String(bannerDetails.mediaType)}</Text>
-              )}
-              {!!bannerDetails?.description && (
-                <>
-                  <Text style={styles.bannerDetailsSectionTitle}>{tr('description', 'Description')}</Text>
-                  <Text style={styles.bannerDetailsDescription} selectable>
-                    {bannerDetails.description}
-                  </Text>
-                </>
-              )}
-              
-              {!!String(bannerDetails?.ctaUrl || '').trim() && (
-                <>
-                  <Text style={styles.bannerDetailsSectionTitle}>{tr('link', 'Lien')}</Text>
-                  <TouchableOpacity style={styles.bannerDetailsLinkWrap} onPress={() => Linking.openURL(String(bannerDetails.ctaUrl))}>
-                    <Text style={styles.bannerDetailsLink} selectable>
-                      {String(bannerDetails.ctaUrl)}
-                    </Text>
-                  </TouchableOpacity>
-                </>
-              )}
-              {!!bannerDetails?.createdAt && (
-                <Text style={styles.bannerDetailsDate}>{tr('date', 'Date')}: {new Date(bannerDetails.createdAt).toLocaleString()}</Text>
-              )}
-            </ScrollView>
+          <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.bannerDetailsScreen}>
+            <BannerDetailsContent
+              banner={bannerDetails}
+              language={activeLanguage}
+              onClose={closeBannerDetails}
+              onOpenImage={(url) => setBannerMediaViewer({ type: 'image', url })}
+              renderVideo={(props) => <BannerVideo {...props} isActive={!!bannerDetails && !bannerMediaViewer} />}
+            />
           </SafeAreaView>
         </View>
-        </SafeAreaProvider>
-      </Modal>
-
-      <Modal
-        visible={!!bannerMediaViewer}
-        animationType="fade"
-        onRequestClose={closeBannerMediaViewer}
-      >
-        <SafeAreaProvider>
+        {!!bannerMediaViewer && (
           <SafeAreaView style={styles.bannerMediaViewerFullscreen}>
             <View style={styles.bannerMediaViewerHeader}>
               <Text style={styles.bannerMediaViewerTitle}>{tr('mediaPreview', 'Apercu media')}</Text>
@@ -2923,7 +3019,7 @@ export default function HomeScreen() {
                   contentFit="contain"
                   autoPlay
                   looping
-                  muted={false}
+                  muted
                   startAtBeginning
                   isActive={!!bannerMediaViewer}
                   nativeControls
@@ -2939,8 +3035,25 @@ export default function HomeScreen() {
               )}
             </View>
           </SafeAreaView>
+        )}
         </SafeAreaProvider>
       </Modal>
+
+      <BannerStoryViewer
+        visible={bannerStoryIndex !== null}
+        banners={activeBanners}
+        startIndex={bannerStoryIndex || 0}
+        onClose={() => setBannerStoryIndex(null)}
+        onOpenDetails={(banner) => { setBannerStoryIndex(null); setBannerDetails(banner); }}
+        canManageBanner={(banner) => String(banner?.ownerId?._id || banner?.ownerId || '') === String(user?._id || '')}
+        editLabel={tr('edit', 'Modifier')}
+        deleteLabel={tr('delete', 'Supprimer')}
+        onEditBanner={(banner) => { setBannerStoryIndex(null); openEditBanner(banner); }}
+        onDeleteBanner={(banner) => { setBannerStoryIndex(null); removeBanner(banner); }}
+        renderVideo={(props) => <BannerVideo {...props} isActive={bannerStoryIndex !== null} />}
+        language={activeLanguage}
+        ctaLabel={bannerCtaLabel}
+      />
 
       {/* ── Header ── */}
       <SafeAreaView style={styles.header}>
@@ -3028,7 +3141,7 @@ export default function HomeScreen() {
             <Text style={styles.bannerAddBtnText}>+ {tr('add', 'Ajouter')}</Text>
           </TouchableOpacity>
         </View> */}
-        <Animated.FlatList
+        {activeBanners.length > 0 && <Animated.FlatList
           ref={bannerListRef}
           data={activeBanners}
           horizontal
@@ -3039,29 +3152,25 @@ export default function HomeScreen() {
           showsHorizontalScrollIndicator={false}
           scrollEventThrottle={16}
           keyExtractor={(item, i) => String(item?._id || item?.id || i)}
+          extraData={bannerMediaVersion}
           renderItem={({ item, index }) => (
             <BannerCard
               item={item}
               index={index}
               scrollX={bannerScrollX}
-              onPressView={() => setBannerDetails(item)}
+              onPressView={() => setBannerStoryIndex(index)}
               canManage={String(item?.ownerId?._id || item?.ownerId || '') === String(user?._id || '')}
               onPressEdit={() => openEditBanner(item)}
               onPressDelete={() => removeBanner(item)}
               videosEnabled={!bannerDetails && !bannerMediaViewer}
               editLabel={tr('edit', 'Modifier')}
               deleteLabel={tr('delete', 'Supprimer')}
-              ctaLabel={bannerCtaLabel}
+              ctaLabel={item.ctaLabel || bannerCtaLabel}
             />
           )}
           onScroll={Animated.event(
             [{ nativeEvent: { contentOffset: { x: bannerScrollX } } }],
-            {
-              useNativeDriver: true,
-              listener: (e) => {
-                bannerCurrentOffsetRef.current = e.nativeEvent.contentOffset.x;
-              },
-            }
+            { useNativeDriver: true }
           )}
           onScrollBeginDrag={() => {
             bannerIsDraggingRef.current = true;
@@ -3072,20 +3181,21 @@ export default function HomeScreen() {
             bannerIsDraggingRef.current = false;
           }}
           onMomentumScrollEnd={e => {
+            if (bannerIsAnimatingRef.current) return;
             const nextIndex = Math.round(e.nativeEvent.contentOffset.x / BANNER_SNAP_INTERVAL);
             const clampedIndex = Math.max(0, Math.min(nextIndex, activeBanners.length - 1));
             bannerCurrentOffsetRef.current = clampedIndex * BANNER_SNAP_INTERVAL;
             setBannerIndex(clampedIndex);
           }}
           style={styles.bannerList}
-          contentContainerStyle={{ paddingHorizontal: 16, gap: BANNER_GAP }}
-        />
+          contentContainerStyle={{ paddingHorizontal: BANNER_SIDE_PADDING, gap: BANNER_GAP }}
+        />}
         {/* Indicateurs */}
-        <View style={styles.dots}>
+        {activeBanners.length > 0 && <View style={styles.dots}>
           {activeBanners.map((_, i) => (
             <View key={i} style={[styles.dot, i === bannerIndex && styles.dotActive]} />
           ))}
-        </View>
+        </View>}
 
         {!isProMode && featuredCompanies.length && reduceMotion !== null && screenReaderEnabled !== null ? <FeaturedBusinessCarousel
           items={featuredCompanies}
@@ -3096,6 +3206,8 @@ export default function HomeScreen() {
 
         {!isProMode ? <BusinessDiscoveryHomeSection
           highlightsOnly
+          onHighlightsLoaded={handleHighlightTitles}
+          highlightsLabel={activeLanguage === 'fr' ? 'Nouveautés' : 'What’s new'}
           onOpenCompany={(companyId) => navigation.navigate('MainTabs', { screen: 'CompanyHome', params: { companyId, currentUserId: user?._id } })}
           onOpenDiscovery={() => navigation.navigate('BusinessDiscovery')}
           onOpenLocation={(companyId) => navigation.navigate('BusinessLocation', { companyId })}
@@ -3109,6 +3221,8 @@ export default function HomeScreen() {
             event: { ...item.snapshot, companyName: item.company?.name || '' },
           })}
         /> : null}
+
+        {!isProMode && !isGuest ? <ForYouPreview navigation={navigation} excludeTitles={highlightTitles} /> : null}
 
         {/* ── Catégories ── */}
         <View style={styles.sectionTitleRow}>
@@ -3183,7 +3297,7 @@ const styles = StyleSheet.create({
   discoverEntryArrow: { color: C.purple, fontSize: 20 },
   newBusinessItem: { width: 220, minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderWidth: 1, borderColor: '#E2E9E4', borderRadius: 8, backgroundColor: '#FFFFFF' },
   newBusinessCopy: { flex: 1, minWidth: 0, gap: 5 },
-  newBusinessName: { color: '#202823', fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  newBusinessName: { color: '#19171D', fontSize: 13, lineHeight: 18, fontWeight: '600' },
   newBusinessMeta: { color: '#718078', fontSize: 11, lineHeight: 16 },
   root:  { flex: 1, backgroundColor: C.bg },
   scroll:{ flex: 1 },
@@ -3376,64 +3490,134 @@ const styles = StyleSheet.create({
   },
   drawerMenuSection: {
     paddingHorizontal: 12,
-    paddingTop: 12,
+    paddingTop: 4,
     paddingBottom: 12,
-    gap: 6,
+    gap: 4,
   },
-  drawerMenuScroll: { flex: 1 },
-  drawerMenuItem: {
+  drawerMenuGroup: { gap: 2 },
+  drawerSectionLabel: {
+    marginTop: 12,
+    marginBottom: 4,
+    marginLeft: 12,
+    color: '#9A8FA8',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+  },
+  drawerQuickSection: {
+    marginBottom: 8,
+    padding: 10,
+    borderRadius: 16,
+    backgroundColor: '#F7F2FB',
+    gap: 7,
+  },
+  drawerQuickLabel: {
+    marginLeft: 4,
+    marginBottom: 2,
+    color: C.purple,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.1,
+  },
+  drawerQuickCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#EDE4F7',
+    backgroundColor: '#FFFFFF',
+  },
+  drawerQuickIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F3E8FF',
+  },
+  drawerQuickCopy: { flex: 1, minWidth: 0, gap: 1 },
+  drawerQuickTitle: { color: '#1F2937', fontSize: 13, fontWeight: '800' },
+  drawerQuickSubtitle: { color: '#6B7280', fontSize: 10.5, lineHeight: 14 },
+
+  drawerMenuScroll: { flex: 1 },
+  drawerMenuItem: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 12,
   },
   drawerMenuItemActive: {
-    backgroundColor: C.purple,
+    backgroundColor: '#F7F1FC',
+    borderWidth: 1,
+    borderColor: '#EAD9FA',
   },
   drawerMenuIcon: {
-    fontSize: 17,
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: '#F6F2FA',
+  },
+  drawerMenuIconActive: {
+    backgroundColor: C.purple,
   },
   drawerMenuText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#374151',
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#3D3547',
   },
   drawerMenuTextActive: {
-    color: '#fff',
+    color: C.purple,
+    fontWeight: '700',
   },
   drawerBottomSection: {
     marginTop: 'auto',
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: '#EFEAF3',
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 4,
+    paddingTop: 8,
+    paddingBottom: 10,
+    gap: 2,
+    backgroundColor: '#FFFFFF',
   },
   drawerBottomItem: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
     borderRadius: 10,
   },
+  drawerBottomIcon: { width: 28, alignItems: 'center', justifyContent: 'center' },
   drawerBottomItemPrimary: {
-    backgroundColor: '#EEF4FF',
+    backgroundColor: '#F7F1FC',
     borderWidth: 1,
-    borderColor: '#C7D7FE',
+    borderColor: '#E8D9F7',
   },
   drawerBottomItemDanger: {
-    backgroundColor: '#FFF1F2',
+    backgroundColor: '#FFF6F6',
   },
   drawerBottomItemDisabled: {
     opacity: 0.6,
   },
   drawerBottomText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#374151',
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#4B4256',
   },
   drawerBottomTextPrimary: {
-    color: '#1D4ED8',
+    color: '#6A1FA0',
+    fontWeight: '700',
   },
   drawerBottomTextDanger: {
     color: '#B42318',
@@ -3446,7 +3630,7 @@ const styles = StyleSheet.create({
   },
   notifPanel: {
     height: '78%',
-    backgroundColor: '#F3F6F5',
+    backgroundColor: '#F7F2FB',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingTop: 10,
@@ -3456,7 +3640,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#CED9D3',
+    backgroundColor: '#DDD1EF',
     alignSelf: 'center',
     marginBottom: 14,
   },
@@ -3468,18 +3652,18 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   notifHeading: { flex: 1 },
-  notifCloseBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#E7EDE9' },
+  notifCloseBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#EFE4F8' },
   notifHeaderActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
-  notifFullCenterBtn: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#DDEDE6' },
-  notifFullCenterText: { color: '#176B55', fontSize: 12, fontWeight: '800' },
+  notifFullCenterBtn: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#F3E9FB' },
+  notifFullCenterText: { color: '#8B2FC9', fontSize: 12, fontWeight: '800' },
   notifTitle: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#202823',
+    color: '#19171D',
   },
   notifSubTitle: {
     fontSize: 12,
-    color: '#69766F',
+    color: '#68636F',
     marginTop: 4,
   },
   notifActionBtn: {
@@ -3487,12 +3671,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#EDEAF6',
+    backgroundColor: '#F3E9FB',
     paddingHorizontal: 12,
     borderRadius: 8,
   },
   notifActionText: {
-    color: '#625AA6',
+    color: '#6A1FA0',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -3505,7 +3689,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E0E9E4',
+    borderColor: '#EFE4F8',
     borderRadius: 8,
     paddingVertical: 10,
     alignItems: 'center',
@@ -3522,7 +3706,7 @@ const styles = StyleSheet.create({
   },
   notifSwitch: {
     flex: 1,
-    backgroundColor: '#E8EEEB',
+    backgroundColor: '#F3E9FB',
     paddingVertical: 10,
     borderRadius: 8,
     alignItems: 'center',
@@ -3533,7 +3717,7 @@ const styles = StyleSheet.create({
   notifSwitchText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#4B5563',
+    color: '#55515D',
     
   },
   notifSwitchTextActive: {
@@ -3554,13 +3738,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     minHeight: 36,
     justifyContent: 'center',
-    backgroundColor: '#E8EEEB',
+    backgroundColor: '#F3E9FB',
   },
   notifFilterChipActive: {
     backgroundColor: C.purple,
   },
   notifFilterText: {
-    color: '#4B5563',
+    color: '#55515D',
     fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
@@ -3618,7 +3802,7 @@ const styles = StyleSheet.create({
   },
   notifCardMessage: {
     fontSize: 12,
-    color: '#4B5563',
+    color: '#55515D',
     marginBottom: 6,
   },
   notifCardFooter: {
@@ -3682,11 +3866,11 @@ const styles = StyleSheet.create({
   bannerList: { marginTop: 16 },
   banner: {
     width: BANNER_CARD_WIDTH,
-    height: 188,
+    height: BANNER_CARD_HEIGHT,
     borderRadius: 24,
     padding: 18,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
+    borderColor: 'rgba(255,255,255,0.24)',
     overflow: 'hidden',
     justifyContent: 'flex-end',
     shadowColor: '#140b2a',
@@ -3694,24 +3878,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.22,
     shadowRadius: 18,
     elevation: 8,
-  },
-  bannerAccentOrbA: {
-    position: 'absolute',
-    width: 190,
-    height: 190,
-    borderRadius: 999,
-    right: -42,
-    top: -68,
-    zIndex: 0,
-  },
-  bannerAccentOrbB: {
-    position: 'absolute',
-    width: 120,
-    height: 120,
-    borderRadius: 999,
-       left: -36,
-    bottom: -50,
-    zIndex: 0,
   },
   bannerMediaBg: {
     ...StyleSheet.absoluteFillObject,
@@ -3735,61 +3901,120 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     zIndex: 0,
   },
-  bannerShimmer: {
-    position: 'absolute',
-    left: 130,
-    top: -70,
-    width: 74,
-    height: 340,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    zIndex: 2,
-    elevation: 2,
-  },
-  bannerContent:  { zIndex: 3, elevation: 3 },
+  bannerContent:  { zIndex: 3, elevation: 3, flex: 1, justifyContent: 'space-between' },
   bannerTextBlock: {
-    maxWidth: '86%',
-    marginBottom: 8,
+    width: '100%',
+    flexShrink: 1,
+    borderLeftWidth: 3,
+    paddingLeft: 10,
   },
   bannerTitle: {
-    fontSize: 21,
-    fontWeight: '900',
+    fontSize: 20,
+    fontWeight: '800',
     color: C.white,
-    lineHeight: 25,
-    textShadowColor: 'rgba(0,0,0,0.24)',
+    lineHeight: 24,
+    textShadowColor: 'rgba(0,0,0,0.7)',
     textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+    textShadowRadius: 5,
   },
   bannerSubtitle: {
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.82)',
-    marginTop: 4,
+    fontSize: 13,
+    lineHeight: 18,
+    color: 'rgba(255,255,255,0.9)',
+    marginTop: 6,
+    textShadowColor: 'rgba(0,0,0,0.7)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
   bannerPriceBadge:{
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(16, 15, 25, 0.48)',
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    alignSelf: 'flex-start',
-    marginBottom: -36,
+    maxWidth: '42%',
+    flexShrink: 1,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.26)',
+    borderColor: 'rgba(255,255,255,0.4)',
   },
-  bannerPrice:    { fontSize: 13, fontWeight: '800', color: '#111827' },
-  bannerTopRow: {
-    width: '100%',
+  bannerPrice:    { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
+  bannerFallback: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bannerFallbackLogo: { width: 64, height: 64, opacity: 0.42 },
+  bannerFooter: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 14,
+    paddingBottom: 14,
+    paddingTop: 12,
     flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginBottom: 24,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
   },
+  bannerFooterCopy: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  bannerIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.32)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bannerIconImage: { width: '100%', height: '100%' },
+  bannerFooterText: { flex: 1, minWidth: 0 },
+  bannerFooterTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '900',
+    letterSpacing: -0.2,
+    textShadowColor: 'rgba(0,0,0,0.4)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 5,
+  },
+  bannerFooterSubtitle: {
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 12.5,
+    marginTop: 2,
+    textShadowColor: 'rgba(0,0,0,0.35)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  bannerFooterCta: {
+    minWidth: 92,
+    height: 36,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.3)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.46)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bannerFooterCtaPressed: { backgroundColor: 'rgba(255,255,255,0.4)', transform: [{ scale: 0.96 }] },
+  bannerFooterCtaText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   bannerBottomRow: {
-    marginTop: 8,
+    marginTop: 'auto',
     flexDirection: 'row',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: 8,
   },
   bannerViewBtn: {
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    marginLeft: 'auto',
+    maxWidth: '55%',
+    flexShrink: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: '#FFFFFF',
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -3802,10 +4027,11 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   bannerViewBtnText: {
-    color: '#FFFFFF',
+    color: '#241B35',
+    flexShrink: 1,
     fontWeight: '800',
     fontSize: 12,
-    letterSpacing: 0.2,
+    letterSpacing: 0,
   },
   bannerOwnerActions: {
     flexDirection: 'row',
@@ -3896,7 +4122,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 170,
     borderRadius: 18,
-    backgroundColor: '#1F2937',
+    backgroundColor: '#242029',
     overflow: 'hidden',
     position: 'relative',
     alignItems: 'center',
@@ -3911,7 +4137,7 @@ const styles = StyleSheet.create({
   bannerMediaPreviewImage: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#111827',
+    backgroundColor: '#19151D',
   },
   bannerMediaPreviewVideo: {
     width: '100%',
@@ -3921,7 +4147,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#111827',
+    backgroundColor: '#19151D',
   },
   bannerMediaPreviewVideoIcon: {
     fontSize: 26,
@@ -3980,7 +4206,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   bannerCancelBtnText: {
-    color: '#4B5563',
+    color: '#55515D',
     fontWeight: '700',
   },
   bannerSaveBtn: {
@@ -4120,7 +4346,7 @@ const styles = StyleSheet.create({
   },
   bannerMediaViewerFullscreen: {
     flex: 1,
-    backgroundColor: '#0B1020',
+    backgroundColor: '#19151D',
   },
   bannerMediaViewerHeader: {
     flexDirection: 'row',
@@ -4146,12 +4372,12 @@ const styles = StyleSheet.create({
   bannerMediaViewerImage: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#0B1020',
+    backgroundColor: '#19151D',
   },
   bannerMediaViewerVideo: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#0B1020',
+    backgroundColor: '#19151D',
   },
   bannerMediaViewerEmptyText: {
     color: '#CBD5E1',

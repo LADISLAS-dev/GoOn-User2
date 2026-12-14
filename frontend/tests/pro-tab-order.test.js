@@ -20,6 +20,7 @@ const mocks = {
   '../../context/LanguageContext': {},
   '../../context/UserContext': {},
   '../../components/AuthPromptModal': {},
+  'lucide-react-native': new Proxy({}, { get: () => () => null }),
 };
 vm.runInNewContext(compiled, { module: moduleUnderTest, exports: moduleUnderTest.exports, require: (name) => mocks[name] });
 const { orderProfessionalTabs } = moduleUnderTest.exports;

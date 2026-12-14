@@ -53,6 +53,7 @@ export default function MyOrdersScreen() {
         total: 'Total', discount: 'Remise', coupon: 'Code', loyalty: 'Fidélité', pointsUsed: 'points utilisés', payment: 'Paiement', paid: 'Payée', unpaid: 'À payer au restaurant', authorized: 'Autorisée',
         retailUnpaid: 'Paiement en attente',
         invoice: 'Voir ma facture', invoiceError: 'Impossible de générer la facture.',
+        missingPoints: 'Je n’ai pas reçu mes points',
         invoiceServerOutdated: 'Facture indisponible : le serveur doit être redémarré avec la dernière version.',
       }
     : {
@@ -67,6 +68,7 @@ export default function MyOrdersScreen() {
         total: 'Total', discount: 'Discount', coupon: 'Code', loyalty: 'Loyalty', pointsUsed: 'points used', payment: 'Payment', paid: 'Paid', unpaid: 'Pay at the restaurant', authorized: 'Authorized',
         retailUnpaid: 'Payment pending',
         invoice: 'View my invoice', invoiceError: 'Unable to generate the invoice.',
+        missingPoints: 'I did not receive my points',
         invoiceServerOutdated: 'Invoice unavailable: the server must be restarted with the latest version.',
       };
 
@@ -189,6 +191,11 @@ export default function MyOrdersScreen() {
         {item.estimatedMinutes > 0 && ['draft', 'confirmed'].includes(item.status) ? (
           <Text style={styles.muted}>{copy.eta}: {item.estimatedMinutes} {copy.minutes}</Text>
         ) : null}
+        {item.paymentStatus === 'paid' ? (
+          <TouchableOpacity style={styles.missingPointsButton} onPress={() => navigation.navigate('GoOnRewardsClaims', { sourceType: 'order', sourceId: String(item._id) })} accessibilityRole="button">
+            <Text style={styles.missingPointsText}>{copy.missingPoints}</Text>
+          </TouchableOpacity>
+        ) : null}
         {(retailOrder ? ['confirmed', 'fulfilled'] : ['confirmed', 'ready', 'fulfilled']).includes(item.status) ? (
           <TouchableOpacity style={styles.invoiceButton} onPress={() => openInvoice(item)} disabled={!!invoiceBusyId} accessibilityRole="button">
             {invoiceBusyId === String(item._id) ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.invoiceText}>🧾 {copy.invoice}</Text>}
@@ -262,4 +269,6 @@ const createStyles = (COLORS) => StyleSheet.create({
   total: { color: COLORS.text, fontSize: 15, fontWeight: '800' },
   invoiceButton: { marginTop: 12, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: COLORS.accent },
   invoiceText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  missingPointsButton: { minHeight: 44, justifyContent: 'center', marginTop: 8 },
+  missingPointsText: { color: '#8B5CF6', fontSize: 13, fontWeight: '700' },
 });

@@ -297,7 +297,7 @@ const styles = StyleSheet.create({
   profileButton: { width: 17, height: 17, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: ACCENT, marginBottom: 1 },
   emptyState: { paddingVertical: 20, alignItems: 'center' },
   emptyText: { color: MUTED, fontSize: 9, textAlign: 'center' },
-  bottomBar: { position: 'absolute', bottom: 8, left: 18, right: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 6, paddingVertical: 4, borderRadius: 23, backgroundColor: '#111111', shadowColor: '#000000', shadowOpacity: 0.18, shadowOffset: { width: 0, height: 4 }, shadowRadius: 9, elevation: 7 },
+  bottomBar: { position: 'absolute', bottom: 8, left: 18, right: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 6, paddingVertical: 4, borderRadius: 23, backgroundColor: '#19151D', shadowColor: '#000000', shadowOpacity: 0.18, shadowOffset: { width: 0, height: 4 }, shadowRadius: 9, elevation: 7 },
   bottomItem: { flex: 1, minHeight: 29, alignItems: 'center', justifyContent: 'center' },
   bottomItemActive: { flex: 1.35, flexDirection: 'row', gap: 4, borderRadius: 16, backgroundColor: ACCENT },
   bottomLabelActive: { color: '#FFFFFF', fontSize: 7, fontWeight: '800' },

@@ -81,6 +81,13 @@ def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBu
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+def releaseSigningNames = ['GOON_UPLOAD_STORE_FILE', 'GOON_UPLOAD_STORE_PASSWORD', 'GOON_UPLOAD_KEY_ALIAS', 'GOON_UPLOAD_KEY_PASSWORD']
+def hasReleaseSigning = releaseSigningNames.every { System.getenv(it)?.trim() }
+def isEasSigning = System.getenv('EAS_BUILD') == 'true' || file('eas-build.gradle').exists()
+if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') } && !hasReleaseSigning && !isEasSigning) {
+    throw new GradleException('Release signing is required. Use EAS remote credentials or configure GOON_UPLOAD_* environment variables.')
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
 
@@ -104,15 +111,21 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(System.getenv('GOON_UPLOAD_STORE_FILE'))
+                storePassword System.getenv('GOON_UPLOAD_STORE_PASSWORD')
+                keyAlias System.getenv('GOON_UPLOAD_KEY_ALIAS')
+                keyPassword System.getenv('GOON_UPLOAD_KEY_PASSWORD')
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds

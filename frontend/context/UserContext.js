@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { AppState, Alert } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { profileStorage as AsyncStorage } from '../services/secureStorage';
 import * as Notifications from 'expo-notifications';
 import { auth } from '../services/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -19,6 +19,8 @@ import {
   updatePushToken,
   removePushToken,
   getPushTokenDiagnostic,
+  subscribeOfflineApiCache,
+  clearPrivateOfflineCache,
 } from '../services/api';
 import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
@@ -298,6 +300,7 @@ export const UserProvider = ({ children }) => {
     }
 
     try {
+      await clearPrivateOfflineCache();
       await AsyncStorage.removeItem('user');
     } catch (_) {
       // ignore storage cleanup errors
@@ -404,9 +407,6 @@ export const UserProvider = ({ children }) => {
 
     try {
       await updatePushToken(userId, normalizedToken, pushContext);
-      console.log(
-        `[Push] ${contextLabel} token synced: ${normalizedToken.slice(0, 24)}...`
-      );
     } catch (error) {
       const status = error?.response?.status;
       const shouldFallback = Boolean(userId) && (status === 401 || status === 403 || status === 404);
@@ -414,7 +414,6 @@ export const UserProvider = ({ children }) => {
       if (shouldFallback) {
         try {
           await updatePushToken(null, normalizedToken, pushContext);
-          console.log(`${contextLabel} push token sync recovered via fallback route`);
           return;
         } catch (fallbackError) {
           console.warn(
@@ -510,11 +509,6 @@ export const UserProvider = ({ children }) => {
               await syncPushTokenSafely(mongoUser._id, pushToken, 'auth state existing');
               await refreshPushReadiness();
 
-              // Force re-register if user has no stored token
-              if (!mongoUser.expoPushToken && pushToken) {
-                console.log('[Push] User had no token - forcing registration:', pushToken.slice(0, 30));
-              }
-
               const syncedUser = normalizeUserForClient({
                 ...mongoUser,
                 expoPushToken: pushToken || mongoUser.expoPushToken || null,
@@ -601,7 +595,6 @@ export const UserProvider = ({ children }) => {
         setUser((prev) => {
           if (!prev) return prev;
           if (prev.expoPushToken === pushToken) return prev;
-          console.log(`[Push] Token updated in state: ${pushToken.slice(0, 30)}...`);
           return { ...prev, expoPushToken: pushToken };
         });
       } catch (err) {
@@ -780,16 +773,17 @@ export const UserProvider = ({ children }) => {
   };
 
   const logout = async () => {
-    try {
-      // Supprimer le token push avant de se déconnecter
-      if (user?._id && user?.expoPushToken) {
-        await removePushToken(user._id, user.expoPushToken);
-      }
-      await logoutUser();
-      await clearLocalSession();
-    } catch (error) {
-      console.warn('Logout error:', error);
+    // Supprimer le token push avant de se déconnecter
+    if (user?._id && user?.expoPushToken) {
+      await removePushToken(user._id, user.expoPushToken).catch(() => {});
     }
+    try {
+      await logoutUser();
+    } catch (error) {
+      console.warn('Logout error:', error?.message || error);
+    }
+    // La session locale est toujours nettoyée, même si Firebase refuse le signOut.
+    await clearLocalSession();
   };
 
   // fonction pour nettoyer le cache des entreprises
@@ -800,7 +794,6 @@ export const UserProvider = ({ children }) => {
       const companyKeys = keys.filter(key => key.startsWith('company_cache_'));
       if (companyKeys.length > 0) {
         await AsyncStorage.multiRemove(companyKeys);
-        console.log(`🧹 Cache nettoyé: ${companyKeys.length} entreprises`);
       }
     } catch (error) {
       console.warn('Cache cleanup error:', error);
@@ -808,8 +801,8 @@ export const UserProvider = ({ children }) => {
   };
 
   const clearLocalSession = useCallback(async () => {
-    await clearCompanyCache();
-    await AsyncStorage.removeItem('user');
+    refreshSeqRef.current += 1;
+    // L'interface passe d'abord en déconnecté, puis les caches sont vidés.
     setUser(null);
     setIsAuthenticated(false);
     setIsGuest(true);
@@ -821,6 +814,17 @@ export const UserProvider = ({ children }) => {
       requiresAttention: true,
       reason: 'logged-out',
     });
+    try {
+      await clearPrivateOfflineCache();
+    } catch (error) {
+      console.warn('Offline cache cleanup error:', error?.message || error);
+    }
+    await clearCompanyCache();
+    try {
+      await AsyncStorage.removeItem('user');
+    } catch (error) {
+      console.warn('Local session cleanup error:', error?.message || error);
+    }
   }, []);
 
   const updateUserProfile = useCallback(async (nextUser) => {
@@ -881,6 +885,12 @@ export const UserProvider = ({ children }) => {
       return null;
     }
   }, [updateUserProfile, user]);
+
+  useEffect(() => subscribeOfflineApiCache(({ url }) => {
+    if (auth.currentUser?.uid && url === `/users/firebase/${auth.currentUser.uid}`) {
+      void refreshUserProfile(true);
+    }
+  }), [refreshUserProfile]);
 
   const continueAsGuest = useCallback(() => {
     setUser(null);

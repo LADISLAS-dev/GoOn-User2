@@ -5,7 +5,7 @@ import { VideoView, useVideoPlayer } from 'expo-video';
 import { Swipeable } from 'react-native-gesture-handler';
 import { useNotifications } from '../context/NotificationContext';
 import { useLanguage } from '../context/LanguageContext';
-import { getLocalizedNotificationCopy } from '../utils/notificationI18n';
+import { detectNotificationLanguage, getLocalizedNotificationCopy } from '../utils/notificationI18n';
 import { getAdminNotificationMedia, isAdminGoOnAnnouncement } from '../utils/adminNotificationPresentation';
 import FullScreenPhoto from './FullScreenPhoto';
 import { API_URL } from '../env';
@@ -35,15 +35,15 @@ const formatEventDate = (value, language) => {
 };
 
 const CATEGORY = {
-  BUSINESS: { labelFr: 'Entreprise', labelEn: 'Business', Icon: Building2, color: '#176B55' },
-  BUSINESS_EVENT: { labelFr: 'Événement', labelEn: 'Event', Icon: CalendarDays, color: '#D65A32' },
-  PRODUCT: { labelFr: 'Produit', labelEn: 'Product', Icon: Package, color: '#426A8A' },
-  PROMOTION: { labelFr: 'Promotion', labelEn: 'Promotion', Icon: Tag, color: '#A45D20' },
-  APPOINTMENT: { labelFr: 'Réservation', labelEn: 'Booking', Icon: CalendarDays, color: '#625AA6' },
-  ORDER: { labelFr: 'Commande', labelEn: 'Order', Icon: ShoppingBag, color: '#426A8A' },
-  CONVERSATION: { labelFr: 'Message', labelEn: 'Message', Icon: MessageCircle, color: '#176B55' },
-  SUPPORT: { labelFr: 'Support', labelEn: 'Support', Icon: LifeBuoy, color: '#176B55' },
-  ANNOUNCEMENT: { labelFr: 'Annonce GoOn', labelEn: 'GoOn announcement', Icon: Megaphone, color: '#176B55' },
+  BUSINESS: { labelFr: 'Entreprise', labelEn: 'Business', Icon: Building2, color: '#8B2FC9' },
+  BUSINESS_EVENT: { labelFr: 'Événement', labelEn: 'Event', Icon: CalendarDays, color: '#F47732' },
+  PRODUCT: { labelFr: 'Produit', labelEn: 'Product', Icon: Package, color: '#8B2FC9' },
+  PROMOTION: { labelFr: 'Promotion', labelEn: 'Promotion', Icon: Tag, color: '#F47732' },
+  APPOINTMENT: { labelFr: 'Réservation', labelEn: 'Booking', Icon: CalendarDays, color: '#6A1FA0' },
+  ORDER: { labelFr: 'Commande', labelEn: 'Order', Icon: ShoppingBag, color: '#6A1FA0' },
+  CONVERSATION: { labelFr: 'Message', labelEn: 'Message', Icon: MessageCircle, color: '#8B2FC9' },
+  SUPPORT: { labelFr: 'Support', labelEn: 'Support', Icon: LifeBuoy, color: '#8B2FC9' },
+  ANNOUNCEMENT: { labelFr: 'Annonce GoOn', labelEn: 'GoOn announcement', Icon: Megaphone, color: '#8B2FC9' },
 };
 
 function NotificationVideo({ uri, style, contentFit = 'cover' }) {
@@ -94,11 +94,15 @@ export default function NotificationCard({ notification, compact = false, onNavi
   const category = isAdminAnnouncement ? CATEGORY.ANNOUNCEMENT : CATEGORY[targetType] || CATEGORY[type === 'message' ? 'CONVERSATION' : type === 'appointment' ? 'APPOINTMENT' : type === 'order' ? 'ORDER' : type.includes('product') ? 'PRODUCT' : type.includes('promotion') ? 'PROMOTION' : 'BUSINESS'];
   const CategoryIcon = category.Icon;
   const senderName = notification?.senderName || notification?.senderId?.name || t('unknownSender', 'GoOn');
+  // A message notification already shows the sender as its title: do not print it twice.
+  const senderLine = String(senderName || '').trim();
   const { title: displayTitle, message: displayMessage } = getLocalizedNotificationCopy(notification, language, {
     senderName,
     fallbackTitle: notification?.title,
     fallbackMessage: notification?.message,
   });
+  // Buttons and labels follow the text shown on this card, not only the app language.
+  const cardLanguage = detectNotificationLanguage(notification, displayTitle, displayMessage, language);
   const { mediaType, mediaUrl } = getAdminNotificationMedia(notification);
   const mediaUri = resolveAvatarUri(mediaUrl, API_URL);
   const isVideoNotification = mediaType === 'video' && Boolean(mediaUri);
@@ -145,11 +149,11 @@ export default function NotificationCard({ notification, compact = false, onNavi
     <TouchableOpacity style={[styles.standardCard, !read && styles.standardUnread, compact && styles.compactCard]} onPress={() => handlePress('inbox')} activeOpacity={0.84}>
       {isVideoNotification ? <NotificationVideo uri={mediaUri} style={styles.standardImage} /> : imageUri && !imageFailed ? <Image source={{ uri: imageUri }} onError={() => setImageFailed(true)} style={styles.standardImage} resizeMode="cover" /> : imageFallback}
       <Animated.View style={[styles.standardCopy, { opacity }]}>
-        {!compact ? <View style={styles.metaRow}><CategoryIcon size={12} color={category.color} /><Text style={[styles.categoryText, { color: category.color }]}>{language === 'fr' ? category.labelFr : category.labelEn}</Text>{!read ? <View style={styles.unreadDot} /> : null}</View> : null}
+        {!compact ? <View style={styles.metaRow}><CategoryIcon size={12} color={category.color} /><Text style={[styles.categoryText, { color: category.color }]}>{cardLanguage === 'fr' ? category.labelFr : category.labelEn}</Text>{!read ? <View style={styles.unreadDot} /> : null}</View> : null}
         <Text style={styles.title} numberOfLines={1}>{displayTitle}</Text>
         <Text style={styles.message} numberOfLines={compact ? 1 : 2}>{displayMessage}</Text>
-        {!compact ? <View style={styles.footer}><Text style={styles.sender} numberOfLines={1}>{senderName}</Text><Text style={styles.time}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text></View> : null}
-        {(notification?.reasonCode || notification?.metadata?.reasonCode) && !compact ? <Text style={styles.reason}>{language === 'fr' ? 'Recommandé pour vous' : 'Recommended for you'}</Text> : null}
+        {!compact ? <View style={styles.footer}>{senderLine && senderLine.toLowerCase() !== String(displayTitle || '').trim().toLowerCase() ? <Text style={styles.sender} numberOfLines={1}>{senderLine}</Text> : <View />}<Text style={styles.time}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text></View> : null}
+        {(notification?.reasonCode || notification?.metadata?.reasonCode) && !compact ? <Text style={styles.reason}>{cardLanguage === 'fr' ? 'Recommandé pour vous' : 'Recommended for you'}</Text> : null}
       </Animated.View>
       {compact ? <Text style={styles.time}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text> : null}
     </TouchableOpacity>
@@ -157,12 +161,12 @@ export default function NotificationCard({ notification, compact = false, onNavi
 
   const announcementCard = (
     <TouchableOpacity style={[styles.announcementCard, !read && styles.announcementUnread, compact && styles.announcementCompactCard]} onPress={() => handlePress('inbox')} activeOpacity={0.88} accessibilityRole="button">
-      <View style={styles.announcementEyebrow}><Megaphone size={13} color="#176B55" /><Text style={styles.announcementEyebrowText}>{language === 'fr' ? 'ANNONCE GOON' : 'GOON ANNOUNCEMENT'}</Text>{!read ? <View style={styles.unreadDot} /> : null}</View>
+      <View style={styles.announcementEyebrow}><Megaphone size={13} color="#8B2FC9" /><Text style={styles.announcementEyebrowText}>{cardLanguage === 'fr' ? 'ANNONCE GOON' : 'GOON ANNOUNCEMENT'}</Text>{!read ? <View style={styles.unreadDot} /> : null}</View>
       <Text style={styles.announcementTitle}>{displayTitle}</Text>
       {displayMessage ? <Text style={styles.announcementMessage}>{displayMessage}</Text> : null}
       {mediaUri ? (isVideoNotification
         ? <NotificationVideo uri={mediaUri} style={[styles.announcementMedia, compact && styles.announcementCompactMedia]} contentFit="contain" />
-        : !imageFailed ? <TouchableOpacity style={[styles.announcementMediaTap, compact && styles.announcementCompactMedia]} onPress={(event) => { event.stopPropagation?.(); setPhotoViewerVisible(true); }} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Afficher l’image en plein écran' : 'View image full screen'}><Image source={{ uri: mediaUri }} onError={() => setImageFailed(true)} style={styles.announcementMediaImage} resizeMode="contain" /></TouchableOpacity> : null) : null}
+        : !imageFailed ? <TouchableOpacity style={[styles.announcementMediaTap, compact && styles.announcementCompactMedia]} onPress={(event) => { event.stopPropagation?.(); setPhotoViewerVisible(true); }} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={cardLanguage === 'fr' ? 'Afficher l’image en plein écran' : 'View image full screen'}><Image source={{ uri: mediaUri }} onError={() => setImageFailed(true)} style={styles.announcementMediaImage} resizeMode="contain" /></TouchableOpacity> : null) : null}
       <View style={styles.announcementFooter}><Text style={styles.sender} numberOfLines={1}>{senderName}</Text><Text style={styles.time}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text></View>
     </TouchableOpacity>
   );
@@ -174,21 +178,21 @@ export default function NotificationCard({ notification, compact = false, onNavi
       </TouchableOpacity>
       <Animated.View style={[styles.eventBody, { opacity }]}>
         <View style={styles.eventCategoryRow}>
-          <View style={styles.eventCategory}><CalendarDays size={13} color="#D65A32" /><Text style={styles.eventCategoryText}>{language === 'fr' ? 'ÉVÉNEMENT' : 'BUSINESS EVENT'}</Text></View>
+          <View style={styles.eventCategory}><CalendarDays size={13} color="#D65A32" /><Text style={styles.eventCategoryText}>{cardLanguage === 'fr' ? 'ÉVÉNEMENT' : 'BUSINESS EVENT'}</Text></View>
           {!read ? <View style={styles.unreadDot} /> : null}
         </View>
         <View style={styles.eventTitleRow}>
           <Text style={styles.eventTitle} numberOfLines={2}>{eventTitle}</Text>
-          {eventDate ? <View style={styles.eventDate}><CalendarDays size={12} color="#26332D" /><Text style={styles.eventDateText}>{eventDate}</Text></View> : null}
+          {eventDate ? <View style={styles.eventDate}><CalendarDays size={12} color="#19171D" /><Text style={styles.eventDateText}>{eventDate}</Text></View> : null}
         </View>
         {eventVenue ? <View style={styles.eventMetaRow}><Text style={styles.eventPin}>⌖</Text><Text style={styles.eventMeta} numberOfLines={1}>{eventVenue}</Text></View> : null}
         <Text style={styles.eventDescription} numberOfLines={2}>{displayMessage}</Text>
         <View style={styles.eventActions}>
-          <TouchableOpacity style={styles.eventShareButton} onPress={() => Share.share({ message: [eventTitle, eventVenue, notification?.deepLink].filter(Boolean).join(' · ') })} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Partager l’événement' : 'Share event'}>
-            <Share2 size={17} color="#26332D" />
+          <TouchableOpacity style={styles.eventShareButton} onPress={() => Share.share({ message: [eventTitle, eventVenue, notification?.deepLink].filter(Boolean).join(' · ') })} accessibilityRole="button" accessibilityLabel={cardLanguage === 'fr' ? 'Partager l’événement' : 'Share event'}>
+            <Share2 size={17} color="#19171D" />
           </TouchableOpacity>
           <TouchableOpacity style={styles.eventOpenButton} onPress={() => handlePress('center')} accessibilityRole="button">
-            <Text style={styles.eventOpenText}>{language === 'fr' ? 'Voir l’événement' : 'View event'}</Text><ArrowRight size={16} color="#FFFFFF" />
+            <Text style={styles.eventOpenText}>{cardLanguage === 'fr' ? 'Voir l’événement' : 'View event'}</Text><ArrowRight size={16} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
         <View style={styles.footer}><Text style={styles.sender} numberOfLines={1}>{senderName}</Text><Text style={styles.time}>{formatDate(createdAt, t, LOCALE_BY_LANGUAGE[language] || 'en-US')}</Text></View>
@@ -200,9 +204,9 @@ export default function NotificationCard({ notification, compact = false, onNavi
     <TouchableOpacity style={[styles.promotionCard, !read && styles.promotionCardUnread]} onPress={() => handlePress('center')} activeOpacity={0.88} accessibilityRole="button">
       <Animated.View style={[styles.promotionCompactBody, { opacity }]}>
         <View style={styles.promotionCompactTop}>
-          <View style={styles.promotionCompactIcon}><Tag size={18} color="#176B55" /></View>
+          <View style={styles.promotionCompactIcon}><Tag size={18} color="#8B2FC9" /></View>
           <View style={styles.promotionCompactCopy}>
-            <Text style={styles.promotionCompactCode} numberOfLines={1}>{language === 'fr' ? 'COUPON' : 'COUPON'}</Text>
+            <Text style={styles.promotionCompactCode} numberOfLines={1}>{cardLanguage === 'fr' ? 'COUPON' : 'COUPON'}</Text>
             <Text style={styles.promotionCompactTitle} numberOfLines={2}>{promotionTitle}</Text>
           </View>
         </View>
@@ -214,17 +218,17 @@ export default function NotificationCard({ notification, compact = false, onNavi
 
         <View style={styles.promotionCompactDetails}>
           <View style={styles.promotionDetailChip}>
-            <Text style={styles.promotionDetailLabel}>{language === 'fr' ? 'Utilisations' : 'Uses'}</Text>
+            <Text style={styles.promotionDetailLabel}>{cardLanguage === 'fr' ? 'Utilisations' : 'Uses'}</Text>
             <Text style={styles.promotionDetailValue}>{promotionUses}{promotionMaxUses ? ` / ${promotionMaxUses}` : ''}</Text>
           </View>
         </View>
 
         <View style={styles.promotionCompactFooter}>
           <View style={styles.promotionStatusWrap}>
-            <View style={styles.promotionStatusActive}><Text style={styles.promotionStatusText}>{language === 'fr' ? 'Actif' : 'Active'}</Text></View>
-            {promotionExpiresAt ? <Text style={styles.promotionDateText}>{language === 'fr' ? 'Expire le' : 'Expires'} {promotionExpiresAt}</Text> : null}
+            <View style={styles.promotionStatusActive}><Text style={styles.promotionStatusText}>{cardLanguage === 'fr' ? 'Actif' : 'Active'}</Text></View>
+            {promotionExpiresAt ? <Text style={styles.promotionDateText}>{cardLanguage === 'fr' ? 'Expire le' : 'Expires'} {promotionExpiresAt}</Text> : null}
           </View>
-          <TouchableOpacity style={styles.promotionOpenIcon} onPress={() => handlePress('center')} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Voir l’offre' : 'View offer'}><ArrowRight size={16} color="#176B55" /></TouchableOpacity>
+          <TouchableOpacity style={styles.promotionOpenIcon} onPress={() => handlePress('center')} accessibilityRole="button" accessibilityLabel={cardLanguage === 'fr' ? 'Voir l’offre' : 'View offer'}><ArrowRight size={16} color="#8B2FC9" /></TouchableOpacity>
         </View>
       </Animated.View>
     </TouchableOpacity>
@@ -236,22 +240,22 @@ export default function NotificationCard({ notification, compact = false, onNavi
         {imageUri && !imageFailed ? <Image source={{ uri: imageUri }} onError={() => setImageFailed(true)} style={styles.typeCardImage} resizeMode="cover" /> : <View style={[styles.typeCardImage, styles.typeCardImageFallback]}><Package size={28} color="#426A8A" /></View>}
       </TouchableOpacity>
       <Animated.View style={[styles.typeCardBody, { opacity }]}>
-        <View style={styles.typeCardEyebrowRow}><View style={styles.typeCardEyebrow}><Package size={12} color="#426A8A" /><Text style={[styles.typeCardEyebrowText, { color: '#426A8A' }]}>{language === 'fr' ? 'PRODUIT' : 'PRODUCT'}</Text></View>{!read ? <View style={styles.unreadDot} /> : null}</View>
+        <View style={styles.typeCardEyebrowRow}><View style={styles.typeCardEyebrow}><Package size={12} color="#426A8A" /><Text style={[styles.typeCardEyebrowText, { color: '#426A8A' }]}>{cardLanguage === 'fr' ? 'PRODUIT' : 'PRODUCT'}</Text></View>{!read ? <View style={styles.unreadDot} /> : null}</View>
         <Text style={styles.typeCardTitle} numberOfLines={2}>{displayTitle}</Text>
         <Text style={styles.typeCardMessage} numberOfLines={2}>{displayMessage}</Text>
-        <View style={styles.typeCardActions}><TouchableOpacity style={styles.typeCardShare} onPress={() => Share.share({ message: [displayTitle, displayMessage, notification?.deepLink].filter(Boolean).join(' · ') })} accessibilityRole="button"><Share2 size={17} color="#26332D" /></TouchableOpacity><TouchableOpacity style={[styles.typeCardOpen, { backgroundColor: '#426A8A' }]} onPress={() => handlePress('inbox')}><Text style={styles.typeCardOpenText}>{language === 'fr' ? 'Voir le produit' : 'View product'}</Text><ArrowRight size={16} color="#FFFFFF" /></TouchableOpacity></View>
+        <View style={styles.typeCardActions}><TouchableOpacity style={styles.typeCardShare} onPress={() => Share.share({ message: [displayTitle, displayMessage, notification?.deepLink].filter(Boolean).join(' · ') })} accessibilityRole="button"><Share2 size={17} color="#19171D" /></TouchableOpacity><TouchableOpacity style={[styles.typeCardOpen, { backgroundColor: '#426A8A' }]} onPress={() => handlePress('inbox')}><Text style={styles.typeCardOpenText}>{cardLanguage === 'fr' ? 'Voir le produit' : 'View product'}</Text><ArrowRight size={16} color="#FFFFFF" /></TouchableOpacity></View>
       </Animated.View>
     </View>
   );
 
   const appointmentCard = (
     <View style={[styles.typeCard, styles.appointmentCard, !read && styles.typeCardUnread]}>
-      <View style={styles.appointmentMark}><CalendarDays size={22} color="#625AA6" /></View>
+      <View style={styles.appointmentMark}><CalendarDays size={22} color="#6A1FA0" /></View>
       <Animated.View style={[styles.typeCardBody, styles.appointmentBody, { opacity }]}>
-        <View style={styles.typeCardEyebrowRow}><View style={styles.typeCardEyebrow}><CalendarDays size={12} color="#625AA6" /><Text style={[styles.typeCardEyebrowText, { color: '#625AA6' }]}>{language === 'fr' ? 'RÉSERVATION' : 'BOOKING'}</Text></View>{!read ? <View style={styles.unreadDot} /> : null}</View>
+        <View style={styles.typeCardEyebrowRow}><View style={styles.typeCardEyebrow}><CalendarDays size={12} color="#6A1FA0" /><Text style={[styles.typeCardEyebrowText, { color: '#6A1FA0' }]}>{cardLanguage === 'fr' ? 'RÉSERVATION' : 'BOOKING'}</Text></View>{!read ? <View style={styles.unreadDot} /> : null}</View>
         <Text style={styles.typeCardTitle} numberOfLines={2}>{displayTitle}</Text>
         <Text style={styles.typeCardMessage} numberOfLines={3}>{displayMessage}</Text>
-        <TouchableOpacity style={[styles.typeCardOpen, styles.appointmentOpen]} onPress={() => handlePress('inbox')}><Text style={styles.typeCardOpenText}>{language === 'fr' ? 'Voir le rendez-vous' : 'View booking'}</Text><ArrowRight size={16} color="#FFFFFF" /></TouchableOpacity>
+        <TouchableOpacity style={[styles.typeCardOpen, styles.appointmentOpen]} onPress={() => handlePress('inbox')}><Text style={styles.typeCardOpenText}>{cardLanguage === 'fr' ? 'Voir le rendez-vous' : 'View booking'}</Text><ArrowRight size={16} color="#FFFFFF" /></TouchableOpacity>
       </Animated.View>
     </View>
   );
@@ -260,10 +264,10 @@ export default function NotificationCard({ notification, compact = false, onNavi
     <View style={[styles.typeCard, styles.orderCard, !read && styles.typeCardUnread]}>
       <View style={styles.appointmentMark}><ShoppingBag size={22} color="#426A8A" /></View>
       <Animated.View style={[styles.typeCardBody, styles.appointmentBody, { opacity }]}>
-        <View style={styles.typeCardEyebrowRow}><View style={styles.typeCardEyebrow}><ShoppingBag size={12} color="#426A8A" /><Text style={[styles.typeCardEyebrowText, { color: '#426A8A' }]}>{language === 'fr' ? 'COMMANDE' : 'ORDER'}</Text></View>{!read ? <View style={styles.unreadDot} /> : null}</View>
+        <View style={styles.typeCardEyebrowRow}><View style={styles.typeCardEyebrow}><ShoppingBag size={12} color="#426A8A" /><Text style={[styles.typeCardEyebrowText, { color: '#426A8A' }]}>{cardLanguage === 'fr' ? 'COMMANDE' : 'ORDER'}</Text></View>{!read ? <View style={styles.unreadDot} /> : null}</View>
         <Text style={styles.typeCardTitle} numberOfLines={2}>{displayTitle}</Text>
         <Text style={styles.typeCardMessage} numberOfLines={3}>{displayMessage}</Text>
-        <TouchableOpacity style={[styles.typeCardOpen, styles.orderOpen]} onPress={() => handlePress('inbox')}><Text style={styles.typeCardOpenText}>{language === 'fr' ? 'Voir la commande' : 'View order'}</Text><ArrowRight size={16} color="#FFFFFF" /></TouchableOpacity>
+        <TouchableOpacity style={[styles.typeCardOpen, styles.orderOpen]} onPress={() => handlePress('inbox')}><Text style={styles.typeCardOpenText}>{cardLanguage === 'fr' ? 'Voir la commande' : 'View order'}</Text><ArrowRight size={16} color="#FFFFFF" /></TouchableOpacity>
       </Animated.View>
     </View>
   );
@@ -282,7 +286,7 @@ export default function NotificationCard({ notification, compact = false, onNavi
             ? orderCard
             : standardCard;
   if (compact) return card;
-  if (compact) return <>{card}<FullScreenPhoto visible={photoViewerVisible} uri={mediaUri} isFrench={language === 'fr'} onClose={() => setPhotoViewerVisible(false)} /></>;
+  if (compact) return <>{card}<FullScreenPhoto visible={photoViewerVisible} uri={mediaUri} isFrench={cardLanguage === 'fr'} onClose={() => setPhotoViewerVisible(false)} /></>;
 
   return (
     <>
@@ -292,15 +296,15 @@ export default function NotificationCard({ notification, compact = false, onNavi
         overshootLeft={false}
         overshootRight={false}
         renderLeftActions={(progress) => (
-          <TouchableOpacity style={styles.archiveButton} onPress={() => { swipeableRef.current?.close(); dismissNotification(notificationId); }} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Archiver' : 'Archive'}>
+          <TouchableOpacity style={styles.archiveButton} onPress={() => { swipeableRef.current?.close(); dismissNotification(notificationId); }} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={cardLanguage === 'fr' ? 'Archiver' : 'Archive'}>
             <Animated.View style={[styles.archiveIconWrap, { opacity: progress }]}><Archive size={18} color="#AD4932" /></Animated.View>
-            <Animated.Text style={[styles.archiveText, { opacity: progress }]}>{language === 'fr' ? 'Archiver' : 'Archive'}</Animated.Text>
+            <Animated.Text style={[styles.archiveText, { opacity: progress }]}>{cardLanguage === 'fr' ? 'Archiver' : 'Archive'}</Animated.Text>
           </TouchableOpacity>
         )}
         renderRightActions={(progress) => (
-          <TouchableOpacity style={styles.markAsReadButton} onPress={() => { swipeableRef.current?.close(); markAsRead(notificationId); }} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={language === 'fr' ? 'Marquer comme lu' : 'Mark as read'}>
-            <Animated.View style={[styles.markAsReadIconWrap, { opacity: progress }]}><Check size={18} color="#176B55" /></Animated.View>
-            <Animated.Text style={[styles.markAsReadText, { opacity: progress }]}>{language === 'fr' ? 'Marquer comme lu' : 'Mark as read'}</Animated.Text>
+          <TouchableOpacity style={styles.markAsReadButton} onPress={() => { swipeableRef.current?.close(); markAsRead(notificationId); }} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={cardLanguage === 'fr' ? 'Marquer comme lu' : 'Mark as read'}>
+            <Animated.View style={[styles.markAsReadIconWrap, { opacity: progress }]}><Check size={18} color="#8B2FC9" /></Animated.View>
+            <Animated.Text style={[styles.markAsReadText, { opacity: progress }]}>{cardLanguage === 'fr' ? 'Marquer comme lu' : 'Mark as read'}</Animated.Text>
           </TouchableOpacity>
         )}
         onSwipeableOpen={() => { }}
@@ -309,7 +313,7 @@ export default function NotificationCard({ notification, compact = false, onNavi
       >
         {card}
       </Swipeable>
-      <FullScreenPhoto visible={photoViewerVisible} uri={mediaUri} isFrench={language === 'fr'} onClose={() => setPhotoViewerVisible(false)} />
+      <FullScreenPhoto visible={photoViewerVisible} uri={mediaUri} isFrench={cardLanguage === 'fr'} onClose={() => setPhotoViewerVisible(false)} />
     </>
   );
 }
@@ -326,7 +330,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E1E9E5',
+    borderColor: '#EBDFF7',
     flexDirection: 'row',
     alignItems: 'flex-start',
     padding: 14,
@@ -334,8 +338,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   standardUnread: {
-    backgroundColor: '#F4FAF7',
-    borderColor: '#A8D1BF',
+    backgroundColor: '#FAF5FE',
+    borderColor: '#D9C0F0',
   },
   announcementCard: {
     overflow: 'hidden',
@@ -348,8 +352,8 @@ const styles = StyleSheet.create({
   },
   announcementUnread: { borderColor: '#8FC5AE', backgroundColor: '#F7FBF9' },
   announcementEyebrow: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  announcementEyebrowText: { color: '#176B55', fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
-  announcementTitle: { color: '#202823', fontSize: 16, lineHeight: 21, fontWeight: '800', marginTop: 7 },
+  announcementEyebrowText: { color: '#8B2FC9', fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
+  announcementTitle: { color: '#19171D', fontSize: 16, lineHeight: 21, fontWeight: '800', marginTop: 7 },
   announcementMessage: { color: '#4F5D56', fontSize: 13, lineHeight: 19, marginTop: 5 },
   announcementMedia: { width: '100%', aspectRatio: 1.25, marginTop: 10, borderRadius: 8, backgroundColor: '#F1F4F2' },
     announcementMediaTap: { width: '100%', aspectRatio: 1.25, marginTop: 10, overflow: 'hidden', borderRadius: 8, backgroundColor: '#F1F4F2' },
@@ -401,13 +405,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 20,
     fontWeight: '700',
-    color: '#202D27',
+    color: '#19171D',
     marginBottom: 3,
   },
   message: {
     fontSize: 13,
     lineHeight: 19,
-    color: '#596860',
+    color: '#68636F',
   },
   footer: {
     flexDirection: 'row',
@@ -419,7 +423,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     fontSize: 12,
     lineHeight: 16,
-    color: '#69766F',
+    color: '#68636F',
   },
   time: {
     fontSize: 12,
@@ -436,13 +440,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E1E9E5',
+    borderColor: '#EBDFF7',
     marginBottom: 10,
     overflow: 'hidden',
   },
   eventCardUnread: {
     backgroundColor: '#F9FCFA',
-    borderColor: '#A8D1BF',
+    borderColor: '#D9C0F0',
   },
   eventHero: {
     width: '100%',
@@ -488,7 +492,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 20,
     fontWeight: '700',
-    color: '#202D27',
+    color: '#19171D',
     flex: 1,
   },
   eventDate: {
@@ -498,7 +502,7 @@ const styles = StyleSheet.create({
   eventDateText: {
     fontSize: 12,
     lineHeight: 16,
-    color: '#69766F',
+    color: '#68636F',
     marginLeft: 4,
   },
   eventMetaRow: {
@@ -516,12 +520,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     fontSize: 13,
     lineHeight: 19,
-    color: '#596860',
+    color: '#68636F',
   },
   eventDescription: {
     fontSize: 13,
     lineHeight: 19,
-    color: '#596860',
+    color: '#68636F',
     marginBottom: 12,
   },
   eventActions: {
@@ -600,7 +604,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   discountBadge: {
-    backgroundColor: '#D65A32',
+    backgroundColor: '#F47732',
     borderRadius: 12,
     paddingVertical: 4,
     paddingHorizontal: 8,
@@ -690,13 +694,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E1E9E5',
+    borderColor: '#EBDFF7',
     marginBottom: 10,
     overflow: 'hidden',
   },
   typeCardUnread: {
-    backgroundColor: '#F4FAF7',
-    borderColor: '#A8D1BF',
+    backgroundColor: '#FAF5FE',
+    borderColor: '#D9C0F0',
   },
   typeCardImageWrap: {
     width: 64,
@@ -741,13 +745,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 20,
     fontWeight: '700',
-    color: '#202D27',
+    color: '#19171D',
     marginBottom: 4,
   },
   typeCardMessage: {
     fontSize: 13,
     lineHeight: 19,
-    color: '#596860',
+    color: '#68636F',
     marginBottom: 10,
   },
   typeCardActions: {
@@ -844,7 +848,7 @@ const styles = StyleSheet.create({
   },
   markAsReadButton: {
     width: 96,
-    backgroundColor: '#176B55',
+    backgroundColor: '#8B2FC9',
     borderRadius: 8,
     marginLeft: 8,
     marginBottom: 10,

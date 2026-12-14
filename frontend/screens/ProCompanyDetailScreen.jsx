@@ -36,6 +36,7 @@ import { getRestaurantMenuImageSuggestions } from "../utils/restaurantMenuMedia"
 import { TAG_ICONS } from "../components/menu/theme";
 import { AlertCircle, CalendarDays, CheckCircle2, ImagePlus, Mail, MapPin, Pencil, Phone, Plus, Scissors, Search, Trash2, X } from 'lucide-react-native';
 import { getBusinessContactErrors } from '../utils/businessContact';
+import { getVehicleRentalDisplayName } from '../utils/vehicleRentalPresentation';
 import BusinessHoursEditor from '../components/BusinessHoursEditor';
 import BusinessServiceAreaEditor from '../components/BusinessServiceAreaEditor';
 import AuthPromptModal from '../components/AuthPromptModal';
@@ -54,7 +55,7 @@ import { LayoutAnimation, UIManager } from "react-native";
 import { Animated } from "react-native";
 import { BlurView } from "expo-blur";
 import { WebView } from "react-native-webview";
-import { ChevronLeft, Grid2X2, LayoutDashboard, MoreHorizontal, Tags, Utensils } from 'lucide-react-native';
+import { Grid2X2, LayoutDashboard, Tags, Utensils } from 'lucide-react-native';
 
 
 if (Platform.OS === "android") {
@@ -353,6 +354,8 @@ const uploadMedia = async (companyId, localUri, { mediaKind = 'image' } = {}) =>
 };
 
 // ─── image picker ─────────────────────────────────────────────────────────────
+const MAX_SERVICE_IMAGES = 10;
+
 const pickImage = async (tr) => {
   const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (status === "denied") {
@@ -648,6 +651,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const [menuProductsLoading, setMenuProductsLoading] = useState(false);
   const [menuProductsError, setMenuProductsError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [carouselIndex, setCarouselIndex] = useState(0);
   const [activeTab, setActiveTab] = useState("services");
   const [uploading, setUploading] = useState(false);
@@ -694,7 +699,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const [svcName, setSvcName] = useState("");
   const [svcPrice, setSvcPrice] = useState("");
   const [svcCategoryId, setSvcCategoryId] = useState(DEFAULT_BEAUTY_SERVICE_CATEGORIES[0].id);
-  const [svcImage, setSvcImage] = useState("");
+  const [svcImages, setSvcImages] = useState([]);
   const [svcImageSource, setSvcImageSource] = useState('');
   const [svcVideo, setSvcVideo] = useState("");
   const [svcDescription, setSvcDescription] = useState("");
@@ -704,6 +709,10 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const [svcFuelType, setSvcFuelType] = useState('');
   const [svcSeats, setSvcSeats] = useState('');
   const [svcLuggage, setSvcLuggage] = useState('');
+  const [svcPriceUnit, setSvcPriceUnit] = useState('day');
+  const [svcTrunkCapacity, setSvcTrunkCapacity] = useState('');
+  const [svcEngine, setSvcEngine] = useState('');
+  const [svcFuelEconomy, setSvcFuelEconomy] = useState('');
   const [svcFeatures, setSvcFeatures] = useState('');
   const [saving, setSaving] = useState(false);
   const [validatingProfile, setValidatingProfile] = useState(false);
@@ -907,6 +916,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
     }
 
     let isMounted = true;
+    setLoadFailed(false);
+    setLoading(true);
 
     (async () => {
       let cachedData = null;
@@ -928,8 +939,10 @@ export default function CompanyDetailScreen({ route, navigation }) {
           saveLocal(companyId, currentUserId, dataWithUser);
         }
       } catch (e) {
+        // Keep the screen usable: show a message with Retry, no blocking alert.
         if (!cachedData && isMounted) {
-          Alert.alert(tr('error', 'Erreur'), tr('myCompanyLoadError', 'Impossible de charger les donnees.'));
+          console.warn('load company failed:', e?.message || e);
+          setLoadFailed(true);
         }
       } finally {
         if (isMounted) setLoading(false);
@@ -939,7 +952,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
     return () => {
       isMounted = false;
     };
-  }, [companyId, currentUserId]);
+  }, [companyId, currentUserId, reloadKey]);
 
   // ── get user location and calculate distance ───────────────────────────────────
   useEffect(() => {
@@ -1670,7 +1683,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setSvcName("");
     setSvcPrice("");
     setSvcCategoryId(serviceCategories[0]?.id || '');
-    setSvcImage("");
+    setSvcImages([]);
     setSvcImageSource('');
     setSvcVideo("");
     setSvcDescription("");
@@ -1680,6 +1693,10 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setSvcFuelType('');
     setSvcSeats('');
     setSvcLuggage('');
+    setSvcPriceUnit('day');
+    setSvcTrunkCapacity('');
+    setSvcEngine('');
+    setSvcFuelEconomy('');
     setSvcFeatures('');
     setModalVisible(true);
   };
@@ -1691,7 +1708,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setSvcName(svc.name);
     setSvcPrice(String(svc.price));
     setSvcCategoryId(svc.categoryId || serviceCategories.find((category) => category.fr === svc.category || category.en === svc.category)?.id || '');
-    setSvcImage(svc.image || "");
+    setSvcImages([...new Set([...(Array.isArray(svc.images) ? svc.images : []), svc.image].map((value) => String(value || '').trim()).filter(Boolean))].slice(0, MAX_SERVICE_IMAGES));
     setSvcImageSource(svc.imageSource || '');
     setSvcVideo(svc.video || "");
     setSvcDescription(svc.description || "");
@@ -1701,17 +1718,58 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setSvcFuelType(svc.fuelType || '');
     setSvcSeats(svc.seats == null ? '' : String(svc.seats));
     setSvcLuggage(svc.luggage == null ? '' : String(svc.luggage));
+    setSvcPriceUnit(['day', 'week', 'month'].includes(svc.priceUnit) ? svc.priceUnit : 'day');
+    setSvcTrunkCapacity(svc.trunkCapacity || '');
+    setSvcEngine(svc.engine || '');
+    setSvcFuelEconomy(svc.fuelEconomy || '');
     setSvcFeatures(Array.isArray(svc.features) ? svc.features.join(', ') : '');
     setModalVisible(true);
   };
 
-  const pickServiceImage = async () => {
+  const pickServiceImages = async () => {
     if (!ensureCanEdit()) return;
-    const uri = await pickImage(tr);
-    if (uri) {
-      setSvcImage(uri);
-      setSvcImageSource('owner');
+    if (svcImages.length >= MAX_SERVICE_IMAGES) {
+      Alert.alert(
+        tr('limitReached', 'Limite atteinte'),
+        activeLanguage === 'fr' ? `Vous pouvez ajouter ${MAX_SERVICE_IMAGES} images au maximum.` : `You can add ${MAX_SERVICE_IMAGES} images at most.`,
+      );
+      return;
     }
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status === 'denied') {
+      Alert.alert(tr('permissionRequired', 'Permission requise'), tr('openPhotosSettings', 'Go to Settings -> [App] -> Photos and allow access.'));
+      return;
+    }
+    if (status !== 'granted') return;
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        selectionLimit: MAX_SERVICE_IMAGES - svcImages.length,
+        quality: 0.8,
+        exif: false,
+      });
+      if (result.canceled || !result.assets?.length) return;
+      const uris = result.assets.map((asset) => asset.uri).filter(Boolean);
+      setSvcImages((current) => [...new Set([...current, ...uris])].slice(0, MAX_SERVICE_IMAGES));
+      setSvcImageSource('owner');
+    } catch (err) {
+      console.warn('ImagePicker error:', err);
+      Alert.alert(tr('error', 'Erreur'), tr('openGalleryFailed', "Impossible d'ouvrir la galerie."));
+    }
+  };
+
+  const removeServiceImage = (index) => {
+    setSvcImages((current) => current.filter((_, position) => position !== index));
+  };
+
+  const makeServiceCover = (index) => {
+    setSvcImages((current) => {
+      if (index <= 0 || index >= current.length) return current;
+      const next = [...current];
+      const [picked] = next.splice(index, 1);
+      return [picked, ...next];
+    });
   };
 
   const pickServiceVideo = async () => {
@@ -1746,16 +1804,22 @@ export default function CompanyDetailScreen({ route, navigation }) {
       fuelType: svcFuelType.trim(),
       seats: svcSeats.trim() ? Number(svcSeats) : null,
       luggage: svcLuggage.trim() ? Number(svcLuggage) : null,
+      priceUnit: svcPriceUnit,
+      trunkCapacity: svcTrunkCapacity.trim(),
+      engine: svcEngine.trim(),
+      fuelEconomy: svcFuelEconomy.trim(),
       features: svcFeatures.split(',').map((feature) => feature.trim()).filter(Boolean),
     } : {};
 
     setSaving(true);
     try {
-      let finalImage = svcImage;
-      let finalVideo = normalizeVideoValue(svcVideo);
-      if (svcImage && isLocalAssetUri(svcImage)) {
-        finalImage = await uploadMedia(companyId, svcImage, { mediaKind: 'image' });
+      const finalImages = [];
+      for (const uri of svcImages) {
+        if (!uri) continue;
+        finalImages.push(isLocalAssetUri(uri) ? await uploadMedia(companyId, uri, { mediaKind: 'image' }) : uri);
       }
+      const finalImage = finalImages[0] || '';
+      let finalVideo = normalizeVideoValue(svcVideo);
 
       if (finalVideo && isLocalAssetUri(finalVideo)) {
         finalVideo = await uploadMedia(companyId, finalVideo, { mediaKind: 'video' });
@@ -1763,9 +1827,10 @@ export default function CompanyDetailScreen({ route, navigation }) {
 
       if (editMode === "add") {
         const data = await createService(companyId, {
-          name: svcName,
+          name: svcName.trim(),
           price: priceValue,
           image: finalImage,
+          images: finalImages,
           imageSource: svcImageSource,
           video: finalVideo,
           description: svcDescription,
@@ -1776,9 +1841,10 @@ export default function CompanyDetailScreen({ route, navigation }) {
         applyUpdate((p) => ({ ...p, services: [...(p.services || []), data] }));
       } else {
         const data = await patchService(companyId, selectedService._id, {
-          name: svcName,
+          name: svcName.trim(),
           price: priceValue,
           image: finalImage,
+          images: finalImages,
           imageSource: svcImageSource,
           video: finalVideo,
           description: svcDescription,
@@ -1833,6 +1899,21 @@ export default function CompanyDetailScreen({ route, navigation }) {
     );
   }
   if (!company) {
+    if (loadFailed) {
+      return (
+        <View style={styles.center}>
+          <Text style={styles.loadErrorTitle}>{activeLanguage === 'fr' ? 'Impossible de charger cette entreprise.' : 'Unable to load this business.'}</Text>
+          <Text style={styles.loadErrorText}>{activeLanguage === 'fr' ? 'Vérifie ta connexion, puis réessaie.' : 'Check your connection, then try again.'}</Text>
+          <TouchableOpacity
+            style={styles.loadErrorButton}
+            onPress={() => { setLoadFailed(false); setReloadKey((value) => value + 1); }}
+            accessibilityRole="button"
+          >
+            <Text style={styles.loadErrorButtonText}>{tr('retry', 'Réessayer')}</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
     return (
       <View style={styles.center}>
         <Text>{tr('companyNotFound', 'Entreprise introuvable')}</Text>
@@ -1853,17 +1934,14 @@ export default function CompanyDetailScreen({ route, navigation }) {
       <StatusBar barStyle="light-content" backgroundColor={categoryVisual.accent} />
 
       {/* HEADER */}
-      <SafeAreaView style={[styles.header, isBeautyBusiness && styles.beautyHeaderOverlay, { backgroundColor: categoryVisual.accent }]} edges={["top"]}>
+      <SafeAreaView style={[styles.header, useBeautyStyleExperience && styles.beautyHeaderOverlay, { backgroundColor: categoryVisual.accent }]} edges={["top"]}>
         <View style={styles.headerRow}>
-          <TouchableOpacity
-            style={[styles.iconBtn, isBeautyBusiness && styles.beautyHeaderIconBtn]}
-            onPress={handleBackPress}
-          >
-            {isBeautyBusiness ? <ChevronLeft size={21} color="#FFFFFF" /> : <Text style={styles.iconText}>‹</Text>}
+          <TouchableOpacity style={styles.iconBtn} onPress={handleBackPress}>
+            <Text style={styles.iconText}>‹</Text>
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            {!isBeautyBusiness ? <Text style={styles.headerTitle} numberOfLines={1}>{company?.name}</Text> : null}
-            {canEdit && !isBeautyBusiness && (
+            <Text style={styles.headerTitle} numberOfLines={1}>{company?.name}</Text>
+            {canEdit && (
               <View
                 style={[
                   styles.headerStatusBadge,
@@ -1883,8 +1961,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
               </View>
             )}
           </View>
-          <TouchableOpacity style={[styles.iconBtn, isBeautyBusiness && styles.beautyHeaderIconBtn]} onPress={onShare}>
-            {isBeautyBusiness ? <MoreHorizontal size={19} color="#FFFFFF" /> : <Text style={styles.iconText}>⤴</Text>}
+          <TouchableOpacity style={styles.iconBtn} onPress={onShare}>
+            <Text style={styles.iconText}>⤴</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -3040,43 +3118,71 @@ export default function CompanyDetailScreen({ route, navigation }) {
                 )}
               </View>
 
-              {svcImage ? (
-                <TouchableOpacity
-                  onPress={pickServiceImage}
-                  style={styles.previewWrapper}
-                >
-                  <Image
-                    source={{ uri: imgUrl(svcImage) }}
-                    style={styles.preview}
-                  />
-                  <View style={styles.previewOverlay}>
-                    <Text style={styles.previewOverlayText}>
-                      {serviceModalUi.changeImage} 📷
+              {isVehicleRentalBusiness ? (
+                <View style={styles.servicePreviewCard}>
+                  <Text style={styles.servicePreviewEyebrow}>{activeLanguage === 'fr' ? 'Aperçu client' : 'Client preview'}</Text>
+                  <Text style={styles.servicePreviewName} numberOfLines={2}>
+                    {getVehicleRentalDisplayName({ brand: svcBrand, name: svcName })
+                      || (activeLanguage === 'fr' ? 'Nom du véhicule' : 'Vehicle name')}
+                  </Text>
+                  <View style={styles.servicePreviewRow}>
+                    <Text style={styles.servicePreviewPrice}>
+                      {svcPrice.trim() && !Number.isNaN(parseFloat(svcPrice))
+                        ? `$${parseFloat(svcPrice).toFixed(2)} ${svcPriceUnit === 'week' ? (activeLanguage === 'fr' ? '/ semaine' : '/ week') : svcPriceUnit === 'month' ? (activeLanguage === 'fr' ? '/ mois' : '/ month') : (activeLanguage === 'fr' ? '/ jour' : '/ day')}`
+                        : (activeLanguage === 'fr' ? 'Prix sur demande' : 'Price on request')}
+                    </Text>
+                    <Text style={styles.servicePreviewMeta} numberOfLines={1}>
+                      {[
+                        svcSeats.trim() ? `${svcSeats.trim()} ${activeLanguage === 'fr' ? 'places' : 'seats'}` : '',
+                        svcTransmission.trim(),
+                        svcFuelType.trim(),
+                        svcEngine.trim(),
+                      ].filter(Boolean).join(' · ') || (activeLanguage === 'fr' ? 'Détails à compléter' : 'Details to complete')}
                     </Text>
                   </View>
+                </View>
+              ) : null}
+
+              <Text style={styles.serviceSectionLabel}>{activeLanguage === 'fr' ? 'Photo et vidéo' : 'Photo and video'}</Text>
+              <View style={styles.serviceGallery}>
+                {svcImages.map((uri, index) => (
+                  <View key={`${uri}-${index}`} style={styles.serviceGalleryItem}>
+                    <TouchableOpacity onPress={() => makeServiceCover(index)} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Définir comme couverture' : 'Set as cover'}>
+                      <Image source={{ uri: imgUrl(uri) }} style={styles.serviceGalleryImage} />
+                    </TouchableOpacity>
+                    {index === 0 ? (
+                      <View style={styles.serviceGalleryCover}>
+                        <Text style={styles.serviceGalleryCoverText}>{activeLanguage === 'fr' ? 'Couverture' : 'Cover'}</Text>
+                      </View>
+                    ) : null}
+                    <TouchableOpacity style={styles.serviceGalleryRemove} onPress={() => removeServiceImage(index)} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Retirer la photo' : 'Remove photo'}>
+                      <Text style={styles.serviceGalleryRemoveText}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+                {svcImages.length < MAX_SERVICE_IMAGES ? (
                   <TouchableOpacity
-                    style={styles.removeImgBadge}
-                    onPress={() => setSvcImage("")}
+                    style={[styles.serviceGalleryAdd, !svcImages.length && styles.serviceGalleryAddWide]}
+                    onPress={pickServiceImages}
+                    accessibilityRole="button"
                   >
-                    <Text
-                      style={{
-                        color: "#fff",
-                        fontSize: 11,
-                        fontWeight: "700",
-                      }}
-                    >
-                      ✕
+                    <ImagePlus size={16} color="#7C3AED" />
+                    <Text style={styles.serviceGalleryAddText}>
+                      {svcImages.length
+                        ? (activeLanguage === 'fr' ? 'Ajouter' : 'Add')
+                        : tr('chooseImages', activeLanguage === 'fr' ? 'Choisir des images' : 'Choose images')}
                     </Text>
+                    <Text style={styles.serviceGalleryAddCount}>{svcImages.length}/{MAX_SERVICE_IMAGES}</Text>
                   </TouchableOpacity>
-                </TouchableOpacity>
-              ) : (
-                <TouchableOpacity
-                  style={styles.pickBtn}
-                  onPress={pickServiceImage}
-                >
-                  <Text style={styles.pickBtnText}>📷 {tr('chooseImage', 'Choose an image')}</Text>
-                </TouchableOpacity>
-              )}
+                ) : (
+                  <Text style={styles.serviceGalleryMax}>{MAX_SERVICE_IMAGES}/{MAX_SERVICE_IMAGES}</Text>
+                )}
+              </View>
+              <Text style={styles.serviceGalleryHint}>
+                {activeLanguage === 'fr'
+                  ? 'Touchez une photo pour la mettre en couverture.'
+                  : 'Tap a photo to make it the cover.'}
+              </Text>
 
               {svcVideo ? (
                 <View style={styles.videoPreviewCard}>
@@ -3114,6 +3220,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
                 autoCorrect={false}
               />
 
+              <Text style={styles.serviceSectionLabel}>{activeLanguage === 'fr' ? 'Informations' : 'Information'}</Text>
               <TextInput
                 placeholder={isVehicleRentalBusiness
                   ? (activeLanguage === 'fr' ? 'Nom du véhicule ou de l’offre' : 'Vehicle or rental offer name')
@@ -3138,7 +3245,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
               <TextInput
                 ref={priceRef}
                 placeholder={isVehicleRentalBusiness
-                  ? (activeLanguage === 'fr' ? 'Tarif journalier (ex. 120.00)' : 'Daily rate (e.g. 120.00)')
+                  ? (activeLanguage === 'fr' ? 'Tarif (ex. 120.00)' : 'Rate (e.g. 120.00)')
                   : isTechnologyBusiness
                   ? tr('technologyPricePlaceholder', activeLanguage === 'fr' ? 'Tarif (laisser vide pour un devis)' : 'Price (leave blank for a quote)')
                   : isHealthBusiness
@@ -3155,6 +3262,34 @@ export default function CompanyDetailScreen({ route, navigation }) {
               />
 
               {isVehicleRentalBusiness ? (
+                <View style={styles.priceUnitField}>
+                  <Text style={styles.vehicleDetailsHeading}>{activeLanguage === 'fr' ? 'Prix facturé' : 'Price charged'}</Text>
+                  <View style={styles.serviceCategoryChoices}>
+                    {[
+                      { id: 'day', fr: 'Par jour', en: 'Per day' },
+                      { id: 'week', fr: 'Par semaine', en: 'Per week' },
+                      { id: 'month', fr: 'Par mois', en: 'Per month' },
+                    ].map((unit) => {
+                      const selected = svcPriceUnit === unit.id;
+                      return (
+                        <TouchableOpacity
+                          key={unit.id}
+                          style={[styles.serviceCategoryChip, selected && styles.serviceCategoryChipSelected]}
+                          onPress={() => setSvcPriceUnit(unit.id)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                        >
+                          <Text style={[styles.serviceCategoryChipText, selected && styles.serviceCategoryChipTextSelected]}>
+                            {activeLanguage === 'fr' ? unit.fr : unit.en}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
+              {isVehicleRentalBusiness ? (
                 <View style={styles.vehicleDetailsEditor}>
                   <Text style={styles.vehicleDetailsHeading}>{activeLanguage === 'fr' ? 'Détails du véhicule' : 'Vehicle details'}</Text>
                   <View style={styles.vehicleDetailsRow}>
@@ -3169,6 +3304,11 @@ export default function CompanyDetailScreen({ route, navigation }) {
                     <TextInput placeholder={activeLanguage === 'fr' ? 'Places' : 'Seats'} placeholderTextColor="#8A938D" value={svcSeats} onChangeText={setSvcSeats} keyboardType="number-pad" style={[styles.input, styles.vehicleDetailsInput]} />
                     <TextInput placeholder={activeLanguage === 'fr' ? 'Bagages' : 'Bags'} placeholderTextColor="#8A938D" value={svcLuggage} onChangeText={setSvcLuggage} keyboardType="number-pad" style={[styles.input, styles.vehicleDetailsInput]} />
                   </View>
+                  <View style={styles.vehicleDetailsRow}>
+                    <TextInput placeholder={activeLanguage === 'fr' ? 'Moteur (ex. 2.0L)' : 'Engine (e.g. 2.0L)'} placeholderTextColor="#8A938D" value={svcEngine} onChangeText={setSvcEngine} style={[styles.input, styles.vehicleDetailsInput]} />
+                    <TextInput placeholder={activeLanguage === 'fr' ? 'Coffre (ex. 473L)' : 'Trunk capacity (e.g. 473L)'} placeholderTextColor="#8A938D" value={svcTrunkCapacity} onChangeText={setSvcTrunkCapacity} style={[styles.input, styles.vehicleDetailsInput]} />
+                  </View>
+                  <TextInput placeholder={activeLanguage === 'fr' ? 'Consommation (ex. 32 MPG combiné)' : 'Fuel economy (e.g. 32 MPG combined)'} placeholderTextColor="#8A938D" value={svcFuelEconomy} onChangeText={setSvcFuelEconomy} style={styles.input} />
                   <TextInput placeholder={activeLanguage === 'fr' ? 'Équipements (séparés par des virgules)' : 'Features (comma separated)'} placeholderTextColor="#8A938D" value={svcFeatures} onChangeText={setSvcFeatures} style={styles.input} />
                 </View>
               ) : null}
@@ -3262,7 +3402,11 @@ export default function CompanyDetailScreen({ route, navigation }) {
 // ─── styles ───────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#F6F6F9" },
-  center: { flex: 1, justifyContent: "center", alignItems: "center" },
+  center: { flex: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: 24 },
+  loadErrorTitle: { color: "#19171D", fontSize: 16, fontWeight: "700", textAlign: "center" },
+  loadErrorText: { color: "#68636F", fontSize: 13, lineHeight: 19, textAlign: "center", marginTop: 6 },
+  loadErrorButton: { marginTop: 14, minHeight: 44, paddingHorizontal: 22, borderRadius: 10, backgroundColor: PURPLE, alignItems: "center", justifyContent: "center" },
+  loadErrorButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
 
   uploadOverlay: {
     position: "absolute",
@@ -3292,7 +3436,8 @@ const styles = StyleSheet.create({
       android: { elevation: 8 },
     }),
   },
-  beautyHeaderOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30, paddingBottom: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, shadowOpacity: 0, elevation: 0 },
+  // paddingBottom here used to be 0, so no padding showed under the buttons.
+  beautyHeaderOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30, paddingBottom: 16, shadowOpacity: 0, elevation: 0 },
   beautyHeaderIconBtn: { backgroundColor: 'rgba(0,0,0,0.3)', borderRadius: 20 },
   headerRow: {
     flexDirection: "row",
@@ -3519,7 +3664,7 @@ const styles = StyleSheet.create({
   },
   setupPrimaryBtn: {
     marginTop: 18,
-    backgroundColor: '#111827',
+    backgroundColor: '#19151D',
     borderRadius: 18,
     paddingVertical: 15,
     alignItems: 'center',
@@ -4282,7 +4427,28 @@ const styles = StyleSheet.create({
   serviceCategoryChipText: { color: '#6B7280', fontSize: 12, fontWeight: '700' },
   serviceCategoryChipTextSelected: { color: '#D95F20' },
   vehicleDetailsEditor: { marginBottom: 8, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#F8F9FA' },
+  priceUnitField: { marginBottom: 8, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#FFFFFF' },
   vehicleDetailsHeading: { color: '#202823', fontSize: 12, fontWeight: '800', marginBottom: 9 },
+  servicePreviewCard: { padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#EADFD4', backgroundColor: '#FDF8F3', marginBottom: 12 },
+  servicePreviewEyebrow: { color: '#9A6B3F', fontSize: 10, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase' },
+  servicePreviewName: { color: '#202823', fontSize: 15, fontWeight: '800', marginTop: 4 },
+  servicePreviewRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 6 },
+  servicePreviewPrice: { color: '#B4472B', fontSize: 13, fontWeight: '800' },
+  servicePreviewMeta: { flexShrink: 1, color: '#6A766F', fontSize: 11, fontWeight: '600', textAlign: 'right' },
+  serviceSectionLabel: { color: '#6A766F', fontSize: 10, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', marginTop: 8, marginBottom: 6 },
+  serviceGallery: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 6 },
+  serviceGalleryItem: { width: 86, height: 68, borderRadius: 10, overflow: 'hidden', backgroundColor: '#F1ECE7' },
+  serviceGalleryImage: { width: '100%', height: '100%' },
+  serviceGalleryCover: { position: 'absolute', left: 4, bottom: 4, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 4, backgroundColor: 'rgba(17,21,19,0.72)' },
+  serviceGalleryCoverText: { color: '#FFFFFF', fontSize: 8, fontWeight: '800', letterSpacing: 0.3 },
+  serviceGalleryRemove: { position: 'absolute', top: 4, right: 4, width: 20, height: 20, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: 'rgba(17,21,19,0.72)' },
+  serviceGalleryRemoveText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+  serviceGalleryAdd: { width: 86, height: 68, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: '#B493F2', backgroundColor: '#F8F3FF' },
+  serviceGalleryAddWide: { width: '100%', height: 56, flexDirection: 'row', gap: 8 },
+  serviceGalleryAddText: { color: '#6D28D9', fontSize: 11, fontWeight: '800', textAlign: 'center' },
+  serviceGalleryAddCount: { color: '#8E7AAE', fontSize: 9, fontWeight: '700' },
+  serviceGalleryMax: { alignSelf: 'center', color: '#8E7AAE', fontSize: 10, fontWeight: '700' },
+  serviceGalleryHint: { color: '#8A938D', fontSize: 10, fontWeight: '600', marginBottom: 10 },
   vehicleDetailsRow: { flexDirection: 'row', gap: 8 },
   vehicleDetailsInput: { flex: 1, minWidth: 0 },
 

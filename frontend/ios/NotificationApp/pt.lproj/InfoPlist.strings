@@ -1,6 +1,6 @@
 "NSCameraUsageDescription" = "Permite o acesso a camera para tirar fotos.";
 "NSMicrophoneUsageDescription" = "Permite o acesso ao microfone para chamadas de audio e video.";
 "NSLocationWhenInUseUsageDescription" = "Permite o acesso a sua localizacao para mostrar empresas proximas.";
-"NSLocationAlwaysAndWhenInUseUsageDescription" = "Permite o acesso a sua localizacao para mostrar empresas proximas.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Permita que o GoOn use sua localização em segundo plano para avisar quando você estiver perto de estabelecimentos que segue ou visitou.";
 "NSPhotoLibraryAddUsageDescription" = "Permite salvar fotos na sua galeria.";
 "NSPhotoLibraryUsageDescription" = "Permite o acesso a sua galeria para adicionar fotos aos seus servicos.";

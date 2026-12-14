@@ -1,6 +1,7 @@
 // components/CustomTabBar.js
 import React from "react";
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from "react-native";
+import { Building2, CalendarDays, House, Info, MessageCircle } from 'lucide-react-native';
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNotifications } from "../../context/NotificationContext";
 import { useLanguage } from "../../context/LanguageContext";
@@ -9,11 +10,20 @@ import { useUser } from "../../context/UserContext";
 const PURPLE = "#7C3AED";
 
 const TAB_CONFIG = {
-  CompanyHome: { icon: "🏠", label: "Home"     },
-  Home:     { icon: "🏠", label: "Home"     },
-  Booking:  { icon: "📅", label: "Booking"  },
-  Messages: { icon: "💬", label: "Messages" },
-  About:    { icon: "👤", label: "About"    },
+  CompanyHome: { label: "Company" },
+  Home:     { label: "Home"     },
+  Booking:  { label: "Booking"  },
+  Messages: { label: "Messages" },
+  About:    { label: "About"    },
+};
+
+// Same line icons as the Pro tab bar, so both modes look the same.
+const TAB_ICONS = {
+  CompanyHome: Building2,
+  Home: House,
+  Booking: CalendarDays,
+  Messages: MessageCircle,
+  About: Info,
 };
 
 export default function CustomTabBar({
@@ -58,7 +68,8 @@ export default function CustomTabBar({
       <View style={styles.bar}>
         {state.routes.map((route, index) => {
           const isFocused = state.index === index;
-          const baseCfg = TAB_CONFIG[route.name] || { icon: "●", label: route.name };
+          const baseCfg = TAB_CONFIG[route.name] || { label: route.name };
+          const TabIcon = TAB_ICONS[route.name] || House;
           const cfg = {
             ...baseCfg,
             label:
@@ -137,7 +148,7 @@ export default function CustomTabBar({
                   <Text style={styles.badgeText}>{bookingUnreadCount > 9 ? "9+" : bookingUnreadCount}</Text>
                 </View>
               ) : null}
-              <Text style={styles.activeIcon}>{cfg.icon}</Text>
+              <TabIcon size={18} color="#FFFFFF" strokeWidth={2.2} />
               <Text style={styles.activeLabel}>{cfg.label}</Text>
             </TouchableOpacity>
           ) : (
@@ -160,7 +171,7 @@ export default function CustomTabBar({
                   <Text style={styles.badgeText}>{bookingUnreadCount > 9 ? "9+" : bookingUnreadCount}</Text>
                 </View>
               ) : null}
-              <Text style={styles.inactiveIcon}>{cfg.icon}</Text>
+              <TabIcon size={22} color="rgba(255,255,255,0.62)" strokeWidth={2} />
             </TouchableOpacity>
           );
         })}

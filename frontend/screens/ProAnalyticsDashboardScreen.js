@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   FlatList,
   RefreshControl,
   ScrollView,
@@ -220,6 +221,7 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
   const [proposalDescription, setProposalDescription] = useState('');
   const [proposalBusyId, setProposalBusyId] = useState('');
   const [proposalError, setProposalError] = useState('');
+  const [dashboardTab, setDashboardTab] = useState('overview');
 
   const selectedCompany = useMemo(
     () => companies.find((c) => String(c._id) === String(selectedCompanyId)) || null,
@@ -721,6 +723,25 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
           </View>
         )}
 
+        <View style={styles.dashboardTabs}>
+          <TouchableOpacity
+            style={[styles.dashboardTab, dashboardTab === 'overview' && [styles.dashboardTabActive, { borderColor: businessAccent, backgroundColor: businessAccentSoft }] ]}
+            onPress={() => setDashboardTab('overview')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: dashboardTab === 'overview' }}
+          >
+            <Text style={[styles.dashboardTabText, dashboardTab === 'overview' && { color: businessAccent }]}>{isFrench ? 'Aperçu' : 'Overview'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.dashboardTab, dashboardTab === 'assistant' && [styles.dashboardTabActive, { borderColor: businessAccent, backgroundColor: businessAccentSoft }] ]}
+            onPress={() => setDashboardTab('assistant')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: dashboardTab === 'assistant' }}
+          >
+            <Text style={[styles.dashboardTabText, dashboardTab === 'assistant' && { color: businessAccent }]}>{isFrench ? 'Assistant & actions' : 'Assistant & actions'}</Text>
+          </TouchableOpacity>
+        </View>
+
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
         {!summary ? (
@@ -738,7 +759,7 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
               ))}
             </View>
 
-            {eventAnalytics ? (
+            {dashboardTab === 'overview' && eventAnalytics ? (
               <View style={styles.card}>
                 <Text style={styles.sectionTitle}>{isFrench ? 'Activité GoOn · 90 jours' : 'GoOn activity · 90 days'}</Text>
                 <View style={styles.rowBetween}>
@@ -754,7 +775,7 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
               </View>
             ) : null}
 
-            {Array.isArray(productAnalytics?.data) && productAnalytics.data.length ? (
+            {dashboardTab === 'overview' && Array.isArray(productAnalytics?.data) && productAnalytics.data.length ? (
               <View style={styles.card}>
                 <Text style={styles.sectionTitle}>{isFrench ? 'Produits · vues et ventes' : 'Products · views and sales'}</Text>
                 {productAnalytics.data.slice(0, 8).map((item) => (
@@ -769,7 +790,7 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
               </View>
             ) : null}
 
-            {Array.isArray(serviceAnalytics?.data) && serviceAnalytics.data.length ? (
+            {dashboardTab === 'overview' && Array.isArray(serviceAnalytics?.data) && serviceAnalytics.data.length ? (
               <View style={styles.card}>
                 <Text style={styles.sectionTitle}>{isFrench ? 'Services · consultations' : 'Services · views'}</Text>
                 {serviceAnalytics.data.slice(0, 8).map((item) => (
@@ -781,7 +802,7 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
               </View>
             ) : null}
 
-            {notificationAnalytics?.totals ? (
+            {dashboardTab === 'overview' && notificationAnalytics?.totals ? (
               <View style={styles.card}>
                 <Text style={styles.sectionTitle}>{isFrench ? 'Notifications · 30 jours' : 'Notifications · 30 days'}</Text>
                 <View style={styles.rowBetween}>
@@ -823,6 +844,7 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
               </View>
             ) : null}
 
+            {dashboardTab === 'assistant' ? (
             <View style={styles.insightsCard}>
               {businessInsights.length > 0 ? (
                 <>
@@ -988,57 +1010,9 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
                   </View>
                 </View>
             </View>
+            ) : null}
 
-            <View style={styles.card}>
-              <Text style={styles.sectionTitle}>{t('analyticsAppointmentsPerformance')}</Text>
-              <View style={styles.rowBetween}>
-                <Text style={styles.metricLabel}>{t('pending')}</Text>
-                <Text style={styles.metricValue}>{summary.pending}</Text>
-              </View>
-              <View style={styles.rowBetween}>
-                <Text style={styles.metricLabel}>{t('accepted')}</Text>
-                <Text style={styles.metricValue}>{summary.accepted}</Text>
-              </View>
-              <View style={styles.rowBetween}>
-                <Text style={styles.metricLabel}>{t('completed')}</Text>
-                <Text style={styles.metricValue}>{summary.completed}</Text>
-              </View>
-              <View style={styles.rowBetween}>
-                <Text style={styles.metricLabel}>{t('rejected')}</Text>
-                <Text style={styles.metricValue}>{summary.rejected}</Text>
-              </View>
-              <View style={styles.rowBetween}>
-                <Text style={styles.metricLabel}>{t('cancelled')}</Text>
-                <Text style={styles.metricValue}>{summary.cancelled}</Text>
-              </View>
-
-              {statusBreakdown.length ? (
-                <View style={styles.statusChartWrap}>
-                  {statusBreakdown.map((item) => (
-                    <View key={item.key} style={styles.statusRow}>
-                      <View style={styles.statusRowHead}>
-                        <View style={[styles.statusDot, { backgroundColor: item.color }]} />
-                        <Text style={styles.statusLabel}>{item.label}</Text>
-                      </View>
-                      <Text style={styles.statusMeta}>{item.value} ({item.pct.toFixed(0)}%)</Text>
-                      <View style={styles.statusTrack}>
-                        <View
-                          style={[
-                            styles.statusFill,
-                            {
-                              width: `${Math.max(item.pct, 3)}%`,
-                              backgroundColor: item.color,
-                            },
-                          ]}
-                        />
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.card}>
+            {dashboardTab === 'overview' ? <View style={styles.card}>
               <Text style={styles.sectionTitle}>{t('analyticsTrend')}</Text>
               {trendChart ? (
                 <View style={styles.curveChartCard}>
@@ -1059,73 +1033,16 @@ export default function AnalyticsDashboardScreen({ companyId: fixedCompanyId = '
                         key={`dot-${point.key}`}
                         cx={point.x}
                         cy={point.y}
-                        r={3.5}
-                        fill="#FFFFFF"
-                        stroke={businessAccent}
-                        strokeWidth={2}
+                        r={3}
+                        fill={businessAccent}
+                        stroke="white"
+                        strokeWidth={1.5}
                       />
-                    ))}
-
-                    {trendChart.points.map((point) => (
-                      <SvgText
-                        key={`label-${point.key}`}
-                        x={point.x}
-                        y={trendChart.height - 10}
-                        fontSize="11"
-                        fill="#64748B"
-                        textAnchor="middle"
-                      >
-                        {point.label}
-                      </SvgText>
-                    ))}
-
-                    {trendChart.points.map((point) => (
-                      <SvgText
-                        key={`value-${point.key}`}
-                        x={point.x}
-                        y={point.y - 8}
-                        fontSize="10"
-                        fill="#334155"
-                        fontWeight="700"
-                        textAnchor="middle"
-                      >
-                        {point.value}
-                      </SvgText>
                     ))}
                   </Svg>
                 </View>
-              ) : (
-                <Text style={styles.emptyText}>{t('analyticsNoData')}</Text>
-              )}
-            </View>
-
-            {engagement ? (
-              <View style={styles.card}>
-                <Text style={styles.sectionTitle}>{t('analyticsEngagementReport')}</Text>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.metricLabel}>{t('analyticsClientFeedback')}</Text>
-                  <Text style={styles.metricValue}>{engagement.totalFeedback}</Text>
-                </View>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.metricLabel}>{t('analyticsAverageRating')}</Text>
-                  <Text style={styles.metricValue}>
-                    {engagement.averageRating !== null ? `${engagement.averageRating}/5` : '--'}
-                  </Text>
-                </View>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.metricLabel}>{t('analyticsPositivity')}</Text>
-                  <Text style={styles.metricValue}>{engagement.positivity.toFixed(1)}%</Text>
-                </View>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.metricLabel}>{t('analyticsLikes')}</Text>
-                  <Text style={styles.metricValue}>{engagement.likes}</Text>
-                </View>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.metricLabel}>{t('analyticsDislikes')}</Text>
-                  <Text style={styles.metricValue}>{engagement.dislikes}</Text>
-                </View>
-              </View>
-            ) : null}
+              ) : null}
+            </View> : null}
           </>
         )}
       </ScrollView>
@@ -1139,9 +1056,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bg,
   },
   content: {
-    padding: 16,
-    paddingBottom: 28,
-    gap: 12,
+    paddingBottom: 32,
   },
   loadingWrap: {
     flex: 1,
@@ -1151,220 +1066,507 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     marginTop: 8,
-    color: COLORS.muted,
+    color: COLORS.body,
+    fontSize: 16,
+    fontWeight: '500',
   },
   headerRow: {
+    padding: 16,
+    paddingTop: 24,
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 4,
+    justifyContent: 'space-between',
   },
   title: {
     color: COLORS.title,
-    fontSize: 24,
-    fontWeight: '800',
+    fontSize: 22,
+    fontWeight: '700',
+    marginBottom: 4,
   },
   subtitle: {
-    marginTop: 4,
     color: COLORS.muted,
-    fontSize: 13,
+    fontSize: 14,
+    fontWeight: '400',
   },
   companyName: {
-    marginTop: 8,
-    color: COLORS.accent,
-    fontSize: 13,
-    fontWeight: '700',
+    color: COLORS.title,
+    fontSize: 18,
+    fontWeight: '600',
+    marginTop: 4,
   },
   refreshBtn: {
-    backgroundColor: COLORS.accentSoft,
-    paddingHorizontal: 12,
+    borderRadius: 16,
     paddingVertical: 8,
-    borderRadius: 10,
+    paddingHorizontal: 12,
+    alignSelf: 'flex-start',
   },
   refreshText: {
-    color: COLORS.accent,
-    fontWeight: '700',
-    fontSize: 12,
+    fontSize: 14,
+    fontWeight: '500',
   },
-  errorText: {
-    color: COLORS.danger,
+  card: {
+    backgroundColor: COLORS.card,
+    borderRadius: 12,
+    padding: 16,
+    margin: 16,
+    marginBottom: 0,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 3,
+      },
+    }),
+  },
+  sectionTitle: {
+    color: COLORS.title,
+    fontSize: 18,
     fontWeight: '600',
-  },
-  emptyText: {
-    color: COLORS.muted,
-    textAlign: 'center',
+    marginBottom: 12,
   },
   companyList: {
-    paddingTop: 4,
-    paddingBottom: 2,
-    gap: 8,
+    paddingVertical: 8,
+    paddingLeft: 16,
+    paddingRight: 8,
   },
   companyChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
+    backgroundColor: 'transparent',
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: COLORS.border,
-    backgroundColor: '#F8FAFC',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     marginRight: 8,
-  },
-  companyChipActive: {
-    backgroundColor: COLORS.accentSoft,
-    borderColor: '#93C5FD',
   },
   companyChipText: {
     color: COLORS.body,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '500',
   },
-  companyChipTextActive: {
-    color: COLORS.accent,
+  dashboardTabs: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderColor: COLORS.border,
+    marginHorizontal: 16,
+    marginBottom: 16,
+  },
+  dashboardTab: {
+    flex: 1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dashboardTabActive: {
+    borderBottomWidth: 2,
+    borderColor: COLORS.accent,
+  },
+  dashboardTabText: {
+    color: COLORS.body,
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  errorText: {
+    color: COLORS.danger,
+    fontSize: 14,
+    fontWeight: '500',
+    margin: 16,
+    marginTop: 0,
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    marginHorizontal: -6,
+    justifyContent: 'space-between',
+    marginBottom: 16,
   },
   kpiCard: {
-    width: '50%',
-    paddingHorizontal: 6,
-    marginBottom: 10,
-  },
-  card: {
     backgroundColor: COLORS.card,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
+    borderRadius: 12,
+    padding: 16,
+    margin: 8,
+    flex: 1,
+    minWidth: 160,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 3,
+      },
+    }),
   },
-  insightsCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#C9DDED',
-    padding: 14,
-  },
-  insightsHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  insightsIcon: { width: 34, height: 34, borderRadius: 9, backgroundColor: '#E8F3F6', alignItems: 'center', justifyContent: 'center' },
-  insightsHeading: { flex: 1 },
-  insightsTitle: { color: COLORS.title, fontSize: 15, fontWeight: '800' },
-  insightsSubtitle: { color: COLORS.muted, fontSize: 11, marginTop: 2 },
-  insightRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 11, borderTopWidth: 1, borderTopColor: '#EEF2F6' },
-  insightDot: { width: 8, height: 8, borderRadius: 4, alignSelf: 'flex-start', marginTop: 5 },
-  insightCopy: { flex: 1 },
-  insightTitle: { color: COLORS.title, fontSize: 12, fontWeight: '800' },
-  insightBody: { color: COLORS.body, fontSize: 11, lineHeight: 16, marginTop: 3 },
-  insightSource: { color: COLORS.slate, fontSize: 9, lineHeight: 13, marginTop: 4 },
-  insightLoadError: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 4 },
-  insightAction: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 8 },
-  insightActionText: { fontSize: 10, fontWeight: '800' },
-  assistantChat: { marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEF2F6' },
-  assistantHistoryRow: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
-  assistantHistoryList: { alignItems: 'center', gap: 6 },
-  assistantHistoryChip: { maxWidth: 150, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF' },
-  assistantHistoryText: { color: COLORS.body, fontSize: 10 },
-  assistantHistoryAction: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF' },
-  assistantPrompt: { color: COLORS.muted, fontSize: 11, lineHeight: 16, marginBottom: 8 },
-  assistantTranscript: { gap: 7, marginBottom: 10 },
-  assistantBubble: { maxWidth: '90%', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10 },
-  assistantUserBubble: { alignSelf: 'flex-end' },
-  assistantReplyBubble: { alignSelf: 'flex-start', backgroundColor: '#F3F6F8' },
-  assistantBubbleText: { color: COLORS.title, fontSize: 11, lineHeight: 16 },
-  assistantError: { color: COLORS.danger, fontSize: 11, marginBottom: 8 },
-  assistantComposer: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  assistantInput: { flex: 1, minHeight: 42, borderRadius: 9, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF', color: COLORS.title, fontSize: 12, paddingHorizontal: 11, paddingVertical: 8 },
-  assistantSend: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 9 },
-  assistantSendDisabled: { opacity: 0.55 },
-  actionProposalSection: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEF2F6' },
-  proposalTitle: { color: COLORS.title, fontSize: 12, fontWeight: '800', marginBottom: 7 },
-  proposalSeedButton: { minHeight: 34, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginBottom: 7 },
-  proposalSeedText: { fontSize: 10, fontWeight: '800' },
-  proposalInput: { minHeight: 68, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF', color: COLORS.title, fontSize: 12, lineHeight: 17, paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top' },
-  proposalCreateButton: { minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 8, marginTop: 8, paddingHorizontal: 12 },
-  proposalCreateText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
-  proposalItem: { marginTop: 10, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#FFFFFF' },
-  proposalLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '800', textTransform: 'uppercase', marginTop: 4 },
-  proposalCopy: { color: COLORS.title, fontSize: 11, lineHeight: 16, marginTop: 3 },
-  proposalActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
-  proposalDecision: { minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderWidth: 1, borderRadius: 8, paddingHorizontal: 9 },
-  proposalDecisionText: { color: COLORS.body, fontSize: 10, fontWeight: '800' },
   kpiLabel: {
     color: COLORS.muted,
-    fontSize: 12,
-    marginBottom: 6,
+    fontSize: 14,
+    fontWeight: '500',
+    marginBottom: 4,
   },
   kpiValue: {
     color: COLORS.title,
-    fontSize: 24,
-    fontWeight: '800',
-  },
-  sectionTitle: {
-    color: COLORS.title,
-    fontWeight: '800',
-    fontSize: 15,
-    marginBottom: 10,
+    fontSize: 22,
+    fontWeight: '700',
   },
   rowBetween: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
   metricLabel: {
     color: COLORS.body,
     fontSize: 14,
+    fontWeight: '500',
   },
   metricValue: {
     color: COLORS.title,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 16,
+    fontWeight: '600',
   },
   statusChartWrap: {
-    marginTop: 12,
-    gap: 10,
+    marginTop: 16,
+    borderTopWidth: 1,
+    borderColor: COLORS.border,
+    paddingTop: 16,
   },
   statusRow: {
-    gap: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
   statusRowHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-start',
-    gap: 8,
   },
   statusDot: {
     width: 8,
     height: 8,
-    borderRadius: 99,
+    borderRadius: 4,
+    marginRight: 8,
   },
   statusLabel: {
     color: COLORS.body,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '500',
   },
   statusMeta: {
-    color: COLORS.slate,
+    color: COLORS.muted,
     fontSize: 12,
+    fontWeight: '400',
   },
   statusTrack: {
-    width: '100%',
-    height: 8,
-    borderRadius: 999,
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
     backgroundColor: '#E2E8F0',
     overflow: 'hidden',
   },
   statusFill: {
-    height: 8,
-    borderRadius: 999,
+    height: '100%',
+    borderRadius: 2,
   },
   curveChartCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#F8FAFF',
-    paddingVertical: 8,
-    paddingHorizontal: 4,
     overflow: 'hidden',
+    borderRadius: 12,
+    backgroundColor: COLORS.card,
+    marginTop: 16,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 3,
+      },
+    }),
+  },
+  insightsCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: 12,
+    padding: 16,
+    margin: 16,
+    marginBottom: 0,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 3,
+      },
+    }),
+  },
+  insightsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  insightsIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  insightsHeading: {
+    flex: 1,
+  },
+  insightsTitle: {
+    color: COLORS.title,
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  insightsSubtitle: {
+    color: COLORS.muted,
+    fontSize: 14,
+    fontWeight: '400',
+  },
+  insightRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 16,
+  },
+  insightDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 12,
+  },
+  insightCopy: {
+    flex: 1,
+  },
+  insightTitle: {
+    color: COLORS.title,
+    fontSize: 14,
+    fontWeight: '500',
+    marginBottom: 4,
+  },
+  insightBody: {
+    color: COLORS.body,
+    fontSize: 14,
+    fontWeight: '400',
+    marginBottom: 4,
+  },
+  insightSource: {
+    color: COLORS.muted,
+    fontSize: 12,
+    fontWeight: '400',
+  },
+  insightAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginLeft: 8,
+  },
+  insightActionText: {
+    fontSize: 14,
+    fontWeight: '500',
+    marginRight: 4,
+  },
+  assistantChat: {
+    borderTopWidth: 1,
+    borderColor: COLORS.border,
+    paddingTop: 16,
+  },
+  assistantHistoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  assistantHistoryList: {
+    paddingLeft: 16,
+    paddingRight: 8,
+  },
+  assistantHistoryChip: {
+    backgroundColor: 'transparent',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginRight: 8,
+  },
+  assistantHistoryText: {
+    color: COLORS.body,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  assistantHistoryAction: {
+    padding: 8,
+    marginLeft: 8,
+    borderRadius: 16,
+    backgroundColor: 'rgba(37, 99, 235, 0.1)',
+  },
+  assistantPrompt: {
+    color: COLORS.muted,
+    fontSize: 14,
+    fontWeight: '400',
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  assistantTranscript: {
+    marginBottom: 16,
+  },
+  assistantBubble: {
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 8,
+    maxWidth: '80%',
+  },
+  assistantUserBubble: {
+    backgroundColor: COLORS.accentSoft,
+    alignSelf: 'flex-end',
+  },
+  assistantReplyBubble: {
+    backgroundColor: '#F1F5F9',
+    alignSelf: 'flex-start',
+  },
+  assistantBubbleText: {
+    color: COLORS.body,
+    fontSize: 14,
+    fontWeight: '400',
+  },
+  assistantError: {
+    color: COLORS.danger,
+    fontSize: 14,
+    fontWeight: '500',
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  assistantComposer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  assistantInput: {
+    flex: 1,
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    backgroundColor: '#F1F5F9',
+    color: COLORS.body,
+    fontSize: 14,
+    fontWeight: '400',
+    marginRight: 8,
+  },
+  assistantSend: {
+    borderRadius: 16,
+    padding: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  assistantSendDisabled: {
+    opacity: 0.6,
+  },
+  actionProposalSection: {
+    marginTop: 16,
+  },
+  proposalTitle: {
+    color: COLORS.title,
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 12,
+  },
+  proposalSeedButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(37, 99, 235, 0.1)',
+    borderRadius: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginBottom: 12,
+  },
+  proposalSeedText: {
+    color: COLORS.accent,
+    fontSize: 14,
+    fontWeight: '500',
+    marginLeft: 4,
+  },
+  proposalInput: {
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    backgroundColor: '#F1F5F9',
+    color: COLORS.body,
+    fontSize: 14,
+    fontWeight: '400',
+    marginBottom: 12,
+  },
+  proposalCreateButton: {
+    borderRadius: 16,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  proposalCreateText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  proposalItem: {
+    backgroundColor: COLORS.card,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 3,
+      },
+    }),
+  },
+  proposalLabel: {
+    color: COLORS.body,
+    fontSize: 14,
+    fontWeight: '500',
+    marginBottom: 4,
+  },
+  proposalCopy: {
+    color: COLORS.title,
+    fontSize: 14,
+    fontWeight: '400',
+    marginBottom: 8,
+  },
+  proposalActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  proposalDecision: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginLeft: 8,
+  },
+  proposalDecisionText: {
+    fontSize: 14,
+    fontWeight: '500',
+    marginLeft: 4,
+  },
+  insightLoadError: {
+    color: COLORS.danger,
+    fontSize: 14,
+    fontWeight: '500',
+    marginBottom: 16,
+    textAlign: 'center',
   },
 });

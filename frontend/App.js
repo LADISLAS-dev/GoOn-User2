@@ -1,8 +1,7 @@
 import './services/backgroundGeofencing';
-import React, { useEffect, useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, AppState, Image, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import Constants from 'expo-constants';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Text, TouchableOpacity } from 'react-native';
 
@@ -14,9 +13,9 @@ import { DiscoveryLocationProvider } from './context/DiscoveryLocationContext';
 import AppNavigator from './navigation/AppNavigator';
 
 import { navigationRef } from './navigation/navigationRef';
-
-const GIF_SPLASH_DURATION_MS =
-  Number(Constants.expoConfig?.extra?.gifSplashDurationMs) || 4400;
+import { revalidateOfflineApiCache } from './services/api';
+import { APP_TRANSITION_DURATION_MS } from './constants/animationDurations';
+const GIF_SPLASH_FADE_DURATION_MS = 260;
 
 class AppErrorBoundary extends React.Component {
   static contextType = LanguageContext;
@@ -64,28 +63,38 @@ class AppErrorBoundary extends React.Component {
 
 export default function App() {
   const [showGifSplash, setShowGifSplash] = useState(true);
+  const splashOpacity = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const refresh = () => {
+      if (AppState.currentState === 'active') void revalidateOfflineApiCache();
+    };
+    const timer = setInterval(refresh, 15000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setShowGifSplash(false);
-    }, GIF_SPLASH_DURATION_MS);
+      Animated.timing(splashOpacity, {
+        toValue: 0,
+        duration: GIF_SPLASH_FADE_DURATION_MS,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setShowGifSplash(false);
+      });
+    }, APP_TRANSITION_DURATION_MS);
 
-    return () => clearTimeout(timer);
-  }, []);
-
-  if (showGifSplash) {
-    return (
-      <GestureHandlerRootView style={styles.root}>
-        <View style={styles.splashWrap}>
-          <Image
-            source={require('./assets/LogoAnimeGoOn.gif')}
-            style={styles.splashGif}
-            resizeMode="contain"
-          />
-        </View>
-      </GestureHandlerRootView>
-    );
-  }
+    return () => {
+      clearTimeout(timer);
+      splashOpacity.stopAnimation();
+    };
+  }, [splashOpacity]);
 
   return (
     <LanguageProvider>
@@ -101,6 +110,13 @@ export default function App() {
               </SafeAreaProvider>
             </NotificationProvider>
           </UserProvider>
+          {showGifSplash && <Animated.View pointerEvents="auto" style={[styles.splashWrap, styles.splashOverlay, { opacity: splashOpacity }]}>
+            <Image
+              source={require('./assets/LogoAnimeGoOn.gif')}
+              style={styles.splashGif}
+              resizeMode="contain"
+            />
+          </Animated.View>}
         </GestureHandlerRootView>
       </AppErrorBoundary>
       </ThemeProvider>
@@ -117,6 +133,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#9320B5',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  splashOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 10,
+    elevation: 10,
   },
   splashGif: {
     width: '90%',

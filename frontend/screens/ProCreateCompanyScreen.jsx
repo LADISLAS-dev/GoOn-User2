@@ -11,9 +11,9 @@ import {
   Platform,
   ActivityIndicator,
   Alert,
-  Switch,
   Image,
 } from 'react-native';
+import GoonSwitch from '../components/GoonSwitch';
 import { Sparkles } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -744,7 +744,7 @@ export default function CreateCompanyScreen() {
                               {!!product.description && <Text style={styles.aiResultText}>{product.description}</Text>}
                             </View>
                             <Text style={styles.aiServiceMeta}>{product.suggestedPrice == null ? '' : `${product.suggestedPrice}${product.currency ? ` ${product.currency}` : ''}`}</Text>
-                            <Switch
+                            <GoonSwitch
                               value={selectedAiProductIndexes.includes(index)}
                               onValueChange={(enabled) => setSelectedAiProductIndexes((current) => (
                                 enabled
@@ -796,7 +796,7 @@ export default function CreateCompanyScreen() {
                           {service.suggestedPrice === null ? '' : `${service.suggestedPrice}${service.currency ? ` ${service.currency}` : ''}`}
                           {service.durationMinutes ? ` · ${service.durationMinutes} min` : ''}
                         </Text>
-                        <Switch
+                        <GoonSwitch
                           value={selectedAiServiceIndexes.includes(index)}
                           onValueChange={(enabled) => setSelectedAiServiceIndexes((current) => (
                             enabled
@@ -966,7 +966,7 @@ export default function CreateCompanyScreen() {
                   : 'Adds a cover, gallery, and editable example services.'}
               </Text>
             </View>
-            <Switch
+            <GoonSwitch
               value={useStarterTemplate}
               onValueChange={setUseStarterTemplate}
               trackColor={{ false: '#D8D5DD', true: '#8BC7AE' }}
@@ -1110,7 +1110,7 @@ export default function CreateCompanyScreen() {
                   <Text style={styles.optionSub}>{t('verifiedBadgeHint', 'Affiche un badge de confiance')}</Text>
                 </View>
               </View>
-              <Switch
+              <GoonSwitch
                 value={isVerified}
                 onValueChange={setIsVerified}
                 trackColor={{ false: '#D1C4E9', true: C.purple }}

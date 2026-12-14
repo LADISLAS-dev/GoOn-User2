@@ -9,7 +9,7 @@ import { getCategoryLabel } from '../utils/categoryLabels';
 import { getCompanyCategoryVisual } from '../components/CompanyCategoryVisual';
 
 const COLORS = {
-  background: '#0D0B12', surface: '#17141E', surfaceRaised: '#211B2B', border: '#30283B',
+  background: '#100D13', surface: '#19151D', surfaceRaised: '#211B2B', border: '#30283B',
   text: '#F6F2FA', muted: '#A9A1B3', accent: '#F47732', green: '#53D69A', amber: '#F5BD62',
   violetLight: '#C4B5FD',
 };
@@ -144,6 +144,21 @@ export default function ProBusinessDashboardScreen({ companyId, moduleConfigs = 
   const statusLabel = (item) => String(item.status || '').toLowerCase() === 'pending'
     ? (isFrench ? 'À traiter' : 'To review')
     : (isFrench ? 'En cours' : 'In progress');
+  const openActivityItem = (item) => {
+    if (item.activityType === 'appointment') {
+      navigation.navigate('AppointmentDetails', { id: item._id, appointmentId: item._id });
+      return;
+    }
+    const parent = navigation.getParent?.();
+    if (parent?.navigate) {
+      parent.navigate('SalesOrders', {
+        companyId,
+        focusCompanyId: companyId,
+        focusOrderId: String(item._id || ''),
+        focusAt: Date.now(),
+      });
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -211,14 +226,22 @@ export default function ProBusinessDashboardScreen({ companyId, moduleConfigs = 
             <View style={styles.sectionHeading}><Text style={styles.sectionTitle}>{copy.recent}</Text></View>
             <View style={styles.activityPanel}>
               {activityItems.map((item, index) => (
-                <View key={String(item._id || `${item.activityType}-${index}`)} style={[styles.activityRow, index === activityItems.length - 1 && styles.activityRowLast]}>
+                <TouchableOpacity
+                  key={String(item._id || `${item.activityType}-${index}`)}
+                  style={[styles.activityRow, index === activityItems.length - 1 && styles.activityRowLast]}
+                  onPress={() => openActivityItem(item)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.title || item.orderNumber || (item.activityType === 'appointment' ? copy.appointments : copy.sales)} · ${statusLabel(item)}`}
+                >
                   <View style={[styles.activityIndicator, { backgroundColor: item.activityType === 'appointment' ? COLORS.green : COLORS.amber }]} />
                   <View style={styles.activityCopy}>
                     <Text style={styles.activityName} numberOfLines={1}>{item.title || item.orderNumber || item.message || (item.activityType === 'appointment' ? copy.appointments : copy.sales)}</Text>
                     <Text style={styles.activityDate}>{formatActivityDate(item.activityDate, locale)}</Text>
                   </View>
                   <Text style={styles.activityStatus}>{statusLabel(item)}</Text>
-                </View>
+                  <ArrowUpRight size={15} color={COLORS.muted} />
+                </TouchableOpacity>
               ))}
             </View>
           </>

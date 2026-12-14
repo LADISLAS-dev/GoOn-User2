@@ -6,32 +6,45 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-  Switch,
   Alert,
   Linking,
   StatusBar,
   SafeAreaView,
 } from 'react-native';
+import GoonSwitch from '../components/GoonSwitch';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
+import {
+  Calendar,
+  Clock,
+  MapPin,
+  RotateCcw,
+  Check,
+  ChevronLeft,
+  Pencil,
+  FileText,
+} from 'lucide-react-native';
 import { useHomeScreen } from '../hooks/useHomeScreen';
 import { createAppointment, getCompanyById } from '../services/api';
+import { getVehicleRentalBillingUnits, getVehicleRentalPriceUnit, getVehicleRentalPriceUnitLabel } from '../utils/vehicleRentalPresentation';
 import { useLanguage } from '../context/LanguageContext';
 
 // ─── Palette ────────────────────────────────────────────────────────────────
 const C = {
-  bg: '#F8F0FF',
+  bg: '#F7F5FB',
   card: '#FFFFFF',
-  separator: '#E8D8F6',
-  label: '#73628E',
-  primary: '#8B2FC9',
-  primaryDark: '#6A1FA0',
-  primaryLight: '#F3E8FF',
-  danger: '#EF4444',
-  success: '#10B981',
-  warning: '#F59E0B',
-  textPrimary: '#211A2E',
-  textSecondary: '#6B6B8A',
-  textTertiary: '#AEA0C6',
+  separator: '#ECE8F3',
+  border: '#EAE6F2',
+  label: '#6B6580',
+  primary: '#7C3AED',
+  primaryDark: '#5B21B6',
+  primaryLight: '#F1EBFF',
+  danger: '#DC2626',
+  success: '#059669',
+  warning: '#B45309',
+  textPrimary: '#17161D',
+  textSecondary: '#6B6875',
+  textTertiary: '#8B8695',
+  placeholder: '#8B8695',
 };
 
 const APPOINTMENT_TYPES = [
@@ -603,6 +616,10 @@ function SectionLabel({ text }) {
   );
 }
 
+function FieldIcon({ children }) {
+  return <View style={styles.fieldIconWrap}>{children}</View>;
+}
+
 function Card({ children, style }) {
   return <View style={[styles.card, style]}>{children}</View>;
 }
@@ -688,21 +705,24 @@ function PriorityChip({ item, selected, onPress }) {
   );
 }
 
-function FieldRow({ icon, placeholder, value, onChangeText, multiline, keyboardType, maxLength }) {
+function FieldRow({ icon, iconNode, caption, placeholder, value, onChangeText, multiline, keyboardType, maxLength }) {
   return (
-    <View style={styles.fieldRow}>
-      <Text style={styles.fieldIcon}>{icon}</Text>
-      <TextInput
-        style={[styles.fieldInput, multiline && styles.fieldInputMultiline]}
-        placeholder={placeholder}
-        placeholderTextColor={C.textTertiary}
+    <View style={[styles.fieldRow, multiline && styles.fieldRowMultiline]}>
+      <FieldIcon>{iconNode || <Text style={styles.fieldIconGlyph}>{icon}</Text>}</FieldIcon>
+      <View style={styles.fieldBody}>
+        {caption ? <Text style={styles.fieldCaption}>{caption}</Text> : null}
+        <TextInput
+          style={[styles.fieldInput, multiline && styles.fieldInputMultiline]}
+          placeholder={placeholder}
+          placeholderTextColor={C.placeholder}
         value={value}
         onChangeText={onChangeText}
-        multiline={multiline}
-        keyboardType={keyboardType || 'default'}
-        maxLength={maxLength}
-        returnKeyType="done"
-      />
+          multiline={multiline}
+          keyboardType={keyboardType || 'default'}
+          maxLength={maxLength}
+          returnKeyType="done"
+        />
+      </View>
     </View>
   );
 }
@@ -788,8 +808,9 @@ export default function CreateAppointmentScreen({ navigation, route }) {
   ];
   const [paymentMethod, setPaymentMethod] = useState(() => availablePaymentMethods[0]?.[0] || '');
   const paymentCopy = resolvedCopyLanguage === 'fr'
-    ? { title: 'Réservation & paiement', hint: 'Le paiement est autorisé à la demande et prélevé seulement si l’entreprise confirme la location.', total: 'Total estimé', unavailable: 'Le paiement en ligne n’est pas activé. Tu peux envoyer une demande sans payer.', authorize: 'Autoriser le paiement', requestRental: 'Envoyer la demande de location', pickup: 'Prise en charge', return: 'Retour du véhicule', pickupLocation: 'Lieu de prise en charge', days: 'jour(s)', chooseReturn: 'Choisir la date de retour', perDay: 'par jour' }
-    : { title: 'Booking & payment', hint: 'Payment is authorized when requested and captured only if the company confirms the rental.', total: 'Estimated total', unavailable: 'Online payment is not enabled. You can send a request without paying.', authorize: 'Authorize payment', requestRental: 'Send rental request', pickup: 'Pick-up', return: 'Vehicle return', pickupLocation: 'Pick-up location', days: 'day(s)', chooseReturn: 'Choose return date', perDay: 'per day' };
+    ? { title: 'Réservation & paiement', hint: 'Le paiement est autorisé à la demande et prélevé seulement si l’entreprise confirme la location.', total: 'Total estimé', unavailable: 'Le paiement en ligne n’est pas activé. Tu peux envoyer une demande sans payer.', authorize: 'Autoriser le paiement', requestRental: 'Envoyer la demande de location', pickup: 'Prise en charge', return: 'Retour du véhicule', pickupLocation: 'Lieu de prise en charge', days: 'jour(s)', chooseReturn: 'Choisir la date de retour', perDay: 'par jour', perWeek: 'par semaine', perMonth: 'par mois', notePlaceholder: 'Demandes particulières (siège enfant, conducteur en plus...)', pickupDate: 'Date de prise en charge', pickupTime: 'Heure de prise en charge', returnDate: 'Date de retour', returnTime: 'Heure de retour', requestStep: 'Demande' }
+    : { title: 'Booking & payment', hint: 'Payment is authorized when requested and captured only if the company confirms the rental.', total: 'Estimated total', unavailable: 'Online payment is not enabled. You can send a request without paying.', authorize: 'Authorize payment', requestRental: 'Send rental request', pickup: 'Pick-up', return: 'Vehicle return', pickupLocation: 'Pick-up location', days: 'day(s)', chooseReturn: 'Choose return date', perDay: 'per day', perWeek: 'per week', perMonth: 'per month', notePlaceholder: 'Special requests (child seat, extra driver...)', pickupDate: 'Pick-up date', pickupTime: 'Pick-up time', returnDate: 'Return date', returnTime: 'Return time', requestStep: 'Request' };
+  const rentalDaysLabel = (count) => `${count} ${resolvedCopyLanguage === 'fr' ? (count > 1 ? 'jours' : 'jour') : (count > 1 ? 'days' : 'day')}`;
   const isBeautyFashionBooking = route?.params?.beautyFashionBooking === true;
   const beautyCopy = resolvedCopyLanguage === 'fr'
     ? {
@@ -915,7 +936,6 @@ export default function CreateAppointmentScreen({ navigation, route }) {
       item?.name ? `${copy.servicePrefix}: ${item.name}` : null,
       item?.category ? item.category : null,
       item?.price ? `${copy.pricePrefix}: $${Number(item.price || 0).toFixed(2)}` : null,
-      item?.description || null,
     ].filter(Boolean).join('\n')).join('\n\n')
     : '';
 
@@ -947,12 +967,13 @@ export default function CreateAppointmentScreen({ navigation, route }) {
 
   useEffect(() => {
     if (!selectedServices.length || noteEdited) return;
+    // A rental keeps this field for special requests, not for the raw service text.
+    if (route?.params?.vehicleRentalBooking) return;
 
     const localizedNote = selectedServices.map((item) => [
       item?.name ? `${copy.servicePrefix}: ${item.name}${Number(item?.quantity) > 1 ? ` ×${item.quantity}` : ''}` : null,
       item?.category ? item.category : null,
       item?.price ? `${copy.pricePrefix}: $${Number(item.price || 0).toFixed(2)}` : null,
-      item?.description || null,
     ].filter(Boolean).join('\n')).join('\n\n');
 
     setNote(localizedNote);
@@ -982,9 +1003,27 @@ export default function CreateAppointmentScreen({ navigation, route }) {
   const rentalDurationDays = vehicleRentalBooking && appointmentDateTime && rentalReturnDateTime && rentalReturnDateTime > appointmentDateTime
     ? Math.max(1, Math.ceil((rentalReturnDateTime.getTime() - appointmentDateTime.getTime()) / 86400000))
     : null;
+  const rentalPriceUnit = getVehicleRentalPriceUnit(service);
+  const rentalBillingUnits = vehicleRentalBooking && rentalDurationDays
+    ? getVehicleRentalBillingUnits(service, rentalDurationDays)
+    : null;
   const appointmentPriceTotal = appointmentPriceBase === null || (vehicleRentalBooking && rentalDurationDays === null)
     ? null
-    : appointmentPriceBase * (vehicleRentalBooking ? rentalDurationDays || 1 : 1);
+    : appointmentPriceBase * (vehicleRentalBooking ? rentalBillingUnits || 1 : 1);
+  const formatMoney = (value) => `$${Number(value || 0).toLocaleString(resolvedCopyLanguage === 'fr' ? 'fr-FR' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const applyRentalReturnAfterDays = (days) => {
+    if (!appointmentDateTime) return;
+    setRentalReturnDateTime(new Date(appointmentDateTime.getTime() + days * 86400000));
+  };
+  const rentalUnitCountLabel = (count) => {
+    if (rentalPriceUnit === 'week') {
+      return `${count} ${resolvedCopyLanguage === 'fr' ? (count > 1 ? 'semaines' : 'semaine') : (count > 1 ? 'weeks' : 'week')}`;
+    }
+    if (rentalPriceUnit === 'month') {
+      return `${count} ${resolvedCopyLanguage === 'fr' ? 'mois' : (count > 1 ? 'months' : 'month')}`;
+    }
+    return rentalDaysLabel(count);
+  };
   const canPayAppointment = appointmentPriceTotal !== null
     && (!vehicleRentalBooking || rentalDurationDays !== null)
     && availablePaymentMethods.some(([method]) => method === paymentMethod);
@@ -1246,15 +1285,25 @@ export default function CreateAppointmentScreen({ navigation, route }) {
 
       {/* Nav Bar */}
       <View style={styles.navBar}>
-        <TouchableOpacity onPress={handleBackToBookings} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+        <TouchableOpacity
+          style={styles.navBackBtn}
+          onPress={handleBackToBookings}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <ChevronLeft size={20} color={C.primary} strokeWidth={2.4} />
           <Text style={styles.navCancel}>{copy.back}</Text>
         </TouchableOpacity>
-        <Text style={styles.navTitle}>{isPropertyViewing ? viewingCopy.title : vehicleRentalBooking ? paymentCopy.title : isBeautyFashionBooking ? beautyCopy.service : copy.navTitle}</Text>
-        <TouchableOpacity onPress={handleSend} disabled={!isReady || loading} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <Text style={[styles.navSend, (!isReady || loading) && styles.navSendDisabled]}>
-            {loading ? copy.sending : isPropertyViewing ? viewingCopy.send : vehicleRentalBooking ? (canPayAppointment ? paymentCopy.authorize : paymentCopy.requestRental) : isBeautyFashionBooking && canPayAppointment ? paymentCopy.authorize : isBeautyFashionBooking ? beautyCopy.confirm : copy.send}
-          </Text>
-        </TouchableOpacity>
+        <Text style={styles.navTitle} numberOfLines={1}>{isPropertyViewing ? viewingCopy.title : vehicleRentalBooking ? paymentCopy.title : isBeautyFashionBooking ? beautyCopy.service : copy.navTitle}</Text>
+        {/* The long rental action lives in the bottom button: it does not fit here. */}
+        {vehicleRentalBooking ? (
+          <View style={styles.navSpacer} />
+        ) : (
+          <TouchableOpacity onPress={handleSend} disabled={!isReady || loading} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Text style={[styles.navSend, (!isReady || loading) && styles.navSendDisabled]}>
+              {loading ? copy.sending : isPropertyViewing ? viewingCopy.send : isBeautyFashionBooking && canPayAppointment ? paymentCopy.authorize : isBeautyFashionBooking ? beautyCopy.confirm : copy.send}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <ScrollView
@@ -1265,17 +1314,45 @@ export default function CreateAppointmentScreen({ navigation, route }) {
       >
         {isPropertyViewing ? <View style={styles.viewingNotice}><Text style={styles.viewingNoticeText}>{viewingCopy.notice}</Text></View> : null}
         {vehicleRentalBooking ? (
+          <View style={styles.rentalSteps}>
+            {[
+              { label: paymentCopy.pickup, done: !!appointmentDateTime },
+              { label: paymentCopy.return, done: !!rentalReturnDateTime },
+              { label: paymentCopy.requestStep, done: false },
+            ].map((step, index, steps) => {
+              const active = !step.done && steps.findIndex((item) => !item.done) === index;
+              return (
+                <React.Fragment key={step.label}>
+                  <View style={styles.rentalStep}>
+                    <View style={[styles.rentalStepDot, (step.done || active) && styles.rentalStepDotActive]}>
+                      {step.done ? (
+                        <Check size={12} color="#FFFFFF" strokeWidth={3} />
+                      ) : (
+                        <Text style={[styles.rentalStepNumber, active && styles.rentalStepNumberActive]}>{index + 1}</Text>
+                      )}
+                    </View>
+                    <Text style={[styles.rentalStepLabel, active && styles.rentalStepLabelActive]} numberOfLines={1}>{step.label}</Text>
+                  </View>
+                  {index < steps.length - 1 ? (
+                    <View style={[styles.rentalStepLine, step.done && styles.rentalStepLineDone]} />
+                  ) : null}
+                </React.Fragment>
+              );
+            })}
+          </View>
+        ) : null}
+        {vehicleRentalBooking ? (
           <View style={styles.rentalBookingHero}>
             <Text style={styles.rentalBookingKicker}>{paymentCopy.title}</Text>
             <Text style={styles.rentalBookingTitle}>{service?.name || title.trim()}</Text>
             <Text style={styles.rentalBookingCompany}>{route?.params?.companyName || selectedUser?.name || ''}</Text>
-            <Text style={styles.rentalBookingRate}>{Number(service?.price) > 0 ? `$${Number(service.price).toFixed(2)} / ${paymentCopy.perDay}` : (resolvedCopyLanguage === 'fr' ? 'Tarif à confirmer' : 'Price on request')}</Text>
+            <Text style={styles.rentalBookingRate}>{Number(service?.price) > 0 ? `${formatMoney(service.price)} ${getVehicleRentalPriceUnitLabel(service, resolvedCopyLanguage === 'fr')}` : (resolvedCopyLanguage === 'fr' ? 'Tarif à confirmer' : 'Price on request')}</Text>
             <View style={styles.rentalBookingSummary}>
               <Text style={styles.rentalBookingSummaryText}>{appointmentDateTime ? formatDateLabel(appointmentDateTime, resolvedCopyLanguage) : paymentCopy.pickup}</Text>
               <Text style={styles.rentalBookingSummaryArrow}>→</Text>
               <Text style={styles.rentalBookingSummaryText}>{rentalReturnDateTime ? formatDateLabel(rentalReturnDateTime, resolvedCopyLanguage) : paymentCopy.return}</Text>
             </View>
-            {rentalDurationDays ? <Text style={styles.rentalBookingDays}>{rentalDurationDays} {paymentCopy.days}</Text> : null}
+            {rentalDurationDays ? <Text style={styles.rentalBookingDays}>{rentalDaysLabel(rentalDurationDays)}</Text> : null}
           </View>
         ) : isBeautyFashionBooking ? (
           <>
@@ -1354,9 +1431,10 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         {/* Date & heure */}
         <SectionLabel text={vehicleRentalBooking ? `${paymentCopy.pickup} & ${paymentCopy.return}` : isBeautyFashionBooking ? beautyCopy.dateTime : copy.dateTimeSection} />
         <Card>
-          <View style={styles.pickerRow}>
+                      <View style={styles.pickerRow}>
             <FieldRow
-              icon="📅"
+              iconNode={<Calendar size={18} color={C.primary} strokeWidth={2} />}
+              caption={vehicleRentalBooking ? paymentCopy.pickupDate : ''}
               placeholder={copy.datePlaceholder}
               value={appointmentDateTime ? formatDateLabel(appointmentDateTime, resolvedCopyLanguage) : ''}
               onChangeText={() => {}}
@@ -1366,7 +1444,8 @@ export default function CreateAppointmentScreen({ navigation, route }) {
           <RowSeparator />
           <View style={styles.pickerRow}>
             <FieldRow
-              icon="🕐"
+              iconNode={<Clock size={18} color={C.primary} strokeWidth={2} />}
+              caption={vehicleRentalBooking ? paymentCopy.pickupTime : ''}
               placeholder={copy.timePlaceholder}
               value={appointmentDateTime ? formatTimeLabel(appointmentDateTime, resolvedCopyLanguage) : ''}
               onChangeText={() => {}}
@@ -1378,7 +1457,8 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               <RowSeparator />
               <View style={styles.pickerRow}>
                 <FieldRow
-                  icon="↩"
+                  iconNode={<RotateCcw size={18} color={C.primary} strokeWidth={2} />}
+                  caption={paymentCopy.returnDate}
                   placeholder={paymentCopy.chooseReturn}
                   value={rentalReturnDateTime ? formatDateLabel(rentalReturnDateTime, resolvedCopyLanguage) : ''}
                   onChangeText={() => {}}
@@ -1388,14 +1468,28 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               <RowSeparator />
               <View style={styles.pickerRow}>
                 <FieldRow
-                  icon="🕐"
+                  iconNode={<Clock size={18} color={C.primary} strokeWidth={2} />}
+                  caption={paymentCopy.returnTime}
                   placeholder={copy.timePlaceholder}
                   value={rentalReturnDateTime ? formatTimeLabel(rentalReturnDateTime, resolvedCopyLanguage) : ''}
                   onChangeText={() => {}}
                 />
                 <TouchableOpacity style={styles.overlayTouch} onPress={openReturnTimePicker} activeOpacity={0.8} />
               </View>
-              {rentalDurationDays ? <Text style={styles.rentalDurationLabel}>{rentalDurationDays} {paymentCopy.days}</Text> : null}
+              <View style={styles.rentalQuickDuration}>
+                {[1, 3, 7].map((days) => (
+                  <TouchableOpacity
+                    key={days}
+                    style={[styles.rentalQuickChip, rentalDurationDays === days && styles.rentalQuickChipActive]}
+                    onPress={() => applyRentalReturnAfterDays(days)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: rentalDurationDays === days }}
+                  >
+                    <Text style={[styles.rentalQuickChipText, rentalDurationDays === days && styles.rentalQuickChipTextActive]}>{rentalDaysLabel(days)}</Text>
+                  </TouchableOpacity>
+                ))}
+                {rentalDurationDays ? <Text style={styles.rentalDurationLabel}>{rentalDaysLabel(rentalDurationDays)}</Text> : null}
+              </View>
             </>
           ) : (
             <>
@@ -1415,11 +1509,20 @@ export default function CreateAppointmentScreen({ navigation, route }) {
           <>
             <SectionLabel text={paymentCopy.title} />
             <Card>
-              <Text style={styles.paymentHint}>{availablePaymentMethods.length ? paymentCopy.hint : paymentCopy.unavailable}</Text>
+              {availablePaymentMethods.length ? (
+                <Text style={styles.paymentHint}>{paymentCopy.hint}</Text>
+              ) : (
+                <View style={styles.paymentNotice}>
+                  <Text style={styles.paymentNoticeText}>{paymentCopy.unavailable}</Text>
+                </View>
+              )}
               {vehicleRentalBooking && rentalDurationDays ? (
-                <Text style={styles.rentalPriceBreakdown}>
-                  ${appointmentPriceBase.toFixed(2)} / {paymentCopy.perDay} × {rentalDurationDays} {paymentCopy.days}
-                </Text>
+                <View style={styles.rentalPriceRow}>
+                  <Text style={styles.rentalPriceLabel} numberOfLines={1}>
+                    {formatMoney(appointmentPriceBase)} {rentalPriceUnit === 'week' ? paymentCopy.perWeek : rentalPriceUnit === 'month' ? paymentCopy.perMonth : paymentCopy.perDay}
+                  </Text>
+                  <Text style={styles.rentalPriceCount}>× {rentalUnitCountLabel(rentalBillingUnits || 1)}</Text>
+                </View>
               ) : null}
               {availablePaymentMethods.length ? (
                 <View style={styles.paymentMethodRow}>
@@ -1432,7 +1535,10 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               ) : null}
               <View style={styles.paymentTotalRow}>
                 <Text style={styles.paymentTotalLabel}>{paymentCopy.total}</Text>
-                <Text style={styles.paymentTotalValue}>${appointmentPriceTotal.toFixed(2)} USD</Text>
+                <View style={styles.paymentTotalAmount}>
+                  <Text style={styles.paymentTotalValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{formatMoney(appointmentPriceTotal)}</Text>
+                  <Text style={styles.paymentTotalCurrency}>USD</Text>
+                </View>
               </View>
             </Card>
           </>
@@ -1441,18 +1547,22 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         {/* Détails */}
         <SectionLabel text={vehicleRentalBooking ? paymentCopy.pickupLocation : isBeautyFashionBooking ? beautyCopy.requestDetails : copy.details} />
         <Card>
+          {vehicleRentalBooking ? null : (
+            <>
+              <FieldRow
+                iconNode={<Pencil size={18} color={C.primary} strokeWidth={2} />}
+                placeholder={copy.titlePlaceholder}
+                value={title}
+                onChangeText={(value) => {
+                  setTitleEdited(true);
+                  setTitle(value);
+                }}
+              />
+              <RowSeparator />
+            </>
+          )}
           <FieldRow
-            icon="✏️"
-            placeholder={copy.titlePlaceholder}
-            value={title}
-            onChangeText={(value) => {
-              setTitleEdited(true);
-              setTitle(value);
-            }}
-          />
-          <RowSeparator />
-          <FieldRow
-            icon="📍"
+            iconNode={<MapPin size={18} color={C.primary} strokeWidth={2} />}
             placeholder={vehicleRentalBooking ? paymentCopy.pickupLocation : isBeautyFashionBooking ? beautyCopy.location : copy.locationPlaceholder}
             value={location}
             onChangeText={setLocation}
@@ -1482,8 +1592,8 @@ export default function CreateAppointmentScreen({ navigation, route }) {
         <SectionLabel text={copy.notes} />
         <Card>
           <FieldRow
-            icon="📝"
-            placeholder={copy.notePlaceholder}
+            iconNode={<FileText size={18} color={C.primary} strokeWidth={2} />}
+            placeholder={vehicleRentalBooking ? paymentCopy.notePlaceholder : copy.notePlaceholder}
             value={note}
             onChangeText={(value) => {
               setNoteEdited(true);
@@ -1503,7 +1613,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               <Text style={styles.rowLabel}>{copy.reminder}</Text>
               <Text style={styles.rowSublabel}>{copy.reminderSub}</Text>
             </View>
-            <Switch
+            <GoonSwitch
               value={reminder}
               onValueChange={setReminder}
               trackColor={{ false: C.separator, true: C.primary }}
@@ -1557,7 +1667,12 @@ export default function CreateAppointmentScreen({ navigation, route }) {
           disabled={!isReady || loading}
           activeOpacity={0.85}
         >
-          <Text style={styles.submitBtnText}>{loading ? copy.creating : isPropertyViewing ? viewingCopy.send : vehicleRentalBooking ? (canPayAppointment ? paymentCopy.authorize : paymentCopy.requestRental) : isBeautyFashionBooking && canPayAppointment ? paymentCopy.authorize : isBeautyFashionBooking ? beautyCopy.confirm : copy.confirm}</Text>
+          <View style={styles.submitBtnRow}>
+            <Text style={styles.submitBtnText}>{loading ? copy.creating : isPropertyViewing ? viewingCopy.send : vehicleRentalBooking ? (canPayAppointment ? paymentCopy.authorize : paymentCopy.requestRental) : isBeautyFashionBooking && canPayAppointment ? paymentCopy.authorize : isBeautyFashionBooking ? beautyCopy.confirm : copy.confirm}</Text>
+            {vehicleRentalBooking && appointmentPriceTotal !== null && isReady && !loading ? (
+              <Text style={styles.submitBtnTotal}>${appointmentPriceTotal.toFixed(2)}</Text>
+            ) : null}
+          </View>
         </TouchableOpacity>
 
         <View style={{ height: 40 }} />
@@ -1625,11 +1740,12 @@ const MOCK_USERS = [
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
+  // The safe area is white so the nav bar reaches the status bar.
   safe: {
     flex: 1,
-    backgroundColor: C.bg,
+    backgroundColor: '#FFFFFF',
   },
-  scroll: { flex: 1 },
+  scroll: { flex: 1, backgroundColor: C.bg },
   scrollContent: { paddingBottom: 20 },
   viewingSuccess: { flex: 1, justifyContent: 'center', paddingHorizontal: 24 },
   viewingSuccessTitle: { color: C.textPrimary, fontSize: 22, fontWeight: '800', textAlign: 'center' },
@@ -1649,10 +1765,23 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: C.separator,
   },
+  navBackBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 60 },
   navCancel: { fontSize: 16, color: C.primary, fontWeight: '700' },
-  navTitle: { fontSize: 17, fontWeight: '800', color: C.textPrimary },
-  navSend: { fontSize: 16, fontWeight: '800', color: C.primary },
+  navTitle: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '800', color: C.textPrimary, paddingHorizontal: 8 },
+  navSend: { fontSize: 15, fontWeight: '800', color: C.primary },
   navSendDisabled: { opacity: 0.35 },
+  navSpacer: { width: 60 },
+
+  rentalSteps: { flexDirection: 'row', alignItems: 'flex-start', marginHorizontal: 16, marginTop: 14 },
+  rentalStep: { width: 84, alignItems: 'center' },
+  rentalStepDot: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border, backgroundColor: '#FFFFFF' },
+  rentalStepDotActive: { backgroundColor: C.primary, borderColor: C.primary },
+  rentalStepNumber: { color: C.label, fontSize: 12, fontWeight: '800' },
+  rentalStepNumberActive: { color: '#FFFFFF' },
+  rentalStepLabel: { marginTop: 6, color: C.label, fontSize: 11, fontWeight: '600', textAlign: 'center' },
+  rentalStepLabelActive: { color: C.primaryDark, fontWeight: '800' },
+  rentalStepLine: { flex: 1, height: 2, marginTop: 12, marginHorizontal: 2, borderRadius: 1, backgroundColor: C.separator },
+  rentalStepLineDone: { backgroundColor: C.primary },
 
   beautyStepper: { flexDirection: 'row', justifyContent: 'space-between', marginHorizontal: 16, marginTop: 16, paddingHorizontal: 8 },
   beautyStep: { flex: 1, alignItems: 'center', gap: 5 },
@@ -1668,26 +1797,39 @@ const styles = StyleSheet.create({
   beautyHeroSub: { color: '#857D78', fontSize: 12, marginTop: 3 },
   beautyHeroMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 10 },
   beautyHeroChip: { color: '#A64C25', backgroundColor: '#FCE8DC', borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5, fontSize: 10, fontWeight: '700' },
-  rentalBookingHero: { marginHorizontal: 16, marginTop: 14, padding: 16, borderRadius: 12, borderLeftWidth: 3, borderLeftColor: C.primary, backgroundColor: '#FFFFFF', gap: 5 },
-  rentalBookingKicker: { color: C.primary, fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
-  rentalBookingTitle: { color: C.textPrimary, fontSize: 19, lineHeight: 24, fontWeight: '800' },
-  rentalBookingCompany: { color: C.textSecondary, fontSize: 12 },
-  rentalBookingRate: { color: C.primary, fontSize: 13, fontWeight: '800', marginTop: 3 },
-  rentalBookingSummary: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
-  rentalBookingSummaryText: { flex: 1, color: C.textPrimary, fontSize: 11, fontWeight: '700' },
+  rentalBookingHero: { marginHorizontal: 16, marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1, borderColor: C.border, backgroundColor: '#FFFFFF', gap: 6,
+    shadowColor: '#381456', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 1 },
+  rentalBookingKicker: { color: C.primary, fontSize: 10, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.8 },
+  rentalBookingTitle: { color: C.textPrimary, fontSize: 21, lineHeight: 26, fontWeight: '800', letterSpacing: -0.3 },
+  rentalBookingCompany: { color: C.textSecondary, fontSize: 13 },
+  rentalBookingRate: { color: C.primaryDark, fontSize: 14, fontWeight: '800', marginTop: 2 },
+  rentalBookingSummary: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
+  rentalBookingSummaryText: { flex: 1, color: C.textPrimary, fontSize: 12, fontWeight: '700' },
   rentalBookingSummaryArrow: { color: C.primary, fontSize: 14, fontWeight: '800' },
-  rentalBookingDays: { color: C.textSecondary, fontSize: 10, fontWeight: '700' },
-  rentalDurationLabel: { color: C.primary, fontSize: 11, fontWeight: '800', paddingHorizontal: 12, paddingBottom: 8 },
-  paymentHint: { color: C.textSecondary, fontSize: 12, lineHeight: 18 },
-  rentalPriceBreakdown: { color: C.textSecondary, fontSize: 11, fontWeight: '700', marginTop: 8 },
+  rentalBookingDays: { color: C.textSecondary, fontSize: 11, fontWeight: '700' },
+  rentalDurationRow: { alignItems: 'flex-start', paddingHorizontal: 16, paddingBottom: 12 },
+  rentalQuickDuration: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingBottom: 12 },
+  rentalQuickChip: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: C.border, backgroundColor: '#FFFFFF' },
+  rentalQuickChipActive: { borderColor: C.primary, backgroundColor: C.primaryLight },
+  rentalQuickChipText: { color: C.textSecondary, fontSize: 11, fontWeight: '700' },
+  rentalQuickChipTextActive: { color: C.primaryDark },
+  rentalDurationLabel: { color: C.primaryDark, backgroundColor: C.primaryLight, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, fontSize: 11, fontWeight: '800', overflow: 'hidden' },
+  paymentHint: { color: C.textSecondary, fontSize: 13, lineHeight: 19, paddingHorizontal: 16, paddingTop: 14 },
+  paymentNotice: { marginHorizontal: 16, marginTop: 14, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: C.separator, backgroundColor: '#F7F6FA' },
+  paymentNoticeText: { color: C.textSecondary, fontSize: 12, lineHeight: 17 },
+  rentalPriceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 12, paddingHorizontal: 16 },
+  rentalPriceLabel: { flexShrink: 1, color: C.textPrimary, fontSize: 13, fontWeight: '600' },
+  rentalPriceCount: { color: C.textSecondary, fontSize: 13, fontWeight: '600' },
   paymentMethodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   paymentMethodChip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: C.separator, backgroundColor: '#FFFFFF' },
   paymentMethodChipActive: { borderColor: C.primary, backgroundColor: C.primaryLight },
   paymentMethodText: { color: C.textSecondary, fontSize: 13, fontWeight: '700' },
   paymentMethodTextActive: { color: C.primaryDark },
-  paymentTotalRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
-  paymentTotalLabel: { color: C.textSecondary, fontSize: 13, fontWeight: '700' },
-  paymentTotalValue: { color: C.textPrimary, fontSize: 16, fontWeight: '800' },
+  paymentTotalRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10, marginTop: 14, paddingTop: 12, paddingHorizontal: 16, paddingBottom: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
+  paymentTotalLabel: { color: C.textSecondary, fontSize: 14, fontWeight: '700', marginBottom: 2 },
+  paymentTotalAmount: { flexShrink: 1, flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
+  paymentTotalValue: { flexShrink: 1, color: C.textPrimary, fontSize: 24, fontWeight: '800', letterSpacing: -0.4 },
+  paymentTotalCurrency: { color: C.textSecondary, fontSize: 12, fontWeight: '800', marginBottom: 3 },
 
   heroCard: {
     marginHorizontal: 16,
@@ -1740,11 +1882,12 @@ const styles = StyleSheet.create({
 
   // Sections
   sectionLabel: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     color: C.label,
-    letterSpacing: 0.8,
-    marginTop: 24,
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+    marginTop: 22,
     marginBottom: 8,
     marginHorizontal: 20,
   },
@@ -1752,16 +1895,16 @@ const styles = StyleSheet.create({
   // Card
   card: {
     backgroundColor: C.card,
-    borderRadius: 16,
+    borderRadius: 18,
     marginHorizontal: 16,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: C.separator,
+    borderColor: C.border,
     shadowColor: '#381456',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.07,
-    shadowRadius: 10,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 1,
   },
 
   rowSeparator: {
@@ -1841,10 +1984,15 @@ const styles = StyleSheet.create({
   fieldRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 56,
     paddingHorizontal: 16,
-    paddingVertical: 13,
+    paddingVertical: 10,
     gap: 12,
   },
+  fieldBody: { flex: 1, justifyContent: 'center' },
+  fieldCaption: { fontSize: 10, fontWeight: '700', color: C.label, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 3 },
+  fieldIconWrap: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primaryLight },
+  fieldIconGlyph: { fontSize: 17 },
   fieldIcon: { fontSize: 20, width: 26, textAlign: 'center' },
   fieldInput: {
     flex: 1,
@@ -1853,9 +2001,14 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
   },
   fieldInputMultiline: {
-    minHeight: 80,
+    minHeight: 96,
     textAlignVertical: 'top',
     paddingTop: 2,
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  fieldRowMultiline: {
+    alignItems: 'flex-start',
   },
   pickerRow: {
     position: 'relative',
@@ -1891,8 +2044,9 @@ const styles = StyleSheet.create({
     marginTop: 18,
     marginHorizontal: 16,
     backgroundColor: C.primary,
-    borderRadius: 14,
-    paddingVertical: 15,
+    borderRadius: 16,
+    minHeight: 54,
+    paddingVertical: 14,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: C.primary,
@@ -1909,4 +2063,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
   },
+  submitBtnRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 18 },
+  submitBtnTotal: { color: 'rgba(255,255,255,0.92)', fontSize: 15, fontWeight: '800' },
 });

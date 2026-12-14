@@ -12,9 +12,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { ArrowLeft } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight, Crown } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { updateMyProfile } from '../services/api';
+import { getGamificationProfile, updateMyProfile, uploadMediaAssetIfEnabled } from '../services/api';
 import { auth } from '../services/firebase';
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -45,14 +45,30 @@ export default function ProfileScreen() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [bio, setBio] = useState('');
+  const [phone, setPhone] = useState('');
   const [avatar, setAvatar] = useState('');
+  const [avatarAsset, setAvatarAsset] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [premium, setPremium] = useState(null);
   useEffect(() => {
     setName(user?.name || '');
     setEmail(user?.email || '');
     setBio(user?.bio || '');
+    setPhone(user?.phone || '');
     setAvatar(user?.avatar || '');
-  }, [user?.name, user?.email, user?.bio, user?.avatar]);
+    setAvatarAsset(null);
+  }, [user?.name, user?.email, user?.bio, user?.phone, user?.avatar]);
+  useEffect(() => {
+    if (isGuest) {
+      setPremium(null);
+      return undefined;
+    }
+    let active = true;
+    getGamificationProfile()
+      .then((data) => { if (active) setPremium(data || null); })
+      .catch(() => { if (active) setPremium(null); });
+    return () => { active = false; };
+  }, [isGuest, user?.firebaseUid]);
   const pickAvatar = async () => {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -71,6 +87,7 @@ export default function ProfileScreen() {
       });
       if (!result.canceled && result.assets?.[0]?.uri) {
         setAvatar(result.assets[0].uri);
+        setAvatarAsset(result.assets[0]);
       }
     } catch (e) {
       console.warn('Avatar picker error:', e?.message || e);
@@ -84,6 +101,7 @@ export default function ProfileScreen() {
     const cleanName = name.trim();
     const cleanEmail = email.trim();
     const cleanBio = bio.trim();
+    const cleanPhone = phone.trim();
     const cleanLanguage = activeLanguage;
     if (!cleanName || !cleanEmail) {
       return Alert.alert(t('info'), t('requiredNameEmail'));
@@ -95,13 +113,31 @@ export default function ProfileScreen() {
     try {
       setSaving(true);
       const isLocalAvatar = isLocalAssetUri(avatar) && !String(avatar).includes('/uploads/');
+      const s3Avatar = isLocalAvatar && avatarAsset
+        ? await uploadMediaAssetIfEnabled({
+            asset: { ...avatarAsset, uri: avatar, fileName: avatarAsset.fileName || inferAvatarFileName(avatar), mimeType: avatarAsset.mimeType || inferAvatarMimeType(avatar) },
+            purpose: 'avatar',
+          })
+        : null;
       let payload;
-      if (isLocalAvatar) {
+      if (s3Avatar) {
+        payload = {
+          firebaseUid,
+          name: cleanName,
+          email: cleanEmail,
+          bio: cleanBio,
+          phone: cleanPhone,
+          language: cleanLanguage,
+          avatar: s3Avatar.url,
+          avatarMediaAssetId: s3Avatar.mediaAssetId,
+        };
+      } else if (isLocalAvatar) {
         const formData = new FormData();
         formData.append('firebaseUid', firebaseUid);
         formData.append('name', cleanName);
         formData.append('email', cleanEmail);
         formData.append('bio', cleanBio);
+        formData.append('phone', cleanPhone);
         formData.append('language', cleanLanguage);
         formData.append('avatarFile', {
           uri: avatar,
@@ -115,8 +151,10 @@ export default function ProfileScreen() {
           name: cleanName,
           email: cleanEmail,
           bio: cleanBio,
+          phone: cleanPhone,
           language: cleanLanguage,
           avatar: sanitizeAvatarForServer(avatar),
+          avatarMediaAssetId: avatar === user?.avatar ? user?.avatarMediaAssetId || null : null,
         };
       }
       const updated = await updateMyProfile(payload);
@@ -129,6 +167,7 @@ export default function ProfileScreen() {
         name: cleanName,
         email: cleanEmail,
         bio: cleanBio,
+        phone: cleanPhone,
         language: cleanLanguage,
       };
       await updateUserProfile?.(optimistic);
@@ -138,6 +177,7 @@ export default function ProfileScreen() {
       setName(finalProfile?.name || cleanName);
       setEmail(finalProfile?.email || cleanEmail);
       setBio(finalProfile?.bio || cleanBio);
+      setPhone(finalProfile?.phone || cleanPhone);
       setAvatar(finalProfile?.avatar || '');
       Alert.alert(t('ok', 'OK'), t('profileUpdated'), [
         {
@@ -161,6 +201,49 @@ export default function ProfileScreen() {
           <TouchableOpacity style={[styles.backButton, { backgroundColor: palette.surface }]} onPress={() => navigation.goBack()} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Retour' : 'Back'}><ArrowLeft size={21} color={palette.text} /></TouchableOpacity>
           <Text style={[styles.title, { color: palette.text, textAlign: 'left', flex: 1, marginBottom: 0 }]}>{t('profileTitle')}</Text>
         </View>
+        <TouchableOpacity
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginBottom: 16, borderRadius: 12, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.surface }}
+          onPress={() => navigation.navigate('GoOnPremium')}
+          accessibilityRole="button"
+          accessibilityLabel={activeLanguage === 'fr' ? 'Ouvrir GoOn Premium' : 'Open GoOn Premium'}
+        >
+          <View style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.tint }}>
+            <Crown size={22} color={colors.tintText} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: palette.text, fontSize: 15, fontWeight: '800' }}>GoOn Premium</Text>
+            <Text style={{ color: palette.textMuted, fontSize: 12, marginTop: 2 }}>
+              {premium?.level
+                ? (premium.nextLevel
+                  ? `${premium.level.icon || ''} ${premium.level.name} · ${Math.max(0, Number(premium.nextLevel.threshold || 0) - Number(premium.lifetimePoints || 0))} ${activeLanguage === 'fr' ? 'pts avant la suite' : 'pts to next level'}`
+                  : `${premium.level.icon || ''} ${premium.level.name} · ${activeLanguage === 'fr' ? 'niveau maximal' : 'maximum level'}`)
+                : (activeLanguage === 'fr' ? 'Niveau, badges et missions' : 'Level, badges and missions')}
+            </Text>
+            {premium?.level ? (
+              <View style={{ height: 4, borderRadius: 2, backgroundColor: palette.surfaceRaised, marginTop: 6, overflow: 'hidden' }}>
+                <View style={{ height: 4, width: `${Math.max(0, Math.min(100, Number(premium.level.progress?.percent || 0)))}%`, backgroundColor: colors.pink }} />
+              </View>
+            ) : null}
+          </View>
+          <ChevronRight size={20} color={palette.textMuted} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginBottom: 16, borderRadius: 12, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.surface }}
+          onPress={() => navigation.navigate('Enterprise')}
+          accessibilityRole="button"
+          accessibilityLabel={activeLanguage === 'fr' ? 'Ouvrir mon évolution' : 'Open my progress'}
+        >
+          <View style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.tint }}>
+            <Crown size={22} color={colors.tintText} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: palette.text, fontSize: 15, fontWeight: '800' }}>{activeLanguage === 'fr' ? 'Mon évolution' : 'My progress'}</Text>
+            <Text style={{ color: palette.textMuted, fontSize: 12, marginTop: 2 }}>
+              {activeLanguage === 'fr' ? 'Objectifs, score, badges et conseils' : 'Goals, score, badges and advice'}
+            </Text>
+          </View>
+          <ChevronRight size={20} color={palette.textMuted} />
+        </TouchableOpacity>
         <TouchableOpacity style={styles.avatarWrap} onPress={pickAvatar} activeOpacity={0.85}>
           {resolveAvatarUri(avatar, API_URL) ? (
             <Image source={{ uri: resolveAvatarUri(avatar, API_URL) }} style={styles.avatar} />
@@ -194,6 +277,16 @@ export default function ProfileScreen() {
           placeholder={t('profileEmail')}
           placeholderTextColor={palette.textMuted}
           accessibilityLabel={t('profileEmail')}
+        />
+        <Text style={[styles.label, { color: palette.text }]}>{t('profilePhone', activeLanguage === 'fr' ? 'Telephone' : 'Phone')}</Text>
+        <TextInput
+          value={phone}
+          onChangeText={setPhone}
+          style={[styles.input, { backgroundColor: palette.surface, color: palette.text, borderColor: palette.border }]}
+          placeholder={t('profilePhone', activeLanguage === 'fr' ? 'Telephone' : 'Phone')}
+          placeholderTextColor={palette.textMuted}
+          keyboardType="phone-pad"
+          accessibilityLabel={t('profilePhone', activeLanguage === 'fr' ? 'Telephone' : 'Phone')}
         />
         <Text style={[styles.label, { color: palette.text }]}>{t('profileBio')}</Text>
         <TextInput

@@ -256,35 +256,12 @@ export default function BusinessLocationScreen({ route, navigation }) {
               <View style={styles.mapNotice} pointerEvents="none">
                 <MapPin size={18} color="#9A5B00" />
                 <Text style={styles.mapNoticeText}>{viewerCoordinates
-                  ? (isFrench ? 'Position de l’entreprise non vérifiée. Votre position est indiquée en bleu.' : 'Business location not verified. Your location is shown in blue.')
-                  : (isFrench ? 'Position de l’entreprise non vérifiée. Vue générale.' : 'Business location not verified. General map view.')}</Text>
+                  ? (isFrench ? 'Position de l’entreprise non vérifiée. La carte montre votre zone.' : 'Business location not verified. The map shows your area.')
+                  : (isFrench ? 'Position de l’entreprise non vérifiée. La carte n’est pas centrée sur cette entreprise.' : 'Business location not verified. The map is not centered on this business.')}</Text>
               </View>
             ) : null}
           </View>
-          <View style={styles.nearbySection}>
-            <View style={styles.nearbyHeading}>
-              <Text style={styles.nearbyTitle}>{isFrench ? 'Autour de vous' : 'Near you'}</Text>
-              <Text style={styles.nearbyRadius}>{isFrench ? '5 km · À vol d’oiseau' : '5 km · Straight-line distance'}</Text>
-            </View>
-            {nearbyState === 'loading' ? <ActivityIndicator size="small" color="#8B2FC9" style={styles.nearbyIndicator} />
-              : nearbyState === 'error' ? (
-                <TouchableOpacity onPress={() => setNearbyRetry((value) => value + 1)} style={styles.nearbyMessage} accessibilityRole="button"><Text style={styles.locationActionText}>{isFrench ? 'Impossible de charger. Réessayer' : 'Unable to load. Retry'}</Text></TouchableOpacity>
-              ) : !viewerCoordinates ? (
-                <TouchableOpacity onPress={() => locateViewer(true)} style={styles.nearbyMessage} disabled={locationState === 'loading'} accessibilityRole="button"><Text style={styles.locationActionText}>{locationState === 'loading' ? (isFrench ? 'Recherche de votre position...' : 'Finding your location...') : (isFrench ? 'Activer la localisation' : 'Enable location')}</Text></TouchableOpacity>
-              ) : nearbyCompanies.length ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.nearbyList}>
-                  {nearbyCompanies.map((item) => (
-                    <TouchableOpacity key={String(item._id)} style={styles.nearbyItem} onPress={() => navigation.push('BusinessLocation', { companyId: String(item._id) })} accessibilityRole="button" accessibilityLabel={`${item.name || ''}, ${formatDistance(item.distanceKm, isFrench)}`}>
-                      <BusinessLogo logo={item.logo} name={item.name} size={36} />
-                      <View style={styles.nearbyCopy}>
-                        <Text style={styles.nearbyName} numberOfLines={2}>{item.name || (isFrench ? 'Entreprise' : 'Business')}</Text>
-                        <Text style={styles.nearbyDistance}>{formatDistance(item.distanceKm, isFrench)}</Text>
-                      </View>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              ) : <Text style={styles.nearbyEmpty}>{isFrench ? 'Aucune autre entreprise localisée à proximité.' : 'No other located businesses nearby.'}</Text>}
-          </View>
+          <ScrollView style={styles.lower} contentContainerStyle={styles.lowerContent} showsVerticalScrollIndicator={false}>
           <View style={styles.details}>
             <View style={styles.businessRow}>
               <BusinessLogo logo={company.logo} name={company.name} size={48} />
@@ -299,7 +276,6 @@ export default function BusinessLocationScreen({ route, navigation }) {
               <View style={styles.distanceRow}>
                 <LocateFixed size={16} color="#6A1FA0" />
                 <Text style={styles.distanceText}>{isFrench ? `À ${distanceLabel} de vous` : `${distanceLabel} away`}</Text>
-                <Text style={styles.distanceCaption}>{isFrench ? 'À vol d’oiseau' : 'Straight-line distance'}</Text>
               </View>
             ) : locationState === 'loading' ? (
               <Text style={styles.distanceUnavailable}>{isFrench ? 'Calcul de la distance...' : 'Calculating distance...'}</Text>
@@ -351,6 +327,31 @@ export default function BusinessLocationScreen({ route, navigation }) {
               </TouchableOpacity>
             ) : null}
           </View>
+          <View style={styles.nearbySection}>
+            <View style={styles.nearbyHeading}>
+              <Text style={styles.nearbyTitle}>{isFrench ? 'Autour de vous' : 'Near you'}</Text>
+              <Text style={styles.nearbyRadius}>{isFrench ? '5 km · À vol d’oiseau' : '5 km · Straight-line distance'}</Text>
+            </View>
+            {nearbyState === 'loading' ? <ActivityIndicator size="small" color="#8B2FC9" style={styles.nearbyIndicator} />
+              : nearbyState === 'error' ? (
+                <TouchableOpacity onPress={() => setNearbyRetry((value) => value + 1)} style={styles.nearbyMessage} accessibilityRole="button"><Text style={styles.locationActionText}>{isFrench ? 'Impossible de charger. Réessayer' : 'Unable to load. Retry'}</Text></TouchableOpacity>
+              ) : !viewerCoordinates ? (
+                <TouchableOpacity onPress={() => locateViewer(true)} style={styles.nearbyMessage} disabled={locationState === 'loading'} accessibilityRole="button"><Text style={styles.locationActionText}>{locationState === 'loading' ? (isFrench ? 'Recherche de votre position...' : 'Finding your location...') : (isFrench ? 'Activer la localisation' : 'Enable location')}</Text></TouchableOpacity>
+              ) : nearbyCompanies.length ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.nearbyList}>
+                  {nearbyCompanies.map((item) => (
+                    <TouchableOpacity key={String(item._id)} style={styles.nearbyItem} onPress={() => navigation.push('BusinessLocation', { companyId: String(item._id) })} accessibilityRole="button" accessibilityLabel={`${item.name || ''}, ${formatDistance(item.distanceKm, isFrench)}`}>
+                      <BusinessLogo logo={item.logo} name={item.name} size={36} />
+                      <View style={styles.nearbyCopy}>
+                        <Text style={styles.nearbyName} numberOfLines={2}>{item.name || (isFrench ? 'Entreprise' : 'Business')}</Text>
+                        <Text style={styles.nearbyDistance}>{formatDistance(item.distanceKm, isFrench)}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              ) : <Text style={styles.nearbyEmpty}>{isFrench ? 'Aucune autre entreprise localisée à proximité.' : 'No other located businesses nearby.'}</Text>}
+          </View>
+          </ScrollView>
         </>
       )}
     </SafeAreaView>
@@ -363,13 +364,15 @@ const styles = StyleSheet.create({
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { fontSize: 17, fontWeight: '700', color: '#19171D' },
   headerSpacer: { width: 44 },
-  mapArea: { flex: 1, backgroundColor: '#F0EEF2' },
+  mapArea: { flex: 1, minHeight: 180, backgroundColor: '#F0EEF2' },
+  lower: { flexGrow: 0, flexShrink: 1, backgroundColor: '#FFFFFF' },
+  lowerContent: { paddingBottom: 4 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
   mapNotice: { position: 'absolute', top: 16, left: 16, right: 16, flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 8, backgroundColor: '#FFF4E4', borderWidth: 1, borderColor: '#E8D2AF' },
   mapNoticeText: { flex: 1, color: '#794900', fontSize: 13, lineHeight: 18, fontWeight: '700' },
   emptyTitle: { color: '#19171D', fontWeight: '700', fontSize: 17, textAlign: 'center' },
   emptyText: { color: '#68636F', fontSize: 14, lineHeight: 20, textAlign: 'center', marginTop: 8 },
-  nearbySection: { paddingTop: 12, paddingBottom: 12, borderTopWidth: 1, borderTopColor: '#E3E0E7', backgroundColor: '#FFFFFF' },
+  nearbySection: { paddingTop: 12, paddingBottom: 12, borderTopWidth: 1, borderTopColor: '#E3E0E7', backgroundColor: '#FFFFFF', marginTop: 4 },
   nearbyHeading: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4, paddingHorizontal: 20 },
   nearbyTitle: { color: '#19171D', fontSize: 14, fontWeight: '700' },
   nearbyRadius: { color: '#68636F', fontSize: 11 },

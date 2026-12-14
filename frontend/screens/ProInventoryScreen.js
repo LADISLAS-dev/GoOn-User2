@@ -8,12 +8,12 @@ import {
   SafeAreaView,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import GoonSwitch from '../components/GoonSwitch';
 import { useFocusEffect } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import { Eye } from 'lucide-react-native';
@@ -52,6 +52,15 @@ const EMPTY_PRODUCT = {
 };
 const MOVEMENT_REASONS = ['restock', 'sale', 'return', 'damage', 'adjustment'];
 const formSectionTitle = { color: '#F8F5F7', fontSize: 13, fontWeight: '700', marginTop: 10, marginBottom: 6 };
+
+// Accept typed values such as "$35", "1 000,50" or "35.00".
+function parsePriceInput(value) {
+  const cleaned = String(value ?? '')
+    .replace(/[^0-9.,-]/g, '')
+    .replace(/,/g, '.');
+  if (!cleaned || cleaned === '.' || cleaned === '-' || cleaned === '-.') return NaN;
+  return Number(cleaned);
+}
 
 function currencyScale(currency) {
   try {
@@ -95,6 +104,7 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [productModalVisible, setProductModalVisible] = useState(false);
@@ -104,7 +114,7 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
 
   const changeProductCurrency = async (next) => {
     const previous = form.currency;
-    const amount = Number(String(form.price).replace(',', '.'));
+    const amount = parsePriceInput(form.price);
     let price = form.price;
     if (next && previous && next !== previous && Number.isFinite(amount) && amount > 0) {
       const rates = await loadRates();
@@ -247,6 +257,7 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
     setEditingProductId(null);
     setForm(EMPTY_PRODUCT);
     setLocalMenuImage(null);
+    setFormError('');
     setProductModalVisible(true);
   };
 
@@ -276,6 +287,7 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
       bulkDiscountPercent: String(product.bulkDiscountPercent || 0),
     });
     setLocalMenuImage(null);
+    setFormError('');
     setProductModalVisible(true);
   };
 
@@ -321,19 +333,29 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
 
   const saveProduct = async () => {
     if (isSaving) return;
-    const amount = Number(String(form.price).replace(',', '.'));
+    const name = form.name.trim();
+    if (!name) {
+      setFormError(isFrench ? 'Le nom est obligatoire.' : 'The name is required.');
+      return;
+    }
+    const sku = form.sku.trim().toUpperCase();
+    if (!sku && !restaurantMode && !editingProductId) {
+      setFormError(isFrench ? 'Le code article (SKU) est obligatoire.' : 'The item code (SKU) is required.');
+      return;
+    }
+    const amount = parsePriceInput(form.price);
     const scale = currencyScale(form.currency.trim().toUpperCase());
     if (!Number.isFinite(amount) || amount < 0) {
-      setError(copy.saveError);
+      setFormError(isFrench ? 'Le prix doit être un nombre positif.' : 'The price must be a positive number.');
       return;
     }
 
     setIsSaving(true);
+    setFormError('');
     setError('');
     setNotice('');
     const payload = {
-      name: form.name.trim(),
-      sku: form.sku.trim() || (restaurantMode ? generateMenuSku() : ''),
+      name,
       description: form.description.trim(),
       category: form.category.trim(),
       imageUrl: form.imageUrl || '',
@@ -355,6 +377,9 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
       } : {}),
     };
 
+    // An empty item code keeps the stored value on update, and is generated on create.
+    if (sku || !editingProductId) payload.sku = sku || generateMenuSku();
+
     try {
       if (localMenuImage) payload.imageUrl = await uploadProductImage(companyId, localMenuImage);
       if (editingProductId) await updateProduct(editingProductId, payload);
@@ -364,7 +389,7 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
       setNotice(copy.saved);
       await loadProducts(1);
     } catch (saveError) {
-      setError(saveError?.response?.data?.error || saveError?.message || copy.saveError);
+      setFormError(saveError?.response?.data?.error || saveError?.message || copy.saveError);
     } finally {
       setIsSaving(false);
     }
@@ -468,7 +493,7 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
                 {isAvailable ? copy.available : copy.unavailable}
               </Text>
               {capabilities.canUpdate ? (
-                <Switch
+                <GoonSwitch
                   value={isAvailable}
                   onValueChange={() => toggleProductAvailability(item)}
                   disabled={Boolean(availabilitySavingId) || isSaving}
@@ -621,7 +646,7 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
                       <Text style={styles.retailOptionTitle}>{copy.featured}</Text>
                       <Text style={styles.retailOptionHint}>{copy.featuredHint}</Text>
                     </View>
-                    <Switch value={Boolean(form.isFeatured)} onValueChange={(isFeatured) => setForm((current) => ({ ...current, isFeatured }))} />
+                    <GoonSwitch value={Boolean(form.isFeatured)} onValueChange={(isFeatured) => setForm((current) => ({ ...current, isFeatured }))} />
                   </View>
                 </>
               ) : null}
@@ -630,7 +655,7 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
                   <Text style={formSectionTitle}>{isFrench ? 'Mise en avant' : 'Highlight'}</Text>
                   <View style={[styles.inlineInputs, { alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }]}>
                     <Text style={{ color: '#F8F5F7', fontSize: 13, flex: 1 }}>{isFrench ? 'Plat du chef (bandeau en haut du menu)' : 'Chef’s pick (banner at the top of the menu)'}</Text>
-                    <Switch value={Boolean(form.isFeatured)} onValueChange={(isFeatured) => setForm((current) => ({ ...current, isFeatured }))} />
+                    <GoonSwitch value={Boolean(form.isFeatured)} onValueChange={(isFeatured) => setForm((current) => ({ ...current, isFeatured }))} />
                   </View>
                   <View style={styles.inlineInputs}>
                     {[['', isFrench ? 'Aucun' : 'None'], ['new', isFrench ? 'Nouveau' : 'New'], ['limited', isFrench ? 'Limité' : 'Limited'], ['offer', isFrench ? 'Offre' : 'Offer']].map(([value, label]) => (
@@ -672,10 +697,14 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
               ) : null}
               {restaurantMode ? <Text style={formSectionTitle}>{copy.stock}</Text> : null}
               <TextInput style={[styles.input, restaurantMode && restaurantStyles.input]} placeholder={copy.reorderPoint} placeholderTextColor={restaurantMode ? '#81798C' : undefined} value={form.reorderPoint} onChangeText={(reorderPoint) => setForm((current) => ({ ...current, reorderPoint }))} keyboardType="number-pad" />
-              <TouchableOpacity style={[styles.saveButton, restaurantMode && restaurantStyles.saveButton, isSaving && styles.buttonDisabled]} onPress={saveProduct} disabled={isSaving}>
-                <Text style={styles.saveButtonText}>{isSaving ? '…' : copy.save}</Text>
-              </TouchableOpacity>
+              {restaurantMode ? <Text style={restaurantStyles.fieldHint}>{isFrench ? 'Ce nombre est le seuil d’alerte de stock, pas la quantité disponible.' : 'This number is the low-stock alert threshold, not the quantity on hand.'}</Text> : null}
             </ScrollView>
+            {!!formError && (
+              <Text accessibilityRole="alert" style={[styles.formErrorText, restaurantMode && restaurantStyles.formErrorText]}>{formError}</Text>
+            )}
+            <TouchableOpacity style={[styles.saveButton, restaurantMode && restaurantStyles.saveButton, isSaving && styles.buttonDisabled]} onPress={saveProduct} disabled={isSaving}>
+              <Text style={styles.saveButtonText}>{isSaving ? '…' : copy.save}</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -800,6 +829,7 @@ const styles = StyleSheet.create({
   saveButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 8, borderRadius: 9, backgroundColor: COLORS.accent },
   buttonDisabled: { opacity: 0.5 },
   saveButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
+  formErrorText: { color: COLORS.danger, fontSize: 12, lineHeight: 16, marginTop: 8 },
   reasonOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 9 },
   reasonOption: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 9, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
   reasonOptionActive: { borderColor: COLORS.accent, backgroundColor: '#F1EAFE' },
@@ -811,7 +841,7 @@ const styles = StyleSheet.create({
 });
 
 const restaurantStyles = StyleSheet.create({
-  root: { backgroundColor: '#0D0B12' },
+  root: { backgroundColor: '#100D13' },
   header: { paddingTop: 18, paddingBottom: 16 },
   eyebrow: { color: '#C4B5FD', letterSpacing: 1.1 },
   title: { color: '#F6F2FA', fontSize: 26, letterSpacing: 0 },
@@ -820,7 +850,7 @@ const restaurantStyles = StyleSheet.create({
   addButtonWide: { width: 'auto', paddingHorizontal: 12, minWidth: 42 },
   addButtonText: { fontSize: 12, lineHeight: 16, fontWeight: '800' },
   permissionHint: { color: '#F5BD62', fontSize: 11, lineHeight: 15, marginHorizontal: 18, marginTop: 6 },
-  searchInput: { backgroundColor: '#17141E', borderColor: '#30283B', color: '#F6F2FA', borderRadius: 12, height: 46 },
+  searchInput: { backgroundColor: '#19151D', borderColor: '#30283B', color: '#F6F2FA', borderRadius: 12, height: 46 },
   lowStockFilter: { minHeight: 44 },
   filterLabel: { color: '#D8D1E2' },
   resultCount: { color: '#A9A1B3' },
@@ -828,7 +858,7 @@ const restaurantStyles = StyleSheet.create({
   errorText: { color: '#F08D9C' },
   retryText: { color: '#C4B5FD' },
   listContent: { paddingTop: 8, paddingBottom: 120 },
-  productRow: { marginBottom: 10, padding: 13, borderRadius: 13, borderWidth: 1, borderColor: '#30283B', backgroundColor: '#17141E' },
+  productRow: { marginBottom: 10, padding: 13, borderRadius: 13, borderWidth: 1, borderColor: '#30283B', backgroundColor: '#19151D' },
   productIcon: { width: 48, height: 48, borderRadius: 14, marginRight: 12, backgroundColor: '#30223F' },
   productPhoto: { width: 58, height: 70, borderRadius: 12, marginRight: 12, backgroundColor: '#30223F' },
   productName: { color: '#F6F2FA', fontSize: 15, fontWeight: '700' },
@@ -845,17 +875,19 @@ const restaurantStyles = StyleSheet.create({
   emptyState: { flex: 1 },
   emptyText: { color: '#A9A1B3' },
   modalBackdrop: { backgroundColor: 'rgba(0,0,0,0.72)' },
-  modalSheet: { backgroundColor: '#17141E', borderColor: '#30283B', borderWidth: 1 },
+  modalSheet: { backgroundColor: '#19151D', borderColor: '#30283B', borderWidth: 1 },
   modalTitle: { color: '#F6F2FA' },
   closeText: { color: '#C4B5FD' },
   input: { backgroundColor: '#211B2B', borderColor: '#3A3047', color: '#F6F2FA' },
-  saveButton: { backgroundColor: '#8B5CF6' },
+  saveButton: { backgroundColor: '#8B5CF6', marginTop: 10 },
+  formErrorText: { color: '#F08D9C' },
+  fieldHint: { color: '#A9A1B3', fontSize: 11, lineHeight: 15, marginTop: -3, marginBottom: 8 },
   reasonOption: { backgroundColor: '#211B2B', borderColor: '#3A3047' },
   reasonOptionActive: { backgroundColor: '#38264D', borderColor: '#8B5CF6' },
   reasonText: { color: '#D8D1E2' },
   reasonTextActive: { color: '#E9DDFF' },
   movementReason: { color: '#F6F2FA' },
-  photoField: { marginBottom: 10, padding: 10, borderWidth: 1, borderColor: '#3A3047', borderRadius: 10, backgroundColor: '#17141E' },
+  photoField: { marginBottom: 10, padding: 10, borderWidth: 1, borderColor: '#3A3047', borderRadius: 10, backgroundColor: '#19151D' },
   photoPreview: { width: '100%', height: 150, borderRadius: 8, backgroundColor: '#211B2B' },
   photoPlaceholder: { width: '100%', height: 100, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: '#211B2B' },
   photoPlaceholderIcon: { fontSize: 32 },

@@ -1,5 +1,13 @@
 import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import GoonSwitch from '../GoonSwitch';
 import ScreenModal, { PrimaryButton } from './ScreenModal';
 import RangeSlider from './RangeSlider';
 import { ALLERGEN_ICONS, SORT_KEYS, TAG_ICONS } from './theme';
@@ -77,14 +85,14 @@ export default function FiltersScreen({
             <View key={key} style={styles.switchRow}>
               <Text style={styles.switchIcon}>{ALLERGEN_ICONS[key] || TAG_ICONS[key]}</Text>
               <Text style={styles.switchLabel}>{copy.no} {labels[key]}</Text>
-              <Switch value={excluded.includes(key)} onValueChange={() => toggleExcluded(key)} trackColor={{ true: COLORS.pink, false: COLORS.surfaceRaised }} thumbColor="#FFFFFF" />
+              <GoonSwitch value={excluded.includes(key)} onValueChange={() => toggleExcluded(key)} trackColor={{ true: COLORS.pink, false: COLORS.surfaceRaised }} thumbColor="#FFFFFF" />
             </View>
           ))}
           {POSITIVE_TAGS.map((key) => (
             <View key={key} style={styles.switchRow}>
               <Text style={styles.switchIcon}>{TAG_ICONS[key]}</Text>
               <Text style={styles.switchLabel}>{labels[key]} · {copy.only}</Text>
-              <Switch value={requiredTags.includes(key)} onValueChange={() => toggleTag(key)} trackColor={{ true: COLORS.pink, false: COLORS.surfaceRaised }} thumbColor="#FFFFFF" />
+              <GoonSwitch value={requiredTags.includes(key)} onValueChange={() => toggleTag(key)} trackColor={{ true: COLORS.pink, false: COLORS.surfaceRaised }} thumbColor="#FFFFFF" />
             </View>
           ))}
         </View>

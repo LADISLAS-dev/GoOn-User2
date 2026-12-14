@@ -639,15 +639,15 @@ export default function CreateCompanyScreen() {
                     <Text style={styles.coordLabel}>Precision GPS: <Text style={styles.coordValue}>~{locationAccuracy} m</Text></Text>
                   )}
                   {locationUpdatedAt && (
-                    <Text style={styles.coordMeta}>Mis a jour: {locationUpdatedAt.toLocaleTimeString()}</Text>
+                    <Text style={styles.coordMeta}>{t('updatedAtLabel', 'Updated:')} {locationUpdatedAt.toLocaleTimeString()}</Text>
                   )}
                 </View>
               </>
             )}
           </FieldCard>
           {/* Image de Background */}
-          <SectionLabel text="IMAGE DE FOND" />
-          <Text style={styles.categoryHelperText}>Sélectionnez une image de fond pour la fiche entreprise (format paysage)</Text>
+          <SectionLabel text={t('backgroundImageLabel', 'BACKGROUND IMAGE')} />
+          <Text style={styles.categoryHelperText}>{t('backgroundImageHelper', 'Choose a background image for the company page (landscape format)')}</Text>
           <View style={styles.backgroundSection}>
             <TouchableOpacity
               style={styles.backgroundPicker}
@@ -664,8 +664,8 @@ export default function CreateCompanyScreen() {
               ) : (
                 <View style={styles.backgroundPlaceholder}>
                   <Text style={styles.bgPlaceholderIcon}>🖼️</Text>
-                  <Text style={styles.bgPlaceholderText}>Ajouter une image</Text>
-                  <Text style={styles.bgPlaceholderSub}>Format paysage recommandé</Text>
+                  <Text style={styles.bgPlaceholderText}>{t('addImage', 'Add an image')}</Text>
+                  <Text style={styles.bgPlaceholderSub}>{t('landscapeRecommended', 'Landscape format recommended')}</Text>
                 </View>
               )}
             </TouchableOpacity>

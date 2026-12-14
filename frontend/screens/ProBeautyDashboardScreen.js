@@ -10,7 +10,7 @@ import { useLazyImagePicker } from '../hooks/useLazyImagePicker';
 import { DEFAULT_BEAUTY_SERVICE_CATEGORIES } from '../components/BeautyFashionProfileExperience';
 
 const COLORS = {
-  background: '#0D0B12', surface: '#17141E', surfaceRaised: '#211B2B', border: '#30283B',
+  background: '#100D13', surface: '#19151D', surfaceRaised: '#211B2B', border: '#30283B',
   text: '#F6F2FA', muted: '#A9A1B3', violet: '#8B5CF6', violetLight: '#C4B5FD',
   accent: '#F47732', green: '#53D69A', amber: '#F5BD62',
   red: '#F87171',

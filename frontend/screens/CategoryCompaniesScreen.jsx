@@ -258,7 +258,6 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
   onEdit,
   onDelete,
   index,
-  scrollY,
   currentUser,
   actionHintLabel,
   editLabel,
@@ -276,30 +275,6 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
   const [showActionMenu, setShowActionMenu] = React.useState(false);
   const [failedBackgroundUri, setFailedBackgroundUri] = React.useState('');
   const [failedLogoUri, setFailedLogoUri] = React.useState('');
-
-  const inputRange = [
-    (index - 1) * CARD_STACK_STEP,
-    index * CARD_STACK_STEP,
-    (index + 1) * CARD_STACK_STEP,
-  ];
-
-  const scrollScale = scrollY.interpolate({
-    inputRange,
-    outputRange: [0.96, 1, 0.3],
-    extrapolate: 'clamp',
-  });
-
-  const scrollOpacity = scrollY.interpolate({
-    inputRange,
-    outputRange: [0.85, 1, 0.85],
-    extrapolate: 'clamp',
-  });
-
-  const scrollTranslateY = scrollY.interpolate({
-    inputRange,
-    outputRange: [2, 0, -2],
-    extrapolate: 'clamp',
-  });
 
   useEffect(() => {
     Animated.parallel([
@@ -365,12 +340,9 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
     <Animated.View
       style={[
         {
-          opacity: Animated.multiply(opacityAnim, scrollOpacity),
-          transform: [
-            { scale: Animated.multiply(scaleAnim, scrollScale) },
-            { translateY: scrollTranslateY },
-          ],
-          marginBottom: -CARD_OVERLAP,
+          opacity: opacityAnim,
+          transform: [{ scale: scaleAnim }],
+          marginBottom: 14,
           zIndex: index,
           elevation: index,
         },
@@ -426,14 +398,7 @@ const PremiumCompanyCard = React.memo(function PremiumCompanyCard({
       )}
 
       {/* Card Content */}
-      <Animated.View
-        style={{
-          transform: [
-            { scale: Animated.multiply(scaleAnim, scrollScale) },
-            { translateY: scrollTranslateY },
-          ],
-        }}
-      >
+      <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
         <TouchableOpacity
           activeOpacity={1}
           onPressIn={handlePressIn}
@@ -565,7 +530,7 @@ export default function CategoryCompaniesScreen() {
   const [mediaUploading, setMediaUploading] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
   const loadInFlightRef = useRef(false);
-  const scrollY = useRef(new Animated.Value(0)).current;
+
   const listRef = useRef(null);
   const imagePicker = useLazyImagePicker();
   const tr = useCallback((key, fallback) => {
@@ -671,8 +636,6 @@ export default function CategoryCompaniesScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      // Ensure card stack animation starts from a stable state on every screen re-entry.
-      scrollY.setValue(0);
       requestAnimationFrame(() => {
         listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
       });
@@ -694,13 +657,8 @@ export default function CategoryCompaniesScreen() {
       }
     });
 
-    const intervalId = setInterval(() => {
-      loadCompanies();
-    }, 60 * 1000);
-
     return () => {
       appStateSub.remove();
-      clearInterval(intervalId);
     };
   }, [isFocused, loadCompanies]);
 
@@ -1073,7 +1031,7 @@ export default function CategoryCompaniesScreen() {
           </Text>
         </View>
       ) : (
-        <Animated.FlatList
+        <FlatList
           ref={listRef}
           data={filteredCompanies}
           renderItem={({ item, index }) => (
@@ -1085,7 +1043,6 @@ export default function CategoryCompaniesScreen() {
               onEdit={openEditModal}
               onDelete={deleteCompany}
               index={index}
-              scrollY={scrollY}
               currentUser={user}
               actionHintLabel={tr('chooseAction', 'Choose an action')}
               editLabel={tr('edit', 'Edit')}
@@ -1102,11 +1059,6 @@ export default function CategoryCompaniesScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
-          onScroll={Animated.event(
-            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-            { useNativeDriver: true }
-          )}
-          scrollEventThrottle={16}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           ListFooterComponent={<View style={styles.listFooterSpacer} />}
         />

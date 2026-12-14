@@ -19,7 +19,7 @@ import {
   Keyboard,
   KeyboardAvoidingView
 } from "react-native";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import { Share } from "react-native";
@@ -389,6 +389,7 @@ const buildCarouselMediaSource = (rawValue = "") => {
 export default function CompanyDetailScreen({ route, navigation }) {
   const { user, isGuest, updateUserProfile } = useUser();
   const { colors: themeColors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const { t, activeLanguage } = useLanguage();
   const businessTypes = useBusinessTypes(CATEGORIES, activeLanguage);
@@ -424,6 +425,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const [customerAssistantVisible, setCustomerAssistantVisible] = useState(false);
   const customerAssistantScrollRef = useRef(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [carouselIndex, setCarouselIndex] = useState(0);
   const [activeTab, setActiveTab] = useState(['PRODUCT', 'PROMOTION'].includes(String(route?.params?.targetType || '').toUpperCase()) ? 'products' : 'services');
   const [uploading, setUploading] = useState(false);
@@ -475,6 +478,12 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const isRestaurantBusiness = normalizeCompanyCategories(company).includes('2');
   const isTechnologyBusiness = normalizeCompanyCategories(company).includes('1');
   const isBeautyBusiness = String(company?.businessTypeId || primaryCategoryId) === '3';
+  const customerAssistantAvailable = Boolean(
+    company && (
+      String(company?.setupStatus || '').toLowerCase() === 'ready' ||
+      Boolean(company?.profileValidatedAt)
+    )
+  );
   const businessTypeLabel = businessTypes.find((category) => category.id === primaryCategoryId)?.label || '';
   const isVehicleRentalBusiness = isVehicleRentalCompany(company, services, businessTypeLabel);
   const isHealthBusiness = normalizeCompanyCategories(company).includes('4');
@@ -628,6 +637,14 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const sendCustomerAssistantMessage = async () => {
     const question = customerAssistantInput.trim();
     if (!companyId || !question || customerAssistantLoading) return;
+    if (!customerAssistantAvailable) {
+      setCustomerAssistantError(
+        activeLanguage === 'fr'
+          ? 'L’assistant n’est pas encore disponible pour cette entreprise.'
+          : 'The assistant is not available for this business yet.'
+      );
+      return;
+    }
     const previousMessages = customerAssistantMessages.slice(-6);
     const requestMessages = [...previousMessages, { role: 'user', content: question }];
     setCustomerAssistantMessages(requestMessages);
@@ -643,8 +660,13 @@ export default function CompanyDetailScreen({ route, navigation }) {
       setCustomerAssistantMessages([...requestMessages, { role: 'assistant', content: answer }].slice(-8));
     } catch (error) {
       setCustomerAssistantMessages(previousMessages);
+      const unavailable = error?.response?.status === 404;
       setCustomerAssistantError(
-        error?.response?.data?.error || (activeLanguage === 'fr' ? 'Le service client est indisponible pour le moment.' : 'Customer support is unavailable right now.')
+        unavailable
+          ? activeLanguage === 'fr'
+            ? 'L’assistant n’est pas encore disponible pour cette entreprise. Utilisez ses coordonnées pour la contacter.'
+            : 'The assistant is not available for this business yet. Use its contact details to reach it.'
+          : error?.response?.data?.error || (activeLanguage === 'fr' ? 'Le service client est indisponible pour le moment.' : 'Customer support is unavailable right now.')
       );
     } finally {
       setCustomerAssistantLoading(false);
@@ -735,6 +757,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
     }
 
     let isMounted = true;
+    setLoadFailed(false);
+    setLoading(true);
 
     (async () => {
       let cachedData = null;
@@ -755,8 +779,10 @@ export default function CompanyDetailScreen({ route, navigation }) {
           saveLocal(companyId, currentUserId, dataWithUser);
         }
       } catch (e) {
+        // Keep the screen usable: show a message with Retry, no blocking alert.
         if (!cachedData && isMounted) {
-          Alert.alert(t('error', 'Error'), t('myCompanyLoadError', 'Unable to load your company.'));
+          console.warn('load company failed:', e?.message || e);
+          setLoadFailed(true);
         }
       } finally {
         if (isMounted) setLoading(false);
@@ -766,7 +792,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
     return () => {
       isMounted = false;
     };
-  }, [companyId, currentUserId]);
+  }, [companyId, currentUserId, reloadKey]);
 
   useEffect(() => {
     if (!companyId || !user?._id || isGuest || isOwner || !isCompanyPubliclyVisible(company)) return;
@@ -1337,6 +1363,21 @@ export default function CompanyDetailScreen({ route, navigation }) {
     );
   }
   if (!company) {
+    if (loadFailed) {
+      return (
+        <View style={styles.center}>
+          <Text style={styles.loadErrorTitle}>{activeLanguage === 'fr' ? 'Impossible de charger cette entreprise.' : 'Unable to load this business.'}</Text>
+          <Text style={styles.loadErrorText}>{activeLanguage === 'fr' ? 'Vérifie ta connexion, puis réessaie.' : 'Check your connection, then try again.'}</Text>
+          <TouchableOpacity
+            style={styles.loadErrorButton}
+            onPress={() => { setLoadFailed(false); setReloadKey((value) => value + 1); }}
+            accessibilityRole="button"
+          >
+            <Text style={styles.loadErrorButtonText}>{t('retry', 'Retry')}</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
     return (
       <View style={styles.center}>
         <Text>{t('companyNotFound', 'Company not found')}</Text>
@@ -2048,8 +2089,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
         <View style={{ height: isRestaurantBusiness ? 185 : 40 }} />
       </ScrollView>
 
-      {isCompanyPubliclyVisible(company) && !isBeautyBusiness ? (
-        <View style={styles.customerAssistantDock}>
+      {company ? (
+        <View style={[styles.customerAssistantDock, { bottom: 84 + insets.bottom }]}>
           <TouchableOpacity
             style={[styles.customerAssistantFab, { backgroundColor: categoryVisual.accent }]}
             onPress={() => setCustomerAssistantVisible(true)}
@@ -2063,7 +2104,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
       ) : null}
 
       <Modal
-        visible={customerAssistantVisible && isCompanyPubliclyVisible(company) && !isBeautyBusiness}
+        visible={customerAssistantVisible && Boolean(company)}
         transparent
         animationType="slide"
         onRequestClose={() => setCustomerAssistantVisible(false)}
@@ -2106,7 +2147,18 @@ export default function CompanyDetailScreen({ route, navigation }) {
               keyboardShouldPersistTaps="handled"
               onContentSizeChange={() => customerAssistantScrollRef.current?.scrollToEnd({ animated: true })}
             >
-              {customerAssistantMessages.length === 0 ? (
+              {!customerAssistantAvailable ? (
+                <View style={[styles.customerAssistantUnavailable, { borderColor: themeColors.border, backgroundColor: themeColors.background }]}>
+                  <Text style={[styles.customerAssistantUnavailableTitle, { color: themeColors.text }]}>{
+                    activeLanguage === 'fr' ? 'Assistant bientôt disponible' : 'Assistant coming soon'
+                  }</Text>
+                  <Text style={[styles.customerAssistantHint, { color: themeColors.muted }]}>{
+                    activeLanguage === 'fr'
+                      ? 'Cette entreprise n’a pas encore terminé sa fiche. Vous pouvez la contacter avec ses coordonnées affichées sur la page.'
+                      : 'This business has not completed its profile yet. You can contact it with the details shown on the page.'
+                  }</Text>
+                </View>
+              ) : customerAssistantMessages.length === 0 ? (
                 <Text style={[styles.customerAssistantHint, { color: themeColors.muted }]}>
                   {activeLanguage === 'fr'
                     ? isProductCatalogBusiness
@@ -2134,8 +2186,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
                 </View>
               )}
             </ScrollView>
-            {customerAssistantError ? <Text style={styles.customerAssistantError}>{customerAssistantError}</Text> : null}
-            <SafeAreaView edges={['bottom']} style={[styles.customerAssistantSafeArea, { backgroundColor: themeColors.surface }]}>
+            {customerAssistantAvailable && customerAssistantError ? <Text style={styles.customerAssistantError}>{customerAssistantError}</Text> : null}
+            {customerAssistantAvailable ? <SafeAreaView edges={['bottom']} style={[styles.customerAssistantSafeArea, { backgroundColor: themeColors.surface }]}>
               <View style={styles.customerAssistantComposer}>
                 <TextInput
                   value={customerAssistantInput}
@@ -2158,7 +2210,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
                   {customerAssistantLoading ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Send size={15} color="#FFFFFF" />}
                 </TouchableOpacity>
               </View>
-            </SafeAreaView>
+            </SafeAreaView> : null}
           </KeyboardAvoidingView>
         </View>
       </Modal>
@@ -2612,10 +2664,14 @@ const styles = StyleSheet.create({
   scrollContent: { paddingBottom: 184 },
   restaurantRoot: { backgroundColor: '#100D13' },
   restaurantHeader: { backgroundColor: '#7026B9', borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
-  beautyHeaderOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30, paddingBottom: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, shadowOpacity: 0, elevation: 0 },
+  beautyHeaderOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30, paddingBottom: 0, shadowOpacity: 0, elevation: 0 },
   beautyHeaderIconBtn: { backgroundColor: 'rgba(0,0,0,0.3)', borderRadius: 20 },
   restaurantScrollContent: { paddingBottom: 210 },
-  center: { flex: 1, justifyContent: "center", alignItems: "center" },
+  center: { flex: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: 24 },
+  loadErrorTitle: { color: "#19171D", fontSize: 16, fontWeight: "700", textAlign: "center" },
+  loadErrorText: { color: "#68636F", fontSize: 13, lineHeight: 19, textAlign: "center", marginTop: 6 },
+  loadErrorButton: { marginTop: 14, minHeight: 44, paddingHorizontal: 22, borderRadius: 10, backgroundColor: PURPLE, alignItems: "center", justifyContent: "center" },
+  loadErrorButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
 
   uploadOverlay: {
     position: "absolute",
@@ -2896,7 +2952,7 @@ const styles = StyleSheet.create({
   experiencePanelBody: { color: '#55515D', fontSize: 13, lineHeight: 19 },
   experiencePanelAction: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, marginTop: 4, borderRadius: 8 },
   experiencePanelActionText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  customerAssistantDock: { minHeight: 72, alignItems: 'flex-end', justifyContent: 'center', paddingHorizontal: 18 },
+  customerAssistantDock: { position: 'absolute', right: 18, alignItems: 'flex-end', zIndex: 30 },
   customerAssistantFab: { elevation: 8, width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.24, shadowRadius: 8 },
   customerAssistantFabSparkle: { position: 'absolute', top: 1, right: 1, width: 20, height: 20, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#FFFFFF' },
   customerAssistantModalRoot: { flex: 1, justifyContent: 'flex-end' },
@@ -2913,6 +2969,8 @@ const styles = StyleSheet.create({
   customerAssistantTitle: { fontSize: 14, fontWeight: '800' },
   customerAssistantSubtitle: { fontSize: 10, marginTop: 2 },
   customerAssistantHint: { fontSize: 11, lineHeight: 16, marginTop: 10, marginBottom: 10 },
+  customerAssistantUnavailable: { marginTop: 14, padding: 14, borderWidth: 1, borderRadius: 12, gap: 2 },
+  customerAssistantUnavailableTitle: { fontSize: 13, fontWeight: '800' },
   customerAssistantTranscript: { gap: 7, marginTop: 12, marginBottom: 10 },
   customerAssistantBubble: { maxWidth: '90%', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10 },
   customerAssistantUserBubble: { alignSelf: 'flex-end' },
@@ -2949,7 +3007,7 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     paddingBottom: 8,
     borderRadius: 16,
-    backgroundColor: '#111016',
+    backgroundColor: '#19151D',
     borderWidth: 1,
     borderColor: '#2D2637',
   },

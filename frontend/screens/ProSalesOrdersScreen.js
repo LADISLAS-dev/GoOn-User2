@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,7 +15,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { useLanguage } from '../context/LanguageContext';
-import { createInvoiceFromSalesOrder, createSalesOrder, getCompanyById, getCustomers, getProducts, getSalesOrders, recordSalesOrderPayment, transitionSalesOrder, updateCompanyDeliveryZones } from '../services/api';
+import { createInvoiceFromSalesOrder, createSalesOrder, getCompanyById, getCustomers, getMyCompany, getMyProAccess, getProducts, getSalesOrders, recordSalesOrderPayment, transitionSalesOrder, updateCompanyDeliveryZones } from '../services/api';
 import { getProductCatalogCategoryId } from '../utils/businessTypes';
 import { unitPrice } from '../utils/dishPricing';
 
@@ -61,7 +61,7 @@ function ActionButton({ label, onPress, disabled, tone = 'accent' }) {
   );
 }
 
-export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = false, navigation }) {
+export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = false, navigation, route }) {
   const { activeLanguage } = useLanguage();
   const isFrench = activeLanguage === 'fr';
   const locale = isFrench ? 'fr-FR' : 'en-US';
@@ -91,17 +91,52 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentIdempotencyKey, setPaymentIdempotencyKey] = useState('');
+  const [highlightOrderId, setHighlightOrderId] = useState('');
+  const [resolvedCompanyId, setResolvedCompanyId] = useState('');
+  const listRef = useRef(null);
+  const appliedFocusRef = useRef('');
+  // A notification or a deep link can open this tab without the business id.
+  const activeCompanyId = companyId || resolvedCompanyId;
+  const focusCompanyId = String(route?.params?.focusCompanyId || '').trim();
+  // A notification can target another business than the one the Pro space opens by default.
+  const orderCompanyId = focusCompanyId || activeCompanyId;
+  const [orderCompanyName, setOrderCompanyName] = useState('');
+  // Writing actions stay on the business of the Pro space, not on a business opened from a notification.
+  const sameBusiness = !focusCompanyId || (Boolean(activeCompanyId) && focusCompanyId === activeCompanyId);
+
+  useEffect(() => {
+    if (companyId) return undefined;
+    let active = true;
+    (async () => {
+      try {
+        const access = await getMyProAccess();
+        if (access?.companyId) {
+          if (active) setResolvedCompanyId(String(access.companyId));
+          return;
+        }
+        const company = await getMyCompany();
+        const id = String(company?._id || company?.id || '').trim();
+        if (active && id) setResolvedCompanyId(id);
+      } catch (_) {
+        // The screen shows the missing business message.
+      }
+    })();
+    return () => { active = false; };
+  }, [companyId]);
 
   const copy = isFrench
     ? {
         title: 'Commandes de vente', subtitle: 'Préparez les commandes et suivez leur exécution.',
-        create: 'Nouvelle commande', empty: 'Aucune commande de vente.', loadingError: 'Impossible de charger les commandes.',
+        create: 'Nouvelle commande', empty: 'Aucune commande de vente.',         loadingError: 'Impossible de charger les commandes.', retry: 'Réessayer',
         createError: 'Impossible de créer la commande.', saved: 'Commande créée.',
         customer: 'Client', customerName: 'Nom du client', email: 'E-mail', phone: 'Téléphone',
         savedCustomers: 'Clients enregistrés', manualCustomer: 'Saisie manuelle',
         products: 'Produits', chooseProduct: 'Sélectionnez un produit', quantity: 'Quantité', addLine: 'Ajouter',
         lines: 'Articles', noLines: 'Ajoutez au moins un produit.', notes: 'Notes', save: 'Créer le brouillon',
-        cancel: 'Annuler', remove: 'Retirer', total: 'Total', confirm: 'Confirmer', fulfill: 'Marquer livrée',
+        cancel: 'Annuler', remove: 'Retirer', total: 'Total',         confirm: 'Confirmer', fulfill: 'Marquer livrée',
+        confirmAtVenue: 'Accepter · encaisser sur place',
+        confirmAtVenueTitle: 'Accepter et encaisser sur place ?',
+        confirmAtVenueBody: 'Le paiement en ligne du client n’a pas abouti. La commande passera en paiement sur place. Le stock sera déduit.',
         cancelOrder: 'Annuler la commande', confirmTitle: 'Confirmer cette commande ?',
         confirmBody: 'Le stock sera déduit immédiatement.', cancelTitle: 'Annuler cette commande ?',
         cancelBody: 'Si elle est confirmée, les quantités seront remises en stock.',
@@ -124,16 +159,22 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
         deliveryZones: 'Zones de livraison', deliveryZonesHint: 'Ajoute des tranches de distance et leurs frais en USD. La position du commerce doit être configurée.',
         maxDistance: 'Jusqu’à (km)', deliveryFee: 'Frais (USD)', addZone: 'Ajouter une tranche', saveZones: 'Enregistrer les zones', zonesSaved: 'Zones de livraison enregistrées.',
         deliveryLabel: 'Livraison', pickupLabel: 'Retrait',
+        focusedHint: 'Ouverte depuis la notification · à traiter',
+        focusCompanyPrefix: 'Commandes de',
+        focusMissing: 'Cette commande n’est pas dans la liste de cette entreprise.',
       }
     : {
         title: 'Sales orders', subtitle: 'Prepare orders and track their fulfillment.',
-        create: 'New order', empty: 'No sales orders yet.', loadingError: 'Unable to load sales orders.',
+        create: 'New order', empty: 'No sales orders yet.',         loadingError: 'Unable to load sales orders.', retry: 'Retry',
         createError: 'Unable to create the order.', saved: 'Order created.',
         customer: 'Customer', customerName: 'Customer name', email: 'Email', phone: 'Phone',
         savedCustomers: 'Saved customers', manualCustomer: 'Enter manually',
         products: 'Products', chooseProduct: 'Select a product', quantity: 'Quantity', addLine: 'Add',
         lines: 'Items', noLines: 'Add at least one product.', notes: 'Notes', save: 'Create draft',
         cancel: 'Close', remove: 'Remove', total: 'Total', confirm: 'Confirm', fulfill: 'Mark fulfilled',
+        confirmAtVenue: 'Accept · pay on site',
+        confirmAtVenueTitle: 'Accept and get paid on site?',
+        confirmAtVenueBody: 'The customer online payment did not complete. The order will be paid on site. Stock will be deducted.',
         cancelOrder: 'Cancel order', confirmTitle: 'Confirm this order?',
         confirmBody: 'Stock will be deducted immediately.', cancelTitle: 'Cancel this order?',
         cancelBody: 'If confirmed, the quantities will be returned to stock.',
@@ -156,25 +197,51 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
         deliveryZones: 'Delivery zones', deliveryZonesHint: 'Add distance bands and their fees in USD. The store location must be configured.',
         maxDistance: 'Up to (km)', deliveryFee: 'Fee (USD)', addZone: 'Add distance band', saveZones: 'Save zones', zonesSaved: 'Delivery zones saved.',
         deliveryLabel: 'Delivery', pickupLabel: 'Pickup',
+        focusedHint: 'Opened from the notification · needs action',
+        focusCompanyPrefix: 'Orders for',
+        focusMissing: 'This order is not in this business list.',
       };
 
   const loadData = useCallback(async () => {
-    if (!companyId) {
-      setError(copy.loadingError);
+    if (!orderCompanyId) {
+      setError(`${copy.loadingError} (no business id)`);
       setIsLoading(false);
       return;
     }
+    const companyId = orderCompanyId;
     setIsLoading(true);
     setError('');
+    const describeError = (loadError) => {
+      const status = loadError?.response?.status;
+      const serverMessage = loadError?.response?.data?.error;
+      const code = loadError?.code ? ` [${loadError.code}]` : '';
+      if (serverMessage) return status ? `${status} · ${serverMessage}` : `${serverMessage}${code}`;
+      if (loadError?.message) return status ? `${status} · ${loadError.message}` : `${loadError.message}${code}`;
+      if (typeof loadError === 'string' && loadError) return loadError;
+      return `${copy.loadingError} (${status || 'network'}${code})`;
+    };
     try {
-      const [productResponse, orderResponse, companyResponse] = await Promise.all([
+      // Load each source alone: one failing request must not hide the other data.
+      const [productResult, orderResult, companyResult] = await Promise.allSettled([
         getProducts(companyId, { page: 1, limit: 100, status: 'active' }),
         getSalesOrders(companyId, { page: 1, limit: 50 }),
-        getCompanyById(companyId).catch(() => null),
+        getCompanyById(companyId),
       ]);
-      setProducts(productResponse.data || []);
-      setOrders(orderResponse.data || []);
-      setCapabilities(orderResponse.capabilities || { canCreate: false, canManage: false });
+
+      if (productResult.status === 'fulfilled') setProducts(productResult.value.data || []);
+      else setProducts([]);
+
+      if (orderResult.status === 'fulfilled') {
+        setOrders(orderResult.value.data || []);
+        setCapabilities(orderResult.value.capabilities || { canCreate: false, canManage: false });
+      } else {
+        setOrders([]);
+        console.warn('[SalesOrders] load failed:', orderResult.reason?.response?.status, orderResult.reason?.message, orderResult.reason?.code);
+        setError(describeError(orderResult.reason));
+      }
+
+      const companyResponse = companyResult.status === 'fulfilled' ? companyResult.value : null;
+      setOrderCompanyName(String(companyResponse?.name || '').trim());
       setDeliveryZones(companyResponse?.deliveryZones || []);
       const companyCategoryIds = [
         ...(Array.isArray(companyResponse?.categoryIds) ? companyResponse.categoryIds : []),
@@ -195,15 +262,42 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
         setCustomers([]);
       }
     } catch (loadError) {
-      setError(loadError?.response?.data?.error || loadError?.message || copy.loadingError);
+      setError(describeError(loadError));
     } finally {
       setIsLoading(false);
     }
-  }, [companyId, copy.loadingError]);
+  }, [activeCompanyId, copy.loadingError, orderCompanyId]);
 
   useFocusEffect(useCallback(() => {
     loadData();
   }, [loadData]));
+
+  // A notification opens this board on one order: scroll to it and mark it as the one to handle.
+  useEffect(() => {
+    const targetId = String(route?.params?.focusOrderId || '');
+    const targetNumber = String(route?.params?.focusOrderNumber || '').trim();
+    if ((!targetId && !targetNumber) || isLoading) return undefined;
+    const index = orders.findIndex((order) => (
+      (targetId && String(order._id) === targetId)
+      || (targetNumber && String(order.orderNumber) === targetNumber)
+    ));
+    const focusKey = `${targetId || targetNumber}:${route?.params?.focusAt || 0}`;
+    if (index < 0) {
+      // The order can belong to another business: say it instead of doing nothing.
+      if (orders.length && appliedFocusRef.current !== focusKey) {
+        appliedFocusRef.current = focusKey;
+        setNotice(copy.focusMissing);
+      }
+      return undefined;
+    }
+    if (appliedFocusRef.current === focusKey) return undefined;
+    appliedFocusRef.current = focusKey;
+    setHighlightOrderId(String(orders[index]._id));
+    const timer = setTimeout(() => {
+      listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0 });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [copy.focusMissing, isLoading, orders, route?.params?.focusAt, route?.params?.focusOrderId, route?.params?.focusOrderNumber]);
 
   const addLine = () => {
     const product = products.find((item) => String(item._id) === String(selectedProductId));
@@ -274,7 +368,7 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
     setIsSaving(true);
     setError('');
     try {
-      await updateCompanyDeliveryZones(companyId, normalizedZones);
+      await updateCompanyDeliveryZones(activeCompanyId, normalizedZones);
       setDeliveryZones(normalizedZones);
       setDeliveryZoneModalVisible(false);
       setNotice(copy.zonesSaved);
@@ -293,7 +387,7 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
     setIsSaving(true);
     setError('');
     try {
-      await createSalesOrder(companyId, {
+      await createSalesOrder(activeCompanyId, {
         customerId: selectedCustomerId || undefined,
         customer,
         notes: notes.trim(),
@@ -310,12 +404,13 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
     }
   };
 
-  const runTransition = async (order, action) => {
+  const runTransition = async (order, action, options = {}) => {
     setWorkingOrderId(String(order._id));
     setError('');
     try {
-      await transitionSalesOrder(order._id, action);
+      await transitionSalesOrder(order._id, action, options.collectAtVenue ? { collectAtVenue: true } : undefined);
       setNotice(isFrench ? 'Statut de la commande mis à jour.' : 'Order status updated.');
+      setHighlightOrderId('');
       await loadData();
     } catch (actionError) {
       setError(actionError?.response?.data?.error || actionError?.message || copy.actionError);
@@ -378,28 +473,37 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
     }
   };
 
-  const confirmTransition = (order, action) => {
+  const confirmTransition = (order, action, options = {}) => {
     const retailDelivery = order.channel === 'retail_app' && order.fulfillmentType === 'delivery';
-    const title = action === 'confirm' ? copy.confirmTitle : action === 'ready' ? retailDelivery ? copy.shipDeliveryTitle : copy.readyTitle : action === 'fulfill' ? copy.fulfilledTitle : copy.cancelTitle;
-    const message = action === 'confirm' ? copy.confirmBody : action === 'cancel' ? copy.cancelBody : action === 'ready' && retailDelivery ? copy.shipDeliveryBody : '';
+    const title = action === 'confirm' ? (options.collectAtVenue ? copy.confirmAtVenueTitle : copy.confirmTitle) : action === 'ready' ? retailDelivery ? copy.shipDeliveryTitle : copy.readyTitle : action === 'fulfill' ? copy.fulfilledTitle : copy.cancelTitle;
+    const message = action === 'confirm' ? (options.collectAtVenue ? copy.confirmAtVenueBody : copy.confirmBody) : action === 'cancel' ? copy.cancelBody : action === 'ready' && retailDelivery ? copy.shipDeliveryBody : '';
     const label = action === 'confirm' ? copy.confirm : action === 'ready' ? retailDelivery ? copy.markOutForDelivery : copy.markReady : action === 'fulfill' ? copy.fulfill : copy.cancelOrder;
     if (Platform.OS === 'web') {
-      if (globalThis.confirm(message ? `${title}\n\n${message}` : title)) runTransition(order, action);
+      if (globalThis.confirm(message ? `${title}\n\n${message}` : title)) runTransition(order, action, options);
       return;
     }
     Alert.alert(title, message, [
       { text: copy.cancel, style: 'cancel' },
-      { text: label, style: action === 'cancel' ? 'destructive' : 'default', onPress: () => runTransition(order, action) },
+      { text: label, style: action === 'cancel' ? 'destructive' : 'default', onPress: () => runTransition(order, action, options) },
     ]);
   };
 
   const statusLabel = (status) => copy[status] || status;
   const getOrderTotal = (order) => order.totalMinor || 0;
+  // An online payment that never completed blocks the confirm: the business takes it on site.
+  const needsVenuePayment = (order) => ['stripe', 'paypal'].includes(order.paymentMethod)
+    && order.paymentStatus !== 'authorized';
 
   const renderOrder = ({ item }) => {
     const isWorking = workingOrderId === String(item._id);
+    const isHighlighted = highlightOrderId === String(item._id);
     return (
-      <View style={styles.orderRow}>
+      <View style={[styles.orderRow, isHighlighted && styles.orderRowFocused]}>
+        {isHighlighted ? (
+          <View style={styles.focusBanner}>
+            <Text style={styles.focusBannerText}>{copy.focusedHint}</Text>
+          </View>
+        ) : null}
         <View style={styles.orderTop}>
           <View style={styles.orderHeading}>
             <Text style={styles.orderNumber}>{item.orderNumber}</Text>
@@ -461,7 +565,15 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
           <View style={styles.actions}>
             {capabilities.canManage && item.status !== 'fulfilled' && item.status !== 'cancelled' ? <>
               {item.status === 'draft' ? (
-                <ActionButton label={copy.confirm} disabled={isWorking} onPress={() => confirmTransition(item, 'confirm')} />
+                needsVenuePayment(item) ? (
+                  <ActionButton
+                    label={copy.confirmAtVenue}
+                    disabled={isWorking}
+                    onPress={() => confirmTransition(item, 'confirm', { collectAtVenue: true })}
+                  />
+                ) : (
+                  <ActionButton label={copy.confirm} disabled={isWorking} onPress={() => confirmTransition(item, 'confirm')} />
+                )
               ) : item.paymentStatus === 'authorized' && ['stripe', 'paypal'].includes(item.paymentMethod) ? (
                 <ActionButton label={copy.retryCapture} disabled={isWorking} onPress={() => runTransition(item, 'confirm')} />
               ) : (
@@ -490,24 +602,37 @@ export default function ProSalesOrdersScreen({ companyId, invoicesEnabled = fals
         <View style={styles.headerText}>
           <Text style={styles.title}>{copy.title}</Text>
           <Text style={styles.subtitle}>{copy.subtitle}</Text>
+          {focusCompanyId && orderCompanyName && activeCompanyId !== focusCompanyId ? (
+            <Text style={styles.focusCompanyText}>{copy.focusCompanyPrefix} {orderCompanyName}</Text>
+          ) : null}
         </View>
         <View style={styles.headerActions}>
-          {capabilities.canManage && isRetailCompany ? <ActionButton label={copy.deliveryZones} tone="quiet" onPress={openDeliveryZones} /> : null}
-          {capabilities.canCreate ? <ActionButton label={copy.create} onPress={openCreateModal} /> : null}
+          {sameBusiness && capabilities.canManage && isRetailCompany ? <ActionButton label={copy.deliveryZones} tone="quiet" onPress={openDeliveryZones} /> : null}
+          {sameBusiness && capabilities.canCreate ? <ActionButton label={copy.create} onPress={openCreateModal} /> : null}
         </View>
       </View>
 
-      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      {error ? (
+        <View style={styles.errorRow}>
+          <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+          <TouchableOpacity onPress={loadData} accessibilityRole="button"><Text style={styles.retryText}>{copy.retry}</Text></TouchableOpacity>
+        </View>
+      ) : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
       {isLoading ? (
         <View style={styles.loading}><ActivityIndicator color={COLORS.accent} /><Text style={styles.secondaryText}>{copy.loading}</Text></View>
       ) : (
         <FlatList
+          ref={listRef}
           data={orders}
+          extraData={highlightOrderId}
           keyExtractor={(item) => String(item._id)}
           renderItem={renderOrder}
           contentContainerStyle={orders.length ? styles.list : styles.emptyList}
-          ListEmptyComponent={<Text style={styles.emptyText}>{copy.empty}</Text>}
+          ListEmptyComponent={error ? null : <Text style={styles.emptyText}>{copy.empty}</Text>}
+          onScrollToIndexFailed={({ index }) => {
+            listRef.current?.scrollToOffset({ offset: Math.max(0, index) * 320, animated: true });
+          }}
           onRefresh={loadData}
           refreshing={isLoading}
         />
@@ -719,10 +844,14 @@ const styles = StyleSheet.create({
   headerText: { flex: 1 },
   title: { color: COLORS.text, fontSize: 23, fontWeight: '700' },
   subtitle: { color: COLORS.textSoft, fontSize: 13, marginTop: 4 },
+  focusCompanyText: { color: COLORS.accent, fontSize: 12, fontWeight: '700', marginTop: 4 },
   list: { paddingHorizontal: 16, paddingBottom: 110 },
   emptyList: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   emptyText: { color: COLORS.textSoft, fontSize: 14, paddingVertical: 8 },
   orderRow: { backgroundColor: COLORS.surface, borderColor: COLORS.border, borderWidth: 1, borderRadius: 8, padding: 14, marginBottom: 10 },
+  orderRowFocused: { borderColor: COLORS.accent, borderWidth: 2, backgroundColor: '#FCFAFF' },
+  focusBanner: { backgroundColor: '#F1EAFE', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 10 },
+  focusBannerText: { color: COLORS.accent, fontSize: 11, fontWeight: '800' },
   orderTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
   orderHeading: { flex: 1 },
   orderNumber: { color: COLORS.text, fontWeight: '700', fontSize: 15 },
@@ -762,7 +891,9 @@ const styles = StyleSheet.create({
   buttonDisabled: { opacity: 0.5 },
   buttonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   buttonTextQuiet: { color: COLORS.text },
-  error: { color: COLORS.danger, paddingHorizontal: 18, paddingVertical: 8, fontSize: 13 },
+  errorRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingRight: 18 },
+  error: { flex: 1, color: COLORS.danger, paddingHorizontal: 18, paddingVertical: 8, fontSize: 13 },
+  retryText: { color: COLORS.accent, fontSize: 12, fontWeight: '800' },
   notice: { color: COLORS.success, paddingHorizontal: 18, paddingVertical: 6, fontSize: 13 },
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10 },
   modalSafe: { flex: 1, backgroundColor: COLORS.background },

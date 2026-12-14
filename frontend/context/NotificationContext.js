@@ -8,6 +8,7 @@ import React, {
   useRef,
 } from 'react';
 import { AppState, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {
   getNotifications,
@@ -17,6 +18,7 @@ import {
   deleteNotificationApi,
   recordNotificationInteraction,
   updatePushToken,
+  subscribeOfflineApiCache,
 } from '../services/api';
 
 import {
@@ -36,6 +38,15 @@ import {
 
 import { useUser } from './UserContext';
 import { navigateToAppointmentDetails, navigateToCompany, navigateToMessages, navigateToMyOrders, navigate } from '../navigation/navigationRef';
+
+// Screens the backend can name in `deepLink` for an in-app destination.
+const DEEP_LINK_SCREENS = {
+  GoOnRewards: 'GoOnRewards',
+  GoOnRewardDetail: 'GoOnRewardDetail',
+  GoOnRewardsClaims: 'GoOnRewardsClaims',
+  GoOnRewardsNotifications: 'GoOnRewardsNotifications',
+  GoOnPremium: 'GoOnPremium',
+};
 
 // ================= STATE =================
 const initialState = {
@@ -187,6 +198,10 @@ export const NotificationProvider = ({ children }) => {
       }
     }
   }, [user?._id]);
+
+  useEffect(() => subscribeOfflineApiCache(({ url }) => {
+    if (user?._id && url === `/notifications/${user._id}`) void fetchNotifications();
+  }), [user?._id, fetchNotifications]);
 
   const loadMoreNotifications = useCallback(async () => {
     if (!user?._id || !state.hasMore || !state.nextCursor || state.isLoadingMore) return;
@@ -377,8 +392,56 @@ export const NotificationProvider = ({ children }) => {
   }, [fetchNotifications, isMessageForActiveConversation, markConversationMessagesAsRead, notificationPrefs]);
 
   // ================= CLICK NOTIFICATION =================
-  const handleNotificationNavigation = useCallback((data, { source = 'push' } = {}) => {
+  const handleNotificationNavigation = useCallback(async (data, { source = 'push' } = {}) => {
     if (!data) return;
+
+    // A new order goes to the merchant board in Pro mode, and to the customer list otherwise.
+    // In Pro mode the target order is passed along so the board can open it ready to accept.
+    const readAppMode = async () => {
+      try {
+        return await AsyncStorage.getItem('@goon:app-mode');
+      } catch (_) {
+        return null;
+      }
+    };
+
+    const openOrderDestination = async ({ orderId, orderNumber, companyId } = {}) => {
+      const focusOrderId = normalizeEntityId(orderId);
+      const focusOrderNumber = String(orderNumber || '').trim();
+      const notificationCompanyId = normalizeEntityId(companyId);
+      const mode = await readAppMode();
+      if (mode === 'pro') {
+        navigate('MainTabs', {
+          screen: 'SalesOrders',
+          params: {
+            ...(focusOrderId ? { focusOrderId } : {}),
+            ...(focusOrderNumber ? { focusOrderNumber } : {}),
+            ...(notificationCompanyId ? { focusCompanyId: notificationCompanyId } : {}),
+            focusAt: Date.now(),
+          },
+        });
+        return true;
+      }
+      navigateToMyOrders({ orderId: focusOrderId, orderNumber: focusOrderNumber });
+      return true;
+    };
+
+    // A business notification shows that business profile. In Pro mode the merchant
+    // storefront stack shows the merchant's own company, so use the public profile screen.
+    const openBusinessDestination = async ({ companyId, extra = {} } = {}) => {
+      const id = normalizeEntityId(companyId);
+      if (!id) return false;
+      const mode = await readAppMode();
+      if (mode === 'pro') {
+        navigate('PublicBusiness', {
+          screen: 'PublicBusinessOverview',
+          params: { companyId: id, ...extra },
+        });
+        return true;
+      }
+      navigateToCompany(id, extra);
+      return true;
+    };
 
     const notificationType = String(data.type || data.metadata?.type || '').toLowerCase();
     const nearbyBusinessId = normalizeEntityId(data.businessId || data.companyId || data.metadata?.businessId || data.metadata?.companyId);
@@ -408,8 +471,13 @@ export const NotificationProvider = ({ children }) => {
     }
 
     const rawTargetType = String(data.targetType || '').toUpperCase();
-    const supportTicketId = normalizeEntityId(data.targetId || data.supportTicketId || data.metadata?.supportTicketId);
-    const isSupportNotification = rawTargetType === 'SUPPORT' || notificationType === 'support_reply' || Boolean(supportTicketId);
+    // A support ticket is named by the type. A plain targetId is another destination.
+    const supportTicketId = normalizeEntityId(
+      data.metadata?.supportTicketId
+      || data.supportTicketId
+      || (rawTargetType === 'SUPPORT' ? data.targetId : '')
+    );
+    const isSupportNotification = rawTargetType === 'SUPPORT' || notificationType === 'support_reply';
     if (isSupportNotification) {
       if (source === 'inbox' && notificationId) markOneAsRead(notificationId);
       navigate('SupportCenter', {
@@ -419,11 +487,48 @@ export const NotificationProvider = ({ children }) => {
       return;
     }
 
-    if (source === 'inbox') {
+    // Rewards and GoOn notifications name their screen in deepLink. Open it with the linked ids.
+    const deepLinkValue = String(data.deepLink || data.metadata?.deepLink || '').trim();
+    const deepLinkScreen = DEEP_LINK_SCREENS[deepLinkValue] || '';
+    if (deepLinkScreen || notificationType === 'rewards') {
       if (notificationId) markOneAsRead(notificationId);
-      navigate('NotificationDetail', { notification: data });
+      const offerId = normalizeEntityId(data.metadata?.offerId || data.offerId);
+      const redemptionId = normalizeEntityId(data.metadata?.redemptionId || data.redemptionId);
+      const claimId = normalizeEntityId(data.metadata?.claimId || data.claimId);
+      const sourceId = normalizeEntityId(data.metadata?.sourceId);
+      navigate(deepLinkScreen || 'GoOnRewards', {
+        ...(offerId ? { offerId } : {}),
+        ...(redemptionId ? { redemptionId } : {}),
+        ...(claimId ? { claimId } : {}),
+        ...(sourceId ? { sourceId } : {}),
+        ...(data.metadata?.sourceType ? { sourceType: String(data.metadata.sourceType) } : {}),
+        ...(notificationId ? { notificationId } : {}),
+      });
+      if (notificationId) {
+        recordNotificationInteraction(notificationId, 'destination_requested', { source: interactionSource }).catch(() => {});
+      }
       return;
     }
+
+    // An order notification goes straight to the order: the merchant must accept it, not read a page first.
+    const orderId = normalizeEntityId(data.orderId || data.metadata?.orderId);
+    const orderNumber = String(data.orderNumber || data.metadata?.orderNumber || '').trim();
+    const isOrderNotification = notificationType === 'order'
+      || notificationType === 'sales_order'
+      || rawTargetType === 'ORDER';
+    if (isOrderNotification) {
+      if (notificationId) markOneAsRead(notificationId);
+      await openOrderDestination({
+        orderId: orderId || normalizeEntityId(data.targetId),
+        orderNumber,
+        companyId: nearbyBusinessId,
+      });
+      if (notificationId) {
+        recordNotificationInteraction(notificationId, 'destination_requested', { source: interactionSource }).catch(() => {});
+      }
+      return;
+    }
+
     const eventType = String(data.metadata?.eventType || data.eventType || '').toUpperCase();
     const publicEventId = normalizeEntityId(
       data.metadata?.publicEventId
@@ -443,12 +548,26 @@ export const NotificationProvider = ({ children }) => {
     if (type === 'business_nearby' && businessId) {
       navigate('BusinessLocation', { companyId: businessId });
       destinationRequested = true;
-    } else if (type === 'job_application' && businessId && normalizeEntityId(data.metadata?.listingId || data.listingId)) {
-      navigate('JobApplications', { companyId: businessId, listingId: normalizeEntityId(data.metadata?.listingId || data.listingId) });
+    } else if (type === 'job_application') {
+      const listingId = normalizeEntityId(data.metadata?.listingId || data.listingId);
+      navigate('JobApplications', {
+        ...(businessId ? { companyId: businessId } : {}),
+        ...(listingId ? { listingId } : {}),
+      });
       destinationRequested = true;
     } else if (targetType === 'BUSINESS' && targetId) {
-      navigateToCompany(targetId);
-      destinationRequested = true;
+      destinationRequested = await openBusinessDestination({
+        companyId: targetId,
+        extra: { targetType, targetId, notificationId },
+      });
+    } else if (['business_update', 'business_hours_changed', 'business_location_changed', 'business_media_updated', 'delivery_enabled', 'product_restocked', 'review_responded', 'service_created'].includes(type) && businessId
+      // An event or a promotion has its own target below. Without this guard the card
+      // opened the business profile instead of the notification content.
+      && !['BUSINESS_EVENT', 'PROMOTION'].includes(targetType)) {
+      destinationRequested = await openBusinessDestination({
+        companyId: businessId,
+        extra: { notificationId },
+      });
     } else if (targetType === 'BUSINESS_EVENT' && resolvedTargetId) {
       navigate('BusinessEventDetail', {
         eventId: resolvedTargetId,
@@ -470,8 +589,10 @@ export const NotificationProvider = ({ children }) => {
       });
       destinationRequested = true;
     } else if (targetType === 'PRODUCT' && targetId && businessId) {
-      navigateToCompany(businessId, { targetType, targetId, notificationId });
-      destinationRequested = true;
+      destinationRequested = await openBusinessDestination({
+        companyId: businessId,
+        extra: { targetType, targetId, notificationId },
+      });
     } else if (targetType === 'PROMOTION' && businessId) {
       navigate('PromotionDetail', { promotionId: targetId, notificationId });
       destinationRequested = true;
@@ -479,7 +600,7 @@ export const NotificationProvider = ({ children }) => {
       navigateToAppointmentDetails(targetId);
       destinationRequested = true;
     } else if (targetType === 'ORDER') {
-      navigateToMyOrders();
+      await openOrderDestination({ orderId: targetId || orderId, orderNumber, companyId: businessId });
       destinationRequested = true;
     } else if (targetType === 'CONVERSATION') {
       navigateToMessages(businessId, {
@@ -491,7 +612,7 @@ export const NotificationProvider = ({ children }) => {
       navigate('AllCompanies');
       destinationRequested = true;
     } else if (type === 'order') {
-      navigateToMyOrders();
+      await openOrderDestination({ orderId: orderId || targetId, orderNumber, companyId: businessId });
       destinationRequested = true;
     } else if (type === 'business_created') {
       const businessIds = Array.isArray(data.businessIds) ? data.businessIds.filter(Boolean) : [];
@@ -508,13 +629,28 @@ export const NotificationProvider = ({ children }) => {
         selectedUserName: data.senderName,
       });
       destinationRequested = true;
-    } else if (businessId) {
-      navigateToCompany(businessId);
+    } else if (type === 'enterprise_workflow') {
+      // An Enterprise workflow task belongs to the merchant workspace.
+      const mode = await readAppMode();
+      if (mode === 'pro') navigate('MainTabs', { screen: 'Tasks' });
+      else navigate('Enterprise');
       destinationRequested = true;
+    } else if (type === 'digest') {
+      navigate('Notifications');
+      destinationRequested = true;
+    } else if (businessId) {
+      destinationRequested = await openBusinessDestination({
+        companyId: businessId,
+        extra: { notificationId },
+      });
     }
 
     if (notificationId && destinationRequested) {
       recordNotificationInteraction(notificationId, 'destination_requested', { source: interactionSource }).catch(() => {});
+    }
+    if (!destinationRequested && notificationId) {
+      // No destination found: show the notification page instead of doing nothing.
+      navigate('NotificationDetail', { notification: data });
     }
     if (notificationId) markOneAsRead(notificationId);
   }, [markOneAsRead, normalizeEntityId]);

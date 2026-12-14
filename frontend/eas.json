@@ -1,5 +1,3 @@
-//pour expo eas build
-
 {
   "cli": {
     "version": ">= 18.12.3",
@@ -14,11 +12,21 @@
       }
     },
     "preview": {
-      "distribution": "internal"
+      "distribution": "internal",
+      "credentialsSource": "remote",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://goon-user.onrender.com",
+        "EXPO_PUBLIC_FORCE_PROD_API": "true"
+      }
     },
     "production": {
       "autoIncrement": true,
       "channel": "production",
+      "credentialsSource": "remote",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://goon-user.onrender.com",
+        "EXPO_PUBLIC_FORCE_PROD_API": "true"
+      },
       "ios": {
         "image": "latest"
       }

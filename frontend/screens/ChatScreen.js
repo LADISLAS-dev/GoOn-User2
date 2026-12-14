@@ -14,10 +14,14 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Check, ChevronLeft, Image as ImageIcon, MessageCircle, Paperclip, Send, Users } from 'lucide-react-native';
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useUser } from "../context/UserContext";
 import AuthPromptModal from "../components/AuthPromptModal";
+import TypingIndicator from "../components/TypingIndicator";
+import ScreenStatusBar from "../components/ScreenStatusBar";
 import {
   getAllUsers,
   getCompanyById,
@@ -28,13 +32,15 @@ import {
   deleteMessageApi,
   sendTypingStatus,
   getTypingStatus,
+  getMyProAccess,
 } from "../services/api";
 import { useNotifications } from "../context/NotificationContext";
 import { useLanguage } from "../context/LanguageContext";
 import { Image } from "react-native";
 import { API_URL } from "../env";
 import { findMarketplaceContactOwner } from "../utils/marketplaceContact";
-const PURPLE = "#7C3AED";
+import { navigate as navigateRoot } from "../navigation/navigationRef";
+const PURPLE = "#8B2FC9";
 const imgUrl = (src) => {
   if (!src) return null;
   if (src.startsWith("file://")) return src;
@@ -331,7 +337,7 @@ export default function ChatScreen(props) {
       flatListRef.current?.scrollToEnd({ animated: true });
     }, 40);
     return () => clearTimeout(timer);
-  }, [filteredMessages.length, selectedUser?._id]);
+  }, [filteredMessages.length, selectedUser?._id, peerTyping]);
   useEffect(() => {
     if (!selectedUserIdFromRoute) return;
     const matched = companyScopedUsers.find((u) => String(u._id) === String(selectedUserIdFromRoute));
@@ -582,7 +588,7 @@ export default function ChatScreen(props) {
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         quality: 0.9,
       });
       if (result.canceled || !result.assets?.[0]) return;
@@ -591,12 +597,35 @@ export default function ChatScreen(props) {
       console.warn("Photo pick failed:", err);
     }
   };
+  // The owner cannot chat with their own business here: reply from the Pro space.
+  const [openingPro, setOpeningPro] = useState(false);
+  const openProSpace = async () => {
+    if (openingPro) return;
+    setOpeningPro(true);
+    try {
+      const access = await getMyProAccess();
+      if (!access?.hasActiveSubscription) {
+        navigateRoot('SubscriptionPlan', access?.companyId ? { companyId: access.companyId } : undefined);
+        return;
+      }
+      await AsyncStorage.setItem('@goon:app-mode', 'pro');
+      navigateRoot('ProHome');
+    } catch (e) {
+      Alert.alert(
+        activeLanguage === 'fr' ? 'Accès Pro indisponible' : 'Pro access unavailable',
+        activeLanguage === 'fr' ? 'Impossible de vérifier votre accès pour le moment. Réessayez dans un instant.' : 'Unable to verify your access right now. Please try again shortly.',
+      );
+    } finally {
+      setOpeningPro(false);
+    }
+  };
+
   // ── Pas de companyId → état vide ────────────────────────────────────────────
   if (!companyId) {
     return (
-      <SafeAreaView style={styles.root}>
+      <SafeAreaView style={[styles.root, styles.rootNeutral]}>
         <View style={styles.empty}>
-          <Text style={styles.emptyIcon}>💬</Text>
+          <View style={styles.emptyIconWrap}><MessageCircle size={30} color={PURPLE} /></View>
           <Text style={styles.emptyText}>{t('chatNoConversation')}</Text>
           <Text style={styles.emptySub}>
             {t('chatOpenCompany')}
@@ -607,6 +636,7 @@ export default function ChatScreen(props) {
   }
   return (
     <>
+      <ScreenStatusBar light />
       <SafeAreaView style={styles.root} edges={["top"]}>
       {/* HEADER */}
       <View style={styles.header}>
@@ -619,17 +649,27 @@ export default function ChatScreen(props) {
             </Text>
           </View>
         ) : (
-          <TouchableOpacity onPress={() => setSelectedUser(null)} style={styles.backBtn}>
-            <Text style={styles.backBtnText}>{t('back')}</Text>
+          <TouchableOpacity
+            onPress={() => setSelectedUser(null)}
+            style={styles.backBtn}
+            accessibilityRole="button"
+            accessibilityLabel={t('back')}
+          >
+            <ChevronLeft size={21} color="#FFFFFF" />
           </TouchableOpacity>
         )}
         <View style={{ flex: 1 }}>
           {selectedUser ? (
-            <View style={styles.headerTitleRow}>
-              <Text style={styles.headerTitle} numberOfLines={1}>
-                {selectedUser?.name || company?.name || t('tabMessages')}
+            <View>
+              <View style={styles.headerTitleRow}>
+                <Text style={styles.headerTitle} numberOfLines={1}>
+                  {selectedUser?.name || company?.name || t('tabMessages')}
+                </Text>
+                <View style={[styles.headerStatusDot, isOnline(selectedUser) ? styles.onlineDotActive : styles.onlineDotInactive]} />
+              </View>
+              <Text style={styles.headerSubtitle}>
+                {isOnline(selectedUser) ? t('online', 'Online') : t('offline', 'Offline')}
               </Text>
-              <View style={[styles.headerStatusDot, isOnline(selectedUser) ? styles.onlineDotActive : styles.onlineDotInactive]} />
             </View>
           ) : (
             <Text style={styles.headerTitle} numberOfLines={1}>
@@ -647,7 +687,7 @@ export default function ChatScreen(props) {
         ) : null}
       </View>
       <KeyboardAvoidingView
-        style={styles.flex}
+        style={styles.body}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 20}
       >
@@ -691,7 +731,7 @@ export default function ChatScreen(props) {
               }}
               ListEmptyComponent={
                 <View style={styles.empty}>
-                  <Text style={styles.emptyIcon}>👥</Text>
+                  <View style={styles.emptyIconWrap}><Users size={30} color={PURPLE} /></View>
                   <Text style={styles.emptyText}>{!company
                     ? (activeLanguage === 'fr' ? 'Entreprise indisponible' : 'Business unavailable')
                     : !companyOwnerId
@@ -700,6 +740,11 @@ export default function ChatScreen(props) {
                         ? (activeLanguage === 'fr' ? 'Aucune conversation pour le moment' : 'No conversations yet')
                         : t('noUser')}</Text>
                   {company && isCompanyOwner ? <Text style={styles.emptySub}>{activeLanguage === 'fr' ? 'Les utilisateurs qui écriront à cette entreprise apparaîtront ici.' : 'People who message this business will appear here.'}</Text> : null}
+                  {company && isCompanyOwner ? (
+                    <TouchableOpacity style={styles.emptyCta} onPress={openProSpace} activeOpacity={0.85} disabled={openingPro}>
+                      <Text style={styles.emptyCtaText}>{openingPro ? t('loading', 'Chargement...') : (activeLanguage === 'fr' ? 'Répondre depuis l’espace Pro' : 'Reply from the Pro space')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               }
             />
@@ -710,6 +755,11 @@ export default function ChatScreen(props) {
           <FlatList
             ref={flatListRef}
             data={filteredMessages}
+            ListFooterComponent={
+              selectedUser && peerTyping ? (
+                <TypingIndicator name={selectedUser?.name || t('userDefault')} />
+              ) : null
+            }
             keyExtractor={(item, index) => {
               if (item?._id) return String(item._id);
               if (item?.id) return String(item.id);
@@ -768,9 +818,12 @@ export default function ChatScreen(props) {
                           onPress={() => openAttachment(item.attachmentUrl)}
                           style={[styles.fileChip, isMe && styles.fileChipMe]}
                         >
-                          <Text style={[styles.fileChipText, isMe && styles.fileChipTextMe]} numberOfLines={1}>
-                            📎 {item.attachmentName || t('document')}
-                          </Text>
+                          <View style={styles.fileChipRow}>
+                            <Paperclip size={14} color={isMe ? '#FFFFFF' : PURPLE} />
+                            <Text style={[styles.fileChipText, isMe && styles.fileChipTextMe]} numberOfLines={1}>
+                              {item.attachmentName || t('document')}
+                            </Text>
+                          </View>
                         </TouchableOpacity>
                       ) : null}
                       {!!item.editedAt && (
@@ -805,7 +858,7 @@ export default function ChatScreen(props) {
             }}
             ListEmptyComponent={
               <View style={styles.empty}>
-                <Text style={styles.emptyIcon}>💬</Text>
+                <View style={styles.emptyIconWrap}><MessageCircle size={30} color={PURPLE} /></View>
                 <Text style={styles.emptyText}>{t('noMessage')}</Text>
                 <Text style={styles.emptySub}>{t('sendFirstMessage')}</Text>
               </View>
@@ -825,28 +878,26 @@ export default function ChatScreen(props) {
             <View style={styles.inputRow}>
               {attachMenuOpen ? (
                 <View style={styles.attachMenu}>
-                  <TouchableOpacity
-                    style={styles.attachMenuItem}
-                    onPress={pickPhoto}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.attachMenuItemText}>🖼️ {t('photo')}</Text>
+                  <TouchableOpacity style={styles.attachMenuItem} onPress={pickPhoto} activeOpacity={0.85} accessibilityRole="button">
+                    <View style={styles.attachMenuIcon}><ImageIcon size={17} color={PURPLE} /></View>
+                    <Text style={styles.attachMenuItemText}>{t('photo')}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.attachMenuItem}
-                    onPress={pickDocument}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.attachMenuItemText}>📎 {t('document')}</Text>
+                  <View style={styles.attachMenuDivider} />
+                  <TouchableOpacity style={styles.attachMenuItem} onPress={pickDocument} activeOpacity={0.85} accessibilityRole="button">
+                    <View style={styles.attachMenuIcon}><Paperclip size={17} color={PURPLE} /></View>
+                    <Text style={styles.attachMenuItemText}>{t('document')}</Text>
                   </TouchableOpacity>
                 </View>
               ) : null}
               <TouchableOpacity
-                style={[styles.attachBtn, (sending || !!editingMessageId) && styles.attachBtnDisabled]}
+                style={[styles.attachBtn, attachMenuOpen && styles.attachBtnActive, (sending || !!editingMessageId) && styles.attachBtnDisabled]}
                 onPress={() => setAttachMenuOpen((v) => !v)}
                 disabled={sending || !!editingMessageId}
+                accessibilityRole="button"
+                accessibilityLabel={t('attachment', 'Attachment')}
+                accessibilityState={{ expanded: attachMenuOpen }}
               >
-                <Text style={styles.attachBtnText}>📎</Text>
+                <Paperclip size={20} color={PURPLE} />
               </TouchableOpacity>
               <TextInput
                 value={text}
@@ -860,21 +911,18 @@ export default function ChatScreen(props) {
                 multiline
               />
               <TouchableOpacity
-                style={[styles.sendBtn, (!text.trim() || sending) && { opacity: 0.4 }]}
+                style={[styles.sendBtn, (!text.trim() || sending) && styles.sendBtnDisabled]}
                 onPress={sendMessage}
                 disabled={!text.trim() || sending}
+                accessibilityRole="button"
+                accessibilityLabel={editingMessageId ? t('save', 'Save') : t('send', 'Send')}
               >
                 {sending
                   ? <ActivityIndicator size="small" color="#fff" />
-                  : <Text style={styles.sendIcon}>{editingMessageId ? "✓" : "➤"}</Text>
+                  : editingMessageId ? <Check size={19} color="#fff" strokeWidth={3} /> : <Send size={18} color="#fff" />
                 }
               </TouchableOpacity>
             </View>
-          </View>
-        ) : null}
-        {selectedUser && peerTyping ? (
-          <View style={styles.typingWrap}>
-            <Text style={styles.typingText}>{selectedUser?.name || t('userDefault')}...</Text>
           </View>
         ) : null}
       </KeyboardAvoidingView>
@@ -899,7 +947,10 @@ export default function ChatScreen(props) {
   );
 }
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#F6F6F9" },
+  // The safe area stays purple so the status bar is part of the header.
+  root: { flex: 1, backgroundColor: "#8B2FC9" },
+  rootNeutral: { backgroundColor: "#F6F6F9" },
+  body: { flex: 1, backgroundColor: "#F6F6F9" },
   flex: { flex: 1 },
   header: {
     flexDirection: "row", alignItems: "center", gap: 10,
@@ -929,12 +980,14 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   backBtn: {
-    backgroundColor: "#F3F4F6",
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.18)",
   },
-  backBtnText: { color: "#444", fontWeight: "700", fontSize: 12 },
+  headerSubtitle: { color: "rgba(255,255,255,0.78)", fontSize: 11, fontWeight: "600", marginTop: 2 },
   userItem: {
     backgroundColor: "#fff",
     borderRadius: 14,
@@ -1029,8 +1082,8 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
   },
   bubbleMe:     { backgroundColor: PURPLE, borderBottomRightRadius: 4 },
-  bubbleThem:   { backgroundColor: "#fff", borderBottomLeftRadius: 4 },
-  bubbleText:   { fontSize: 15, color: "#333" },
+  bubbleThem:   { backgroundColor: "#fff", borderBottomLeftRadius: 4, borderWidth: 1, borderColor: "#EFEBF6" },
+  bubbleText:   { fontSize: 15, lineHeight: 21, color: "#2A2433" },
   bubbleTextMe: { color: "#fff" },
   imageWrap: {
     marginTop: 8,
@@ -1053,7 +1106,9 @@ const styles = StyleSheet.create({
   fileChipMe: {
     backgroundColor: "rgba(255,255,255,0.22)",
   },
+  fileChipRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   fileChipText: {
+    flexShrink: 1,
     color: "#8B2FC9",
     fontWeight: "700",
     fontSize: 12,
@@ -1132,64 +1187,87 @@ const styles = StyleSheet.create({
     color: "#333", maxHeight: 100,
   },
   attachBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "#EEF2FF",
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#ECE6F8",
+    backgroundColor: "#F5F1FE",
     alignItems: "center",
     justifyContent: "center",
+  },
+  attachBtnActive: {
+    borderColor: PURPLE,
+    backgroundColor: "#EDE3FC",
   },
   attachBtnDisabled: {
     opacity: 0.45,
   },
-  attachBtnText: {
-    fontSize: 16,
-  },
   attachMenu: {
     position: "absolute",
-    bottom: 58,
+    bottom: 64,
     left: 12,
+    minWidth: 176,
+    paddingVertical: 4,
     backgroundColor: "#fff",
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#E5E7EB",
-    shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 8,
-    elevation: 4,
+    borderColor: "#EFEBF6",
+    shadowColor: "#241A33",
+    shadowOpacity: 0.16,
+    shadowOffset: { width: 0, height: 10 },
+    shadowRadius: 20,
+    elevation: 8,
     zIndex: 30,
     overflow: "hidden",
   },
   attachMenuItem: {
-    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 12,
     paddingVertical: 10,
-    minWidth: 130,
+  },
+  attachMenuIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F5F1FE",
+  },
+  attachMenuDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 54,
+    backgroundColor: "#EFEBF6",
   },
   attachMenuItemText: {
     fontSize: 14,
-    color: "#222",
-    fontWeight: "600",
+    color: "#231E2E",
+    fontWeight: "700",
   },
   sendBtn: {
-    width: 42, height: 42, borderRadius: 21,
+    width: 44, height: 44, borderRadius: 22,
     backgroundColor: PURPLE,
     alignItems: "center", justifyContent: "center",
   },
+  sendBtnDisabled: {
+    backgroundColor: "#CFC3E6",
+  },
   sendIcon: { color: "#fff", fontSize: 18, marginLeft: 2 },
-  typingWrap: {
-    paddingHorizontal: 18,
-    paddingBottom: 8,
-    backgroundColor: "#fff",
-  },
-  typingText: {
-    paddingBottom: 6,
-    fontSize: 12,
-    color: "#8B2FC9",
-    fontWeight: "600",
-  },
   empty:     { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
   emptyIcon: { fontSize: 48, marginBottom: 16 },
+  emptyIconWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F1E9FD",
+    marginBottom: 16,
+  },
   emptyText: { fontSize: 17, fontWeight: "700", color: "#333", marginBottom: 8, textAlign: "center" },
   emptySub:  { fontSize: 13, color: "#aaa", textAlign: "center", lineHeight: 19 },
+  emptyCta:  { marginTop: 18, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12, backgroundColor: PURPLE },
+  emptyCtaText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
 });

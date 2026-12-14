@@ -300,10 +300,14 @@ export default function BookingScreen(props) {
   }, [appointments, activeFilter]);
   const goToCreate = (service) => {
     if (!companyId) return;
-    navigation.navigate("CreateAppointment", {
-      companyId,
-      serviceId: service?._id,
-      serviceName: service?.name,
+    // CreateAppointment lives in the CompanyHome stack, not in the tab navigator.
+    navigation.navigate("CompanyHome", {
+      screen: "CreateAppointment",
+      params: {
+        companyId,
+        serviceId: service?._id,
+        serviceName: service?.name,
+      },
     });
   };
   // ── Pas de companyId → état vide générique ──────────────────────────────────
@@ -433,7 +437,10 @@ export default function BookingScreen(props) {
             locale={locale}
             labels={labels}
             onPress={() =>
-              navigation.navigate("AppointmentDetails", { id: item._id, appointmentId: item._id })
+              navigation.navigate("CompanyHome", {
+                screen: "AppointmentDetails",
+                params: { id: item._id, appointmentId: item._id },
+              })
             }
             onCancel={() => handleCancel(item)}
             onDelete={() => handleDelete(item)}

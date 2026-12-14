@@ -26,7 +26,7 @@ export default function FullScreenPhoto({ visible, uri, onClose, isFrench }) {
 }
 
 const styles = StyleSheet.create({
-  overlay: { ...StyleSheet.absoluteFillObject, zIndex: 100, backgroundColor: '#111111' },
+  overlay: { ...StyleSheet.absoluteFillObject, zIndex: 100, backgroundColor: '#19151D' },
   safe: { flex: 1 },
   header: { minHeight: 52, alignItems: 'flex-end', paddingHorizontal: 12 },
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
