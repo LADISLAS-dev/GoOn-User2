@@ -83,8 +83,8 @@ import BannerDetailsContent from '../components/BannerDetailsContent';
 
 const { width } = Dimensions.get('window');
 // Apple style: the card sits in the middle and both neighbours show on the sides.
-const BANNER_GAP = 12;
-const BANNER_PEEK = 20;
+const BANNER_GAP = 8;
+const BANNER_PEEK = 18;
 const BANNER_SIDE_PADDING = BANNER_PEEK + BANNER_GAP;
 const BANNER_CARD_WIDTH = width - BANNER_SIDE_PADDING * 2;
 const BANNER_SNAP_INTERVAL = BANNER_CARD_WIDTH + BANNER_GAP;

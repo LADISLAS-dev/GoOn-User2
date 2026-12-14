@@ -14,7 +14,7 @@ router.use(authMiddleware);
 async function getAuthenticatedUser(req) {
   const firebaseUid = req.user?.uid;
   if (!firebaseUid) throw Object.assign(new Error('Authentification requise.'), { status: 401 });
-  const user = await User.findOne({ firebaseUid }).select('+stripeCustomerId');
+  const user = await User.findOne({ firebaseUid }).select('+stripeCustomerId +stripeCardConsentAt +stripeCardConsentVersion +stripeCardSetupSessionId');
   if (!user) throw Object.assign(new Error('Utilisateur introuvable.'), { status: 404 });
   return user;
 }

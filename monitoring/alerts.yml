@@ -1,0 +1,96 @@
+groups:
+  - name: goon-api-production
+    interval: 30s
+    rules:
+      - alert: GoOnApiDown
+        expr: up{job="goon-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: goon-api
+          team: platform
+        annotations:
+          summary: "GoOn API is down"
+          description: "Prometheus cannot scrape the GoOn API for 2 minutes. Check the Render service and /health/live."
+          runbook_url: "https://github.com/your-org/goon/blob/main/docs/RUNBOOK.md#api-down"
+
+      - alert: GoOnReadinessFailing
+        expr: probe_success{job="goon-api-readiness"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: goon-api
+          team: platform
+        annotations:
+          summary: "GoOn API readiness is failing"
+          description: "The readiness probe /health/ready has failed for 5 minutes. MongoDB or a background worker is not ready."
+          runbook_url: "https://github.com/your-org/goon/blob/main/docs/RUNBOOK.md#readiness-failing"
+
+      - alert: GoOnHigh5xxRate
+        expr: |
+          (
+            sum(rate(goon_http_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(goon_http_requests_total[5m])), 0.001)
+          ) > 0.05
+        for: 10m
+        labels:
+          severity: critical
+          service: goon-api
+          team: platform
+        annotations:
+          summary: "GoOn API 5xx rate is above 5%"
+          description: "More than 5% of API responses are 5xx for 10 minutes. Check logs by requestId and the latest deployment."
+          runbook_url: "https://github.com/your-org/goon/blob/main/docs/RUNBOOK.md#high-error-rate"
+
+      - alert: GoOnHighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(goon_http_request_duration_ms_bucket[5m]))
+          ) > 2000
+        for: 10m
+        labels:
+          severity: warning
+          service: goon-api
+          team: platform
+        annotations:
+          summary: "GoOn API p95 latency is above 2 seconds"
+          description: "The 95th percentile request duration is above 2 seconds for 10 minutes. Check slow queries and downstream providers."
+          runbook_url: "https://github.com/your-org/goon/blob/main/docs/RUNBOOK.md#high-latency"
+
+      - alert: GoOnWorkerDown
+        expr: goon_worker_up == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: goon-api
+          team: platform
+        annotations:
+          summary: "A GoOn background worker is down"
+          description: "Worker {{ $labels.worker }} reports 0 for 5 minutes. Notifications, campaigns, or rewards maintenance may be delayed."
+          runbook_url: "https://github.com/your-org/goon/blob/main/docs/RUNBOOK.md#worker-down"
+
+      - alert: GoOnHighMemory
+        expr: goon_process_resident_memory_bytes > 1.5e9
+        for: 10m
+        labels:
+          severity: warning
+          service: goon-api
+          team: platform
+        annotations:
+          summary: "GoOn API memory is above 1.5 GB"
+          description: "Resident memory is above 1.5 GB for 10 minutes. Check for leaks, large uploads, or unbounded caches."
+          runbook_url: "https://github.com/your-org/goon/blob/main/docs/RUNBOOK.md#high-memory"
+
+      - alert: GoOnMongoDisconnected
+        expr: probe_success{job="goon-api-readiness"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: goon-api
+          team: platform
+        annotations:
+          summary: "GoOn API cannot reach MongoDB"
+          description: "The readiness endpoint reports not ready. This alert uses the readiness probe because the API does not export a dedicated Mongo gauge."
+          runbook_url: "https://github.com/your-org/goon/blob/main/docs/RUNBOOK.md#mongodb-disconnected"

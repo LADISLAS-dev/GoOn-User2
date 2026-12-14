@@ -1,8 +1,85 @@
 services:
   - type: web
+    name: goon-user
+    runtime: node
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health/ready
+    numInstances: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 20.20.0
+      - key: NODE_ENV
+        value: production
+      - key: GOON_EVENT_ENGINE_ENABLED
+        value: "true"
+      # Keep one instance while workers run in-process. For horizontal scaling,
+      # set WORKERS_ENABLED=false on replicas and run workers as a separate service.
+      - key: WORKERS_ENABLED
+        value: "true"
+      - key: INTEGRATIONS_ENCRYPTION_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_URI_DIRECT
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CLIENT_EMAIL
+        sync: false
+      - key: FIREBASE_PRIVATE_KEY
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: PUBLIC_API_URL
+        sync: false
+      - key: ONLINE_PAYMENT_API_BASE_URL
+        sync: false
+      - key: KEEP_ALIVE_URL
+        sync: false
+
+  - type: web
     name: goon-admin
     runtime: static
     rootDir: admin-web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: VITE_API_URL
+        value: https://goon-user.onrender.com
+      - key: VITE_PREVIEW_AUTH
+        value: "false"
+      - key: VITE_FIREBASE_API_KEY
+        sync: false
+      - key: VITE_FIREBASE_AUTH_DOMAIN
+        value: goone6-549f8.firebaseapp.com
+      - key: VITE_FIREBASE_PROJECT_ID
+        value: goone6-549f8
+      - key: VITE_FIREBASE_APP_ID
+        sync: false
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+
+  - type: web
+    name: goon-merchant
+    runtime: static
+    rootDir: merchant-web
     buildCommand: npm ci && npm run build
     staticPublishPath: dist
     envVars:

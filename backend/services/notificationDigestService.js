@@ -8,9 +8,11 @@ const { buildDigestCopy, getUserNotificationLanguage } = require('../utils/notif
 const DIGEST_POLL_MS = 60 * 1000;
 const DIGEST_LEASE_MS = 5 * 60 * 1000;
 const DIGEST_BATCH_LIMIT = 1000;
+const DIGEST_SCAN_BATCH = 250;
 
 let digestIntervalRef = null;
 let digestRunning = false;
+let digestCursor = null;
 
 function getPreference(user, key, fallback) {
   const prefs = user?.notificationPreferences || {};
@@ -164,12 +166,29 @@ async function digestTick() {
   digestRunning = true;
 
   try {
-    const users = await User.find({
+    const filter = {
       'notificationPreferences.digestEnabled': true,
       'notificationPreferences.masterEnabled': { $ne: false },
-    })
+    };
+    if (digestCursor) filter._id = { $gt: digestCursor };
+    let users = await User.find(filter)
       .select('_id language notificationPreferences expoPushToken expoPushTokens expoPushRegistrations')
+      .sort({ _id: 1 })
+      .limit(DIGEST_SCAN_BATCH)
       .lean();
+    if (!users.length && digestCursor) {
+      digestCursor = null;
+      users = await User.find({
+        'notificationPreferences.digestEnabled': true,
+        'notificationPreferences.masterEnabled': { $ne: false },
+      })
+        .select('_id language notificationPreferences expoPushToken expoPushTokens expoPushRegistrations')
+        .sort({ _id: 1 })
+        .limit(DIGEST_SCAN_BATCH)
+        .lean();
+    }
+    if (users.length) digestCursor = users[users.length - 1]._id;
+    if (users.length < DIGEST_SCAN_BATCH) digestCursor = null;
 
     for (const user of users) {
       try {
@@ -189,11 +208,19 @@ function startNotificationDigestService() {
   if (digestIntervalRef) return;
   digestTick();
   digestIntervalRef = setInterval(digestTick, DIGEST_POLL_MS);
+  digestIntervalRef.unref?.();
   console.log('Notification digest service started (1 minute polling).');
+}
+
+function stopNotificationDigestService() {
+  if (!digestIntervalRef) return;
+  clearInterval(digestIntervalRef);
+  digestIntervalRef = null;
 }
 
 module.exports = {
   startNotificationDigestService,
+  stopNotificationDigestService,
   processUserDigest,
   digestTick,
 };

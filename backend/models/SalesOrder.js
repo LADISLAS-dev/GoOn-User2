@@ -73,6 +73,9 @@ const salesOrderSchema = new mongoose.Schema(
 
 salesOrderSchema.index({ companyId: 1, orderNumber: 1 }, { unique: true });
 salesOrderSchema.index({ companyId: 1, status: 1, createdAt: -1 });
+salesOrderSchema.index({ companyId: 1, createdAt: -1 });
+salesOrderSchema.index({ companyId: 1, customerId: 1, createdAt: -1 });
 salesOrderSchema.index({ createdBy: 1, channel: 1, createdAt: -1 });
+salesOrderSchema.index({ createdBy: 1, status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('SalesOrder', salesOrderSchema);

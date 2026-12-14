@@ -25,6 +25,12 @@ const notificationPreferencesSchema = new mongoose.Schema(
     quietStart: { type: String, default: '22:00' },
     quietEnd: { type: String, default: '07:00' },
     pollingIntervalSec: { type: Number, default: 8 },
+    rewardsPush: { type: Boolean, default: true },
+    rewardsInApp: { type: Boolean, default: true },
+    rewardsPromotions: { type: Boolean, default: true },
+    rewardsExpiryReminders: { type: Boolean, default: true },
+    rewardsBonus: { type: Boolean, default: true },
+    rewardsNewRewards: { type: Boolean, default: true },
     digestEnabled: { type: Boolean, default: false },
     digestIntervalHours: { type: Number, default: 4 },
     digestLastSentAt: { type: Date, default: null },
@@ -50,7 +56,9 @@ const userSchema = new mongoose.Schema({
     default: [],
   },
   avatar: { type: String, default: '' },
+  avatarMediaAssetId: { type: mongoose.Schema.Types.ObjectId, ref: 'MediaAsset', default: null },
   bio: { type: String, default: '' },
+  phone: { type: String, default: '', trim: true, maxlength: 40 },
   language: { type: String, default: 'en' },
   homeBusinessId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', default: null },
   adminAccessStatus: { type: String, enum: ['active', 'suspended'], default: 'active', select: false },
@@ -60,6 +68,7 @@ const userSchema = new mongoose.Schema({
   stripeCustomerId: { type: String, default: '', select: false },
   stripeCardConsentAt: { type: Date, default: null, select: false },
   stripeCardConsentVersion: { type: String, default: '', select: false },
+  stripeCardSetupSessionId: { type: String, default: '', select: false },
   lastActiveAt: { type: Date, default: null },
   blockedUsers: {
     type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
@@ -80,5 +89,8 @@ const userSchema = new mongoose.Schema({
     select: false,
   },
 }, { timestamps: true });
+
+// Supports the digest worker's equality filter and deterministic _id pagination.
+userSchema.index({ 'notificationPreferences.digestEnabled': 1, 'notificationPreferences.masterEnabled': 1, _id: 1 });
 
 module.exports = mongoose.model('User', userSchema);

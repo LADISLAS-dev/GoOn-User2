@@ -16,13 +16,33 @@ const AUDIT_ACTIONS = new Set([
   'sales_order.ready_attempt', 'sales_order.fulfill_attempt', 'sales_order.cancel_attempt', 'sales_order.confirm_attempt',
   'subscription.cancel', 'subscription.resume', 'subscription.cancel_attempt', 'subscription.resume_attempt',
   'subscription.grace_grant', 'subscription.grace_grant_attempt', 'subscription.grace_revoke', 'subscription.grace_revoke_attempt',
-  'delegation.create', 'delegation.update', 'delegation.revoke',
+  'delegation.create_attempt', 'delegation.create', 'delegation.update_attempt', 'delegation.update', 'delegation.revoke_attempt', 'delegation.revoke',
   'communication.send_attempt', 'communication.send',
   'banner.create_attempt', 'banner.create', 'banner.update_attempt', 'banner.update', 'banner.delete_attempt', 'banner.delete',
+  'rewards.rule.update_attempt', 'rewards.rule.update',
+  'rewards.limits.update_attempt', 'rewards.limits.update',
+  'rewards.points.adjust_attempt', 'rewards.points.adjust',
+  'rewards.transaction.reverse_attempt', 'rewards.transaction.reverse',
+  'rewards.suspicious_award', 'rewards.daily_limit_reached',
+  'rewards.suspicious_award.update_attempt', 'rewards.suspicious_award.update',
+  'rewards.recovery.run_attempt', 'rewards.recovery.run',
+  'loyalty.reward_offer.create_attempt', 'loyalty.reward_offer.create', 'loyalty.reward_offer.update_attempt', 'loyalty.reward_offer.update', 'loyalty.reward_offer.archive_attempt', 'loyalty.reward_offer.archive', 'loyalty.reward_redemption.confirm',
+  'merchant.campaign.create', 'merchant.campaign.update', 'merchant.campaign.send', 'merchant.campaign.cancel',
+  'merchant.review.reply', 'merchant.review.hide', 'merchant.review.report',
+  'merchant.reward.duplicate',
+  'gamification.level.create', 'gamification.level.update', 'gamification.level.delete', 'gamification.level.seed',
+  'gamification.badge.create', 'gamification.badge.update', 'gamification.badge.delete', 'gamification.badge.seed',
+  'gamification.mission.create', 'gamification.mission.update', 'gamification.mission.delete', 'gamification.mission.seed',
+  'gamification.challenge.create', 'gamification.challenge.update', 'gamification.challenge.delete', 'gamification.challenge.seed',
+  'gamification.bonus.create', 'gamification.bonus.update', 'gamification.bonus.delete', 'gamification.bonus.seed',
+  'gamification.season.create', 'gamification.season.update', 'gamification.season.delete', 'gamification.season.seed',
 ]);
 
 const AUDIT_ENTITY_TYPES = new Set([
-  'customer', 'user', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'moderation_report', 'appointment', 'product', 'promotion_coupon', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment', 'company', 'ai_action_proposal', 'platform_delegation', 'communication_campaign', 'banner',
+  'customer', 'user', 'employee', 'employee_invitation', 'role', 'business_module', 'business_type', 'moderation_report', 'appointment', 'product', 'promotion_coupon', 'inventory_movement', 'supplier', 'purchase_order', 'invoice', 'invoice_payment', 'sales_order', 'sales_order_payment', 'company', 'ai_action_proposal', 'platform_delegation', 'communication_campaign', 'banner', 'rewards_rule',
+  'loyalty_reward_offer', 'loyalty_reward_redemption', 'rewards_account', 'rewards_transaction', 'rewards_recovery', 'rewards_point_claim',
+  'merchant_campaign', 'appointment_appreciation',
+  'gamification_level', 'gamification_badge', 'gamification_mission', 'gamification_challenge', 'gamification_season', 'gamification_bonus',
 ]);
 
 const PLATFORM_ACTIONS = new Set([
@@ -33,9 +53,23 @@ const PLATFORM_ACTIONS = new Set([
   'subscription.cancel', 'subscription.resume', 'subscription.cancel_attempt', 'subscription.resume_attempt',
   'subscription.grace_grant', 'subscription.grace_grant_attempt', 'subscription.grace_revoke', 'subscription.grace_revoke_attempt',
   'user.access.update',
-  'delegation.create', 'delegation.update', 'delegation.revoke',
+  'delegation.create_attempt', 'delegation.create', 'delegation.update_attempt', 'delegation.update', 'delegation.revoke_attempt', 'delegation.revoke',
   'communication.send_attempt', 'communication.send',
   'banner.create_attempt', 'banner.create', 'banner.update_attempt', 'banner.update', 'banner.delete_attempt', 'banner.delete',
+  'rewards.rule.update_attempt', 'rewards.rule.update',
+  'rewards.limits.update_attempt', 'rewards.limits.update',
+  'rewards.points.adjust_attempt', 'rewards.points.adjust',
+  'rewards.transaction.reverse_attempt', 'rewards.transaction.reverse',
+  'rewards.suspicious_award', 'rewards.daily_limit_reached',
+  'rewards.suspicious_award.update_attempt', 'rewards.suspicious_award.update',
+  'rewards.recovery.run_attempt', 'rewards.recovery.run',
+  'rewards.points_claim.resolve_attempt', 'rewards.points_claim.resolve', 'rewards.points_claim.reject_attempt', 'rewards.points_claim.reject',
+  'gamification.level.create', 'gamification.level.update', 'gamification.level.delete', 'gamification.level.seed',
+  'gamification.badge.create', 'gamification.badge.update', 'gamification.badge.delete', 'gamification.badge.seed',
+  'gamification.mission.create', 'gamification.mission.update', 'gamification.mission.delete', 'gamification.mission.seed',
+  'gamification.challenge.create', 'gamification.challenge.update', 'gamification.challenge.delete', 'gamification.challenge.seed',
+  'gamification.bonus.create', 'gamification.bonus.update', 'gamification.bonus.delete', 'gamification.bonus.seed',
+  'gamification.season.create', 'gamification.season.update', 'gamification.season.delete', 'gamification.season.seed',
 ]);
 
 const AUDIT_FIELDS = new Set([
@@ -51,6 +85,11 @@ const AUDIT_FIELDS = new Set([
   'code', 'title', 'discountPercent', 'minSubtotalMinor', 'maxDiscountMinor', 'maxRedemptions', 'startsAt', 'expiresAt', 'applicableProductIds',
   'subtitle', 'ctaLabel', 'ctaUrl', 'mediaUrl', 'mediaType', 'bg', 'isActive', 'sortOrder', 'displayOptions',
   'gracePeriod',
+  'enabled', 'pointsPerMajorUnit', 'maxPointsPerOrder', 'dailyPointsLimitPerUser',
+  'points', 'direction', 'availablePoints',
+  'suspiciousAwardThreshold', 'suspiciousAwardAlertEnabled', 'recoveredOperations', 'recoveredPoints',
+  'pointsCost', 'quantityLimit', 'startsAt', 'expiresAt', 'conditions',
+  'audience', 'messageTitle', 'messageBody', 'budgetMinor', 'durationDays', 'response', 'hidden',
 ]);
 
 function buildAuditLogRecord(req, event) {
@@ -82,7 +121,7 @@ function buildAuditLogRecord(req, event) {
     entityType: event.entityType,
     entityId,
     ...(event.assistanceSessionId ? { assistanceSessionId: event.assistanceSessionId } : {}),
-    ...(['company.category_transfer_attempt', 'company.category_transfer', 'subscription.grace_grant_attempt', 'subscription.grace_grant'].includes(event.action)
+    ...(['company.category_transfer_attempt', 'company.category_transfer', 'subscription.grace_grant_attempt', 'subscription.grace_grant', 'rewards.rule.update_attempt', 'rewards.rule.update', 'rewards.limits.update_attempt', 'rewards.limits.update',   'rewards.points.adjust_attempt', 'rewards.points.adjust', 'rewards.transaction.reverse_attempt', 'rewards.transaction.reverse',   'rewards.suspicious_award.update_attempt', 'rewards.suspicious_award.update', 'rewards.recovery.run_attempt', 'rewards.recovery.run', 'rewards.points_claim.resolve_attempt', 'rewards.points_claim.resolve', 'rewards.points_claim.reject_attempt', 'rewards.points_claim.reject'].includes(event.action)
       ? { previousValue: String(event.previousValue || '').slice(0, 80), newValue: String(event.newValue || '').slice(0, 80) }
       : {}),
     ...(scope === 'platform' && event.reason

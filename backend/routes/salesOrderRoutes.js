@@ -21,7 +21,7 @@ const { buildInvoiceInputFromSalesOrder, normalizeManualPayment } = require('../
 const { canDisplayPublicRetailCatalog, canDisplayPublicRestaurantMenu, isProductCatalogCategory, lineUnitPriceMinor, validateProductVariant } = require('../services/productService');
 const { convertMinorAmount, getExchangeRates } = require('../services/exchangeRateService');
 const { distanceBetweenCoordinatesKm, findDeliveryZone } = require('../services/deliveryService');
-const { notifyOrderStatusChange } = require('../services/orderNotificationService');
+const { notifyMerchantNewOrder, notifyOrderStatusChange } = require('../services/orderNotificationService');
 const { businessEventEngine } = require('../services/businessEventEngine');
 const { buildOrderBusinessEvent } = require('../services/businessEventPayloads');
 const {
@@ -57,6 +57,7 @@ const {
   reserveCouponRedemption,
 } = require('../services/promotionCouponService');
 const { restoreLoyaltyForCancelledOrder } = require('../services/loyaltyService');
+const { awardGoOnPointsForPaidOrderSafely, reverseGoOnPointsForCancelledOrder } = require('../services/goOnRewardsService');
 const {
   assertOnlinePaymentReady,
   authorizeSavedStripeCard,
@@ -333,6 +334,7 @@ router.post('/public/company/:companyId/checkout', optionalAuthMiddleware, async
       changedFields: ['channel', 'tableNumber', 'customer', 'lines', 'promotionCode', 'discountMinor', 'loyaltyPointsRedeemed', 'loyaltyDiscountMinor', 'tipMinor', 'totalMinor', 'paymentMethod'],
     });
     await publishOrderEvent('ORDER_CREATED', order, authenticatedUser?._id || null);
+    await notifyMerchantNewOrder({ order, company, actorId: orderUser?._id || null });
     return res.status(201).json({
       success: true,
       data: { ...order.toObject(), ...(checkoutUrl ? { checkoutUrl } : {}) },
@@ -348,6 +350,7 @@ router.post('/public/company/:companyId/checkout', optionalAuthMiddleware, async
       }).catch(() => {});
     }
     if (error?.status) return res.status(error.status).json({ error: error.message });
+    console.error('Public checkout failed:', error?.stack || error);
     return res.status(500).json({ error: 'Impossible d’envoyer la commande.' });
   }
 });
@@ -537,6 +540,7 @@ router.post('/public/retail/company/:companyId/checkout', authMiddleware, async 
       changedFields: ['channel', 'fulfillmentType', 'deliveryAddress', 'deliveryFeeMinor', 'customer', 'lines', 'promotionCode', 'discountMinor', 'loyaltyPointsRedeemed', 'loyaltyDiscountMinor', 'totalMinor', 'paymentMethod'],
     });
     await publishOrderEvent('ORDER_CREATED', order, user._id);
+    await notifyMerchantNewOrder({ order, company, actorId: user._id });
     return res.status(201).json({ success: true, data: { ...order.toObject(), checkoutUrl } });
   } catch (error) {
     if (couponReservationId && !couponReservationCommitted) await releaseCheckoutReservation(couponReservationId, couponOrderId).catch(() => {});
@@ -839,6 +843,9 @@ router.post('/:orderId/payments', async (req, res) => {
       await session.endSession();
     }
 
+    // GoOn Points are awarded after the payment is saved. A Rewards failure never fails a valid payment.
+    if (!duplicate) await awardGoOnPointsForPaidOrderSafely(updatedOrder);
+
     if (!duplicate) {
       await logAuditEvent(req, {
         companyId,
@@ -957,6 +964,7 @@ router.post('/company/:companyId', async (req, res) => {
       changedFields: ['customer', 'lines', 'totalMinor'],
     });
     await publishOrderEvent('ORDER_CREATED', order, access.user._id);
+    await notifyMerchantNewOrder({ order, company: access.company, actorId: access.user._id });
     return res.status(201).json({ success: true, data: order });
   } catch (error) {
     if (error?.status) return res.status(error.status).json({ error: error.message });
@@ -1070,7 +1078,15 @@ async function transitionSalesOrder(req, res, action) {
     await session.withTransaction(async () => {
       const order = await SalesOrder.findOne({ _id: req.params.orderId, companyId: access.company._id }).session(session);
       if (!order) throw Object.assign(new Error('Commande introuvable.'), { status: 404 });
-      const onlinePayment = ['stripe', 'paypal'].includes(order.paymentMethod);
+      let onlinePayment = ['stripe', 'paypal'].includes(order.paymentMethod);
+      // The customer's online payment did not complete: the business can still take the
+      // order and get paid on site instead of leaving the order blocked.
+      if (action === 'confirm' && onlinePayment && order.status === 'draft'
+        && order.paymentStatus !== 'authorized' && req.body?.collectAtVenue === true) {
+        order.paymentMethod = 'pay_at_venue';
+        order.paymentStatus = 'unpaid';
+        onlinePayment = false;
+      }
       if (action === 'confirm' && onlinePayment && order.status === 'confirmed' && order.paymentStatus === 'authorized') {
         captureRequired = true;
         finalOrder = order;
@@ -1185,6 +1201,8 @@ async function transitionSalesOrder(req, res, action) {
       await publishOrderEvent('ORDER_COMPLETED', finalOrder, access.user._id);
     }
     if (statusChanged && action === 'cancel') {
+      // Reverses the points earned by this order once, before any secondary work. Never throws.
+      await reverseGoOnPointsForCancelledOrder(finalOrder);
       await publishOrderEvent('ORDER_CANCELLED', finalOrder, access.user._id);
     }
 

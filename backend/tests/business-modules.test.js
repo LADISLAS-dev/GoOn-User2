@@ -7,9 +7,13 @@ const {
   buildDefaultModuleAssignments,
   getCategoryRequiredModuleKeys,
   getCompanyModuleKeys,
+  getCompanyModules,
   getDefaultModuleKeys,
 } = require('../services/businessModuleService');
 const Company = require('../models/company');
+const BusinessModule = require('../models/BusinessModule');
+const CompanySubscription = require('../models/CompanySubscription');
+const { PLAN_MODULE_KEYS, isModuleAllowed, requiredPlanForModule } = require('../services/subscriptionEntitlementsService');
 
 test('default modules include booking for appointment-oriented categories', () => {
   const modules = getDefaultModuleKeys(['3']);
@@ -157,6 +161,27 @@ test('Commerce loyalty remains optional and can be enabled by the owner', () => 
   const enabled = getCompanyModuleKeys({ categoryId: '15', enabledModules: [{ key: 'loyalty', enabled: true }] });
   assert.equal(defaults.includes('loyalty'), false);
   assert.equal(enabled.includes('loyalty'), true);
+});
+
+test('loyalty can be enabled for any business category and is included in active Starter', () => {
+  assert.deepEqual(BUSINESS_MODULES.find((module) => module.key === 'loyalty').categoryIds, []);
+  for (const categoryId of ['2', '3', '7', '15', '19', '1']) {
+    assert.equal(getCompanyModuleKeys({ categoryId, enabledModules: [{ key: 'loyalty', enabled: true }] }).includes('loyalty'), true);
+  }
+  assert.equal(isModuleAllowed({ active: true, plan: 'starter', allowedModuleKeys: PLAN_MODULE_KEYS.starter }, 'loyalty'), true);
+  assert.equal(isModuleAllowed({ active: false, plan: 'starter', allowedModuleKeys: PLAN_MODULE_KEYS.starter }, 'loyalty'), false);
+  assert.equal(requiredPlanForModule('loyalty'), 'starter');
+});
+
+test('loyalty module visibility respects employee read permission', async (context) => {
+  const loyalty = BUSINESS_MODULES.find((module) => module.key === 'loyalty');
+  context.mock.method(BusinessModule, 'find', () => ({ sort() { return this; }, lean: async () => [loyalty] }));
+  context.mock.method(CompanySubscription, 'findOne', () => ({ lean: async () => ({ status: 'active', plan: 'starter' }) }));
+  const company = { _id: '507f1f77bcf86cd799439011', enabledModules: [{ key: 'loyalty', enabled: true }] };
+  const allowed = await getCompanyModules(company, { role: { permissions: ['loyalty:read'] } });
+  const denied = await getCompanyModules(company, { role: { permissions: [] } });
+  assert.equal(allowed[0].enabled, true);
+  assert.equal(denied[0].enabled, false);
 });
 
 test('company can explicitly enable the analytics module', () => {

@@ -33,19 +33,35 @@ const firebaseAdmin = require('../services/firebaseAdmin');
 const Employee = require('../models/Employee');
 const Role = require('../models/Role');
 const PlatformDelegation = require('../models/PlatformDelegation');
+const { findActiveDelegation } = require('../services/platformDelegationService');
 const { ensureCompanyDefaultRoles } = require('../services/rbacService');
 const { findActiveAssistanceSession } = require('../services/adminAssistanceService');
 const { planBusinessCategoryTransfer } = require('../services/businessCategoryTransferService');
 const { planBusinessArchive, planBusinessRestore } = require('../services/businessArchiveService');
 const { createCommunicationCampaign, getAudiencePreview } = require('../services/adminCommunicationService');
 const { normalizeGraceInput, effectiveSubscription } = require('../services/subscriptionGraceService');
+const GoOnRewardsRule = require('../models/GoOnRewardsRule');
+const { EVENT_RULE_KEYS, getEventRules, normalizeEventRulePayload, updateEventRule, getPlatformLimits, updatePlatformLimits, getSuspiciousAwardSettings, updateSuspiciousAwardSettings } = require('../services/goOnRewardsRuleService');
+const { adjustGoOnPoints, reverseGoOnRewardsTransaction, normalizeAdjustment, normalizeReason } = require('../services/goOnRewardsService');
+const { previewRewardsRecovery, runRewardsRecovery, getRecoveryRun, listRecoveryRuns } = require('../services/rewardsRecoveryService');
+const rewardsClaims = require('../services/rewardsPointClaimService');
 const { mediaUpload } = require('../middleware/upload');
 const { storeUploadedFile } = require('../services/mediaStorage');
+const GoOnRewardsAccount = require('../models/GoOnRewardsAccount');
+const GoOnRewardsTransaction = require('../models/GoOnRewardsTransaction');
 
 const router = express.Router();
 
-router.get('/access', authMiddleware, (req, res) => {
-  return res.json({ isSuperAdmin: superAdminMiddleware.isSuperAdmin(req.user) });
+router.get('/access', authMiddleware, async (req, res) => {
+  if (superAdminMiddleware.isSuperAdmin(req.user)) return res.json({ isSuperAdmin: true });
+  try {
+    const delegation = await findActiveDelegation(req.user?.uid);
+    if (!delegation) return res.json({ isSuperAdmin: false });
+    return res.json({ isSuperAdmin: false, delegation: { roleKey: delegation.roleKey } });
+  } catch (error) {
+    console.error('Admin access lookup failed:', error.message);
+    return res.status(500).json({ error: 'Impossible de vérifier les accès administrateur.' });
+  }
 });
 
 router.use(superAdminMiddleware);
@@ -68,6 +84,205 @@ async function getAdminActorId(req, res) {
   }
   return user._id;
 }
+
+const DELEGATION_ROLES = new Set(['manager', 'staff']);
+const DELEGATION_STATUSES = new Set(['active', 'suspended', 'revoked']);
+const DELEGATION_PUBLIC_FIELDS = 'name email companyIds roleKey status createdBy createdAt updatedAt';
+
+function normalizeDelegationCompanyIds(companyIds) {
+  if (!Array.isArray(companyIds)) throw Object.assign(new Error('Sélectionnez au moins une entreprise.'), { status: 400 });
+  const ids = [...new Set(companyIds.map((id) => String(id || '').trim()))];
+  if (!ids.length || ids.some((id) => !mongoose.Types.ObjectId.isValid(id))) {
+    throw Object.assign(new Error('La sélection des entreprises est invalide.'), { status: 400 });
+  }
+  return ids;
+}
+
+async function validateDelegationCompanies(companyIds) {
+  const ids = normalizeDelegationCompanyIds(companyIds);
+  const companies = await Company.find({ _id: { $in: ids }, 'archive.archivedAt': null }).select('_id').lean();
+  if (companies.length !== ids.length) throw Object.assign(new Error('Une ou plusieurs entreprises sont introuvables ou archivées.'), { status: 400 });
+  return ids;
+}
+
+function normalizeDelegationRole(roleKey) {
+  const value = String(roleKey || '').trim().toLowerCase();
+  if (!DELEGATION_ROLES.has(value)) throw Object.assign(new Error('Le rôle doit être Manager ou Staff.'), { status: 400 });
+  return value;
+}
+
+router.get('/delegations', async (req, res) => {
+  try {
+    const delegations = await PlatformDelegation.find({})
+      .select(DELEGATION_PUBLIC_FIELDS)
+      .populate('companyIds', 'name businessTypeId')
+      .populate('createdBy', 'name email')
+      .sort({ createdAt: -1 })
+      .lean();
+    return res.json({ success: true, data: delegations });
+  } catch (error) {
+    console.error('Platform delegation list failed:', error.message);
+    return res.status(500).json({ error: 'Impossible de charger les accès délégués.' });
+  }
+});
+
+router.post('/delegations', async (req, res) => {
+  const actorId = await getAdminActorId(req, res);
+  if (!actorId) return;
+
+  let name = String(req.body?.name || '').trim();
+  let email = String(req.body?.email || '').trim().toLowerCase();
+  let roleKey;
+  let companyIds;
+  if (!name || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ error: 'Saisissez un nom et une adresse e-mail valides.' });
+  }
+  try {
+    roleKey = normalizeDelegationRole(req.body?.roleKey);
+    companyIds = await validateDelegationCompanies(req.body?.companyIds);
+  } catch (error) {
+    return res.status(error.status || 400).json({ error: error.message });
+  }
+
+  const delegationId = new mongoose.Types.ObjectId();
+  const changedFields = ['name', 'email', 'roleKey', 'companyIds'];
+  const auditBase = { scope: 'platform', actorId, action: 'delegation.create', entityType: 'platform_delegation', entityId: String(delegationId), changedFields };
+  if (!await logAuditEvent(req, { ...auditBase, action: 'delegation.create_attempt' })) {
+    return res.status(503).json({ error: 'Journal d’audit indisponible; aucun accès n’a été créé.' });
+  }
+
+  let firebaseUser;
+  let createdFirebaseUser = false;
+  let createdMongoUser = false;
+  let createdDelegation = false;
+  let userId;
+  let resetLink = '';
+  try {
+    try {
+      firebaseUser = await firebaseAdmin.auth().getUserByEmail(email);
+    } catch (error) {
+      if (error.code !== 'auth/user-not-found') throw error;
+      firebaseUser = await firebaseAdmin.auth().createUser({ email, displayName: name, emailVerified: false });
+      createdFirebaseUser = true;
+      resetLink = await firebaseAdmin.auth().generatePasswordResetLink(email);
+    }
+
+    if (firebaseUser.disabled || superAdminMiddleware.isSuperAdmin({ uid: firebaseUser.uid, superAdmin: firebaseUser.customClaims?.superAdmin })) {
+      if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid);
+      return res.status(409).json({ error: 'Ce compte est désactivé ou possède déjà un accès Super Admin.' });
+    }
+    if (await PlatformDelegation.exists({ firebaseUid: firebaseUser.uid })) {
+      if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid);
+      return res.status(409).json({ error: 'Ce compte possède déjà un accès délégué.' });
+    }
+
+    let user = await User.findOne({ firebaseUid: firebaseUser.uid }).select('_id +adminAccessStatus');
+    if (user?.adminAccessStatus === 'suspended') {
+      if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid);
+      return res.status(409).json({ error: 'Ce compte GoOn est suspendu.' });
+    }
+    if (!user) {
+      const emailOwner = await User.findOne({ email }).select('_id firebaseUid');
+      if (emailOwner) {
+        if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid);
+        return res.status(409).json({ error: 'Cette adresse e-mail est déjà associée à un autre compte GoOn.' });
+      }
+      user = await User.create({ firebaseUid: firebaseUser.uid, name, email });
+      createdMongoUser = true;
+    }
+    userId = user._id;
+
+    await PlatformDelegation.create({
+      _id: delegationId,
+      firebaseUid: firebaseUser.uid,
+      userId,
+      name,
+      email,
+      companyIds,
+      roleKey,
+      status: 'active',
+      createdBy: actorId,
+    });
+    createdDelegation = true;
+    if (!await logAuditEvent(req, auditBase)) throw Object.assign(new Error('Journal d’audit indisponible.'), { status: 503 });
+
+    const data = await PlatformDelegation.findById(delegationId)
+      .select(DELEGATION_PUBLIC_FIELDS)
+      .populate('companyIds', 'name businessTypeId')
+      .populate('createdBy', 'name email')
+      .lean();
+    return res.status(201).json({ success: true, data, ...(resetLink ? { setup: { resetLink } } : {}) });
+  } catch (error) {
+    if (createdDelegation) await PlatformDelegation.deleteOne({ _id: delegationId }).catch(() => {});
+    if (createdMongoUser) await User.deleteOne({ _id: userId }).catch(() => {});
+    if (createdFirebaseUser && firebaseUser?.uid) await firebaseAdmin.auth().deleteUser(firebaseUser.uid).catch(() => {});
+    if (error.code === 11000) return res.status(409).json({ error: 'Ce compte possède déjà un accès délégué.' });
+    console.error('Platform delegation create failed:', error.message);
+    return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible de créer l’accès délégué.' });
+  }
+});
+
+router.patch('/delegations/:delegationId', async (req, res) => {
+  const actorId = await getAdminActorId(req, res);
+  if (!actorId) return;
+  if (!mongoose.Types.ObjectId.isValid(req.params.delegationId)) return res.status(400).json({ error: 'Identifiant d’accès invalide.' });
+
+  try {
+    const delegation = await PlatformDelegation.findById(req.params.delegationId);
+    if (!delegation) return res.status(404).json({ error: 'Accès délégué introuvable.' });
+    const changedFields = [];
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'roleKey')) {
+      const roleKey = normalizeDelegationRole(req.body.roleKey);
+      if (delegation.roleKey !== roleKey) { delegation.roleKey = roleKey; changedFields.push('roleKey'); }
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'companyIds')) {
+      const companyIds = await validateDelegationCompanies(req.body.companyIds);
+      if (delegation.companyIds.length !== companyIds.length || delegation.companyIds.some((id) => !companyIds.includes(String(id)))) {
+        delegation.companyIds = companyIds;
+        changedFields.push('companyIds');
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status')) {
+      const status = String(req.body.status || '').trim().toLowerCase();
+      if (!DELEGATION_STATUSES.has(status)) return res.status(400).json({ error: 'Statut d’accès invalide.' });
+      if (delegation.status !== status) { delegation.status = status; changedFields.push('status'); }
+    }
+    if (!changedFields.length) {
+      const data = await PlatformDelegation.findById(delegation._id)
+        .select(DELEGATION_PUBLIC_FIELDS)
+        .populate('companyIds', 'name businessTypeId')
+        .populate('createdBy', 'name email')
+        .lean();
+      return res.json({ success: true, data });
+    }
+
+    const revoking = changedFields.includes('status') && delegation.status === 'revoked';
+    const auditBase = {
+      scope: 'platform',
+      actorId,
+      action: revoking ? 'delegation.revoke' : 'delegation.update',
+      entityType: 'platform_delegation',
+      entityId: String(delegation._id),
+      changedFields,
+    };
+    const attemptAction = revoking ? 'delegation.revoke_attempt' : 'delegation.update_attempt';
+    if (!await logAuditEvent(req, { ...auditBase, action: attemptAction })) {
+      return res.status(503).json({ error: 'Journal d’audit indisponible; aucun changement n’a été appliqué.' });
+    }
+    await delegation.save();
+    if (!await logAuditEvent(req, auditBase)) return res.status(503).json({ error: 'L’accès a été mis à jour, mais le journal final est indisponible.' });
+    const data = await PlatformDelegation.findById(delegation._id)
+      .select(DELEGATION_PUBLIC_FIELDS)
+      .populate('companyIds', 'name businessTypeId')
+      .populate('createdBy', 'name email')
+      .lean();
+    return res.json({ success: true, data });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    console.error('Platform delegation update failed:', error.message);
+    return res.status(500).json({ error: 'Impossible de mettre à jour l’accès délégué.' });
+  }
+});
 
 const bannerFields = ['title', 'subtitle', 'description', 'price', 'ctaLabel', 'ctaUrl', 'mediaUrl', 'mediaType', 'bg', 'isActive', 'sortOrder', 'displayOptions'];
 
@@ -976,6 +1191,100 @@ router.get('/moderation/reports', async (req, res) => {
   }
 });
 
+router.patch('/moderation/reports/:reportId', async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.reportId)) return res.status(400).json({ error: 'Identifiant de signalement invalide.' });
+    const status = String(req.body?.status || '').trim().toLowerCase();
+    const reviewNote = String(req.body?.reviewNote || '').trim();
+    if (!['reviewed', 'dismissed'].includes(status)) return res.status(400).json({ error: 'Décision de modération invalide.' });
+    if (reviewNote.length < 8 || reviewNote.length > 500) return res.status(400).json({ error: 'La note de décision doit contenir entre 8 et 500 caractères.' });
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const currentReport = await Report.findById(req.params.reportId).select('_id targetType targetId status').lean();
+    if (!currentReport) return res.status(404).json({ error: 'Signalement introuvable.' });
+    if (currentReport.status !== 'pending') return res.status(409).json({ error: 'Ce signalement a déjà été traité.' });
+
+    const action = status === 'reviewed' ? 'moderation.report.review' : 'moderation.report.dismiss';
+    const entityId = `${currentReport.targetType}:${currentReport.targetId}`.slice(0, 80);
+    const auditBase = {
+      scope: 'platform', actorId, action, entityType: 'moderation_report', entityId,
+      changedFields: ['status', 'reviewNote'], reason: reviewNote,
+    };
+    if (!await logAuditEvent(req, { ...auditBase, action: `${action}_attempt` })) {
+      return res.status(503).json({ error: 'Décision refusée : journal d’audit indisponible.' });
+    }
+    const report = await Report.findOneAndUpdate(
+      { _id: currentReport._id, status: 'pending' },
+      { $set: { status, reviewNote, reviewedBy: actorId, reviewedAt: new Date() } },
+      { new: true, runValidators: true },
+    ).populate('reporterId', 'name email').populate('reviewedBy', 'name email').lean();
+    if (!report) return res.status(409).json({ error: 'Ce signalement a déjà été traité par un autre administrateur.' });
+    if (!await logAuditEvent(req, auditBase)) {
+      return res.status(500).json({ error: 'Décision enregistrée, mais la confirmation d’audit a échoué.' });
+    }
+    return res.json({ success: true, data: report });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible d’enregistrer la décision de modération.' });
+  }
+});
+
+router.patch('/subscriptions/:targetType/:targetId/:action', async (req, res) => {
+  try {
+    const { targetType, targetId, action } = req.params;
+    if (!['company', 'user'].includes(targetType) || !mongoose.Types.ObjectId.isValid(targetId)) {
+      return res.status(400).json({ error: 'Cible d’abonnement invalide.' });
+    }
+    if (!['cancel', 'resume'].includes(action)) return res.status(400).json({ error: 'Action d’abonnement invalide.' });
+    if (!process.env.STRIPE_SECRET_KEY) return res.status(503).json({ error: 'Stripe n’est pas configuré.' });
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const sessionId = String(req.get('X-Admin-Assistance-Session') || '').trim();
+    const session = await findActiveAssistanceSession({ sessionId, actorId, ...(targetType === 'company' ? { companyId: targetId } : { userId: targetId }) });
+    if (!session) return res.status(403).json({ error: 'Session d’assistance invalide, expirée ou terminée.' });
+
+    const Model = targetType === 'company' ? CompanySubscription : AccountSubscription;
+    const targetField = targetType === 'company' ? 'companyId' : 'userId';
+    const subscription = await Model.findOne({ [targetField]: targetId }).select('+stripeSubscriptionId');
+    if (!subscription?.stripeSubscriptionId || !['active', 'trialing'].includes(subscription.status)) {
+      return res.status(409).json({ error: 'Aucun abonnement Stripe actif pour cette cible.' });
+    }
+    if (action === 'cancel' && subscription.cancelAtPeriodEnd) return res.status(409).json({ error: 'L’abonnement est déjà prévu pour annulation.' });
+    if (action === 'resume' && !subscription.cancelAtPeriodEnd) return res.status(409).json({ error: 'L’abonnement n’est pas en attente d’annulation.' });
+
+    const auditBase = {
+      scope: 'platform', actorId, action: `subscription.${action}`, entityType: targetType,
+      entityId: String(targetId), changedFields: ['cancelAtPeriodEnd'], reason: session.reason,
+      assistanceSessionId: session._id,
+    };
+    if (!await logAuditEvent(req, { ...auditBase, action: `subscription.${action}_attempt` })) {
+      return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    }
+    if (!await findActiveAssistanceSession({ sessionId, actorId, ...(targetType === 'company' ? { companyId: targetId } : { userId: targetId }) })) {
+      return res.status(403).json({ error: 'Session d’assistance expirée ou terminée.' });
+    }
+    try {
+      const Stripe = require('stripe');
+      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+      await stripe.subscriptions.update(subscription.stripeSubscriptionId, { cancel_at_period_end: action === 'cancel' });
+    } catch (stripeError) {
+      return res.status(502).json({ error: 'Stripe n’a pas confirmé le changement; l’abonnement local reste inchangé.' });
+    }
+    subscription.cancelAtPeriodEnd = action === 'cancel';
+    subscription.cancelledAt = action === 'cancel' ? new Date() : null;
+    await subscription.save();
+    if (!await logAuditEvent(req, auditBase)) {
+      return res.status(500).json({ error: 'Stripe a confirmé le changement, mais son audit de résultat a échoué.' });
+    }
+    return res.json({ success: true, data: {
+      targetType, targetId, plan: subscription.plan, billingCycle: subscription.billingCycle,
+      status: subscription.status, cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+      currentPeriodEnd: subscription.currentPeriodEnd, cancelledAt: subscription.cancelledAt,
+    } });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de modifier l’abonnement.' });
+  }
+});
+
 router.get('/subscriptions', async (req, res) => {
   try {
     const [companySubscriptions, accountSubscriptions] = await Promise.all([
@@ -1062,288 +1371,366 @@ router.delete('/subscriptions/grace/:userId', async (req, res) => {
   } catch (_) { return res.status(500).json({ error: 'Impossible de révoquer la période de grâce.' }); }
 });
 
-router.patch('/subscriptions/:targetType/:targetId/:action', async (req, res) => {
+router.get('/rewards/rules', async (_req, res) => {
   try {
-    const { targetType, targetId, action } = req.params;
-    if (!['company', 'user'].includes(targetType) || !mongoose.Types.ObjectId.isValid(targetId)) {
-      return res.status(400).json({ error: 'Cible d’abonnement invalide.' });
+    const stored = await GoOnRewardsRule.findOne({ key: 'paid_order' }).lean();
+    return res.json({ success: true, data: stored || { key: 'paid_order', enabled: false, pointsPerMajorUnit: 1, maxPointsPerOrder: 10000 } });
+  } catch (_) { return res.status(500).json({ error: 'Impossible de charger les règles GoOn Rewards.' }); }
+});
+
+router.patch('/rewards/rules/paid_order', async (req, res) => {
+  try {
+    const { enabled, pointsPerMajorUnit, maxPointsPerOrder } = req.body || {};
+    if (typeof enabled !== 'boolean'
+      || !Number.isSafeInteger(pointsPerMajorUnit) || pointsPerMajorUnit < 1 || pointsPerMajorUnit > 1000
+      || !Number.isSafeInteger(maxPointsPerOrder) || maxPointsPerOrder < 1 || maxPointsPerOrder > 10000000) {
+      return res.status(400).json({ error: 'Activez ou désactivez la règle et indiquez un taux de 1 à 1 000 points par unité monétaire et un plafond de 1 à 10 000 000 points.' });
     }
-    if (!['cancel', 'resume'].includes(action)) return res.status(400).json({ error: 'Action d’abonnement invalide.' });
-    if (!process.env.STRIPE_SECRET_KEY) return res.status(503).json({ error: 'Stripe n’est pas configuré.' });
     const actorId = await getAdminActorId(req, res);
     if (!actorId) return;
-    const sessionId = String(req.get('X-Admin-Assistance-Session') || '').trim();
-    const session = await findActiveAssistanceSession({ sessionId, actorId, ...(targetType === 'company' ? { companyId: targetId } : { userId: targetId }) });
-    if (!session) return res.status(403).json({ error: 'Session d’assistance invalide, expirée ou terminée.' });
+    const previousRule = await GoOnRewardsRule.findOne({ key: 'paid_order' }).lean();
+    const previousValue = previousRule ? `enabled=${previousRule.enabled ? 1 : 0};rate=${previousRule.pointsPerMajorUnit};cap=${previousRule.maxPointsPerOrder}` : '';
+    const newValue = `enabled=${enabled ? 1 : 0};rate=${pointsPerMajorUnit};cap=${maxPointsPerOrder}`;
+    const changedFields = ['enabled', 'pointsPerMajorUnit', 'maxPointsPerOrder'];
+    const audit = { scope: 'platform', actorId, action: 'rewards.rule.update', entityType: 'rewards_rule', entityId: 'paid_order', changedFields, previousValue, newValue };
+    if (!await logAuditEvent(req, { ...audit, action: 'rewards.rule.update_attempt' })) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    const rule = await GoOnRewardsRule.findOneAndUpdate(
+      { key: 'paid_order' },
+      { $set: { enabled, pointsPerMajorUnit, maxPointsPerOrder, updatedBy: actorId }, $setOnInsert: { key: 'paid_order' } },
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+    ).lean();
+    if (!await logAuditEvent(req, audit)) return res.status(500).json({ error: 'Règle enregistrée, mais son audit de résultat a échoué.' });
+    return res.json({ success: true, data: rule });
+  } catch (_) { return res.status(500).json({ error: 'Impossible de modifier la règle GoOn Rewards.' }); }
+});
 
-    const Model = targetType === 'company' ? CompanySubscription : AccountSubscription;
-    const targetField = targetType === 'company' ? 'companyId' : 'userId';
-    const subscription = await Model.findOne({ [targetField]: targetId }).select('+stripeSubscriptionId');
-    if (!subscription?.stripeSubscriptionId || !['active', 'trialing'].includes(subscription.status)) {
-      return res.status(409).json({ error: 'Aucun abonnement Stripe actif pour cette cible.' });
+// Fixed-amount rules: signup, profile, confirmed visit, verified review, referral.
+// The paid-order route above stays unchanged for existing clients.
+router.get('/rewards/rules/events', async (_req, res) => {
+  try {
+    return res.json({ success: true, data: await getEventRules() });
+  } catch (_) { return res.status(500).json({ error: 'Impossible de charger les règles d’événements GoOn Rewards.' }); }
+});
+
+router.patch('/rewards/rules/:key', async (req, res) => {
+  const key = String(req.params.key || '');
+  if (!EVENT_RULE_KEYS.includes(key)) return res.status(404).json({ error: 'Règle GoOn Rewards inconnue.' });
+  let fields;
+  try {
+    fields = normalizeEventRulePayload(key, req.body);
+  } catch (error) {
+    return res.status(error.status || 400).json({ error: error.message });
+  }
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const previousRule = await GoOnRewardsRule.findOne({ key }).lean();
+    const previousValue = previousRule ? `enabled=${previousRule.enabled ? 1 : 0};points=${Number(previousRule.fixedPoints || 0)}` : '';
+    const newValue = `enabled=${fields.enabled ? 1 : 0};points=${fields.fixedPoints}`;
+    const audit = { scope: 'platform', actorId, action: 'rewards.rule.update', entityType: 'rewards_rule', entityId: key, changedFields: ['enabled', 'fixedPoints'], previousValue, newValue };
+    if (!await logAuditEvent(req, { ...audit, action: 'rewards.rule.update_attempt' })) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    const rule = await updateEventRule({ key, payload: fields, updatedBy: actorId });
+    if (!await logAuditEvent(req, audit)) return res.status(500).json({ error: 'Règle enregistrée, mais son audit de résultat a échoué.' });
+    return res.json({ success: true, data: rule });
+  } catch (_) { return res.status(500).json({ error: 'Impossible de modifier la règle GoOn Rewards.' }); }
+});
+
+router.get('/rewards/limits', async (_req, res) => {
+  try {
+    return res.json({ success: true, data: await getPlatformLimits() });
+  } catch (_) { return res.status(500).json({ error: 'Impossible de charger les plafonds GoOn Rewards.' }); }
+});
+
+router.patch('/rewards/limits', async (req, res) => {
+  let fields;
+  try {
+    fields = { dailyPointsLimitPerUser: Number(req.body?.dailyPointsLimitPerUser) };
+    if (!Number.isSafeInteger(fields.dailyPointsLimitPerUser) || fields.dailyPointsLimitPerUser < 0 || fields.dailyPointsLimitPerUser > 10000000) {
+      return res.status(400).json({ error: 'Indique un plafond journalier entier entre 0 et 10 000 000 points (0 = aucun plafond).' });
     }
-    if (action === 'cancel' && subscription.cancelAtPeriodEnd) return res.status(409).json({ error: 'L’abonnement est déjà prévu pour annulation.' });
-    if (action === 'resume' && !subscription.cancelAtPeriodEnd) return res.status(409).json({ error: 'L’abonnement n’est pas en attente d’annulation.' });
+  } catch (_) { return res.status(400).json({ error: 'Plafond invalide.' }); }
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const previous = await getPlatformLimits();
+    const audit = { scope: 'platform', actorId, action: 'rewards.limits.update', entityType: 'rewards_rule', entityId: 'paid_order', changedFields: ['dailyPointsLimitPerUser'], previousValue: `daily=${previous.dailyPointsLimitPerUser}`, newValue: `daily=${fields.dailyPointsLimitPerUser}` };
+    if (!await logAuditEvent(req, { ...audit, action: 'rewards.limits.update_attempt' })) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    const limits = await updatePlatformLimits({ ...fields, updatedBy: actorId });
+    if (!await logAuditEvent(req, audit)) return res.status(500).json({ error: 'Plafond enregistré, mais son audit de résultat a échoué.' });
+    return res.json({ success: true, data: limits });
+  } catch (error) { return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible de modifier les plafonds GoOn Rewards.' }); }
+});
 
-    const auditBase = {
-      scope: 'platform', actorId, action: `subscription.${action}`, entityType: targetType,
-      entityId: String(targetId), changedFields: ['cancelAtPeriodEnd'], reason: session.reason,
-      assistanceSessionId: session._id,
+router.post('/rewards/users/:userId/adjust', async (req, res) => {
+  let input;
+  try {
+    input = normalizeAdjustment({ userId: req.params.userId, points: req.body?.points, reason: req.body?.reason });
+  } catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
+  const requestId = String(req.get('Idempotency-Key') || req.body?.requestId || '').trim();
+  if (requestId && !/^[A-Za-z0-9_-]{12,100}$/.test(requestId)) return res.status(400).json({ error: 'Clé d’ajustement invalide.' });
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const audit = { scope: 'platform', actorId, action: 'rewards.points.adjust', entityType: 'rewards_account', entityId: input.userId, reason: input.reason, changedFields: ['availablePoints'] };
+    if (!await logAuditEvent(req, { ...audit, action: 'rewards.points.adjust_attempt' })) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    const result = await adjustGoOnPoints({ ...input, actorId, requestId });
+    const completed = { ...audit, previousValue: `available=${result.availableBefore}`, newValue: `available=${result.availableAfter}` };
+    if (!await logAuditEvent(req, completed)) return res.status(500).json({ error: 'Ajustement enregistré, mais son audit de résultat a échoué.', data: result });
+    return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    if (error?.code === 20 || error?.codeName === 'IllegalOperation') return res.status(503).json({ error: 'L’ajustement atomique nécessite MongoDB en replica set.' });
+    return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible d’ajuster les points de cet utilisateur.' });
+  }
+});
+
+router.post('/rewards/transactions/:transactionId/reverse', async (req, res) => {
+  let reason;
+  try { reason = normalizeReason(req.body?.reason); }
+  catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const audit = { scope: 'platform', actorId, action: 'rewards.transaction.reverse', entityType: 'rewards_transaction', entityId: String(req.params.transactionId), reason, changedFields: ['availablePoints'] };
+    if (!await logAuditEvent(req, { ...audit, action: 'rewards.transaction.reverse_attempt' })) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    const result = await reverseGoOnRewardsTransaction({ transactionId: req.params.transactionId, reason, actorId });
+    const completed = { ...audit, previousValue: `reversed=${result.reversedTransactionId}`, newValue: `available=${result.availableAfter}` };
+    if (!await logAuditEvent(req, completed)) return res.status(500).json({ error: 'Annulation enregistrée, mais son audit de résultat a échoué.', data: result });
+    return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    if (error?.code === 20 || error?.codeName === 'IllegalOperation') return res.status(503).json({ error: 'L’annulation atomique nécessite MongoDB en replica set.' });
+    return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible d’annuler cette transaction.' });
+  }
+});
+
+router.get('/rewards/suspicious-awards', async (_req, res) => {
+  try {
+    return res.json({ success: true, data: await getSuspiciousAwardSettings() });
+  } catch (_) { return res.status(500).json({ error: 'Impossible de charger le seuil de gain suspect.' }); }
+});
+
+router.patch('/rewards/suspicious-awards', async (req, res) => {
+  const threshold = Number(req.body?.threshold);
+  const alertEnabled = req.body?.alertEnabled;
+  if (!Number.isSafeInteger(threshold) || threshold < 0 || threshold > 10000000 || typeof alertEnabled !== 'boolean') {
+    return res.status(400).json({ error: 'Indique un seuil entier entre 0 et 10 000 000 points et l’état de l’alerte.' });
+  }
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const previous = await getSuspiciousAwardSettings();
+    const audit = {
+      scope: 'platform', actorId, action: 'rewards.suspicious_award.update', entityType: 'rewards_rule', entityId: 'paid_order',
+      changedFields: ['suspiciousAwardThreshold', 'suspiciousAwardAlertEnabled'],
+      previousValue: `threshold=${previous.threshold};alerts=${previous.alertEnabled ? 1 : 0}`,
+      newValue: `threshold=${threshold};alerts=${alertEnabled ? 1 : 0}`,
     };
-    if (!await logAuditEvent(req, { ...auditBase, action: `subscription.${action}_attempt` })) {
+    if (!await logAuditEvent(req, { ...audit, action: 'rewards.suspicious_award.update_attempt' })) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    const settings = await updateSuspiciousAwardSettings({ threshold, alertEnabled, updatedBy: actorId });
+    if (!await logAuditEvent(req, audit)) return res.status(500).json({ error: 'Seuil enregistré, mais son audit de résultat a échoué.' });
+    return res.json({ success: true, data: settings });
+  } catch (error) { return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible de modifier le seuil de gain suspect.' }); }
+});
+
+// A preview writes a proof, so POST is the supported call. GET stays for older clients only.
+async function handleRecoveryPreview(req, res) {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const source = req.method === 'POST' ? req.body : req.query;
+    const result = await previewRewardsRecovery({ sinceDays: source?.sinceDays, limit: source?.limit, actorId });
+    return res.json({ success: true, data: result });
+  } catch (error) { return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible de préparer la récupération.' }); }
+}
+
+router.post('/rewards/recovery/preview', handleRecoveryPreview);
+router.get('/rewards/recovery/preview', handleRecoveryPreview);
+
+router.post('/rewards/recovery/run', async (req, res) => {
+  const previewId = String(req.body?.previewId || '').trim();
+  if (!previewId) return res.status(400).json({ error: 'Un aperçu réel est obligatoire. Appelle GET /admin/rewards/recovery/preview et envoie son previewId.' });
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const audit = {
+      scope: 'platform', actorId, action: 'rewards.recovery.run', entityType: 'rewards_recovery', entityId: String(Date.now()),
+      changedFields: ['recoveredOperations', 'recoveredPoints'], previousValue: `preview=${previewId.slice(0, 12)}`, newValue: 'pending',
+    };
+    if (!await logAuditEvent(req, { ...audit, action: 'rewards.recovery.run_attempt' })) return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
+    const result = await runRewardsRecovery({ previewId, actorId });
+    const completed = { ...audit, newValue: `run=${result.runId};recovered=${result.credited};points=${result.creditedPoints}` };
+    if (!await logAuditEvent(req, completed)) return res.status(500).json({ error: 'Récupération terminée, mais son audit de résultat a échoué.', data: result });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    if (error?.code === 20 || error?.codeName === 'IllegalOperation') return res.status(503).json({ error: 'La récupération atomique nécessite MongoDB en replica set.' });
+    return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible de récupérer les points manqués.' });
+  }
+});
+
+router.get('/rewards/recovery/runs', async (req, res) => {
+  try {
+    const result = await listRecoveryRuns({ page: req.query?.page, limit: req.query?.limit });
+    return res.json({ success: true, data: result });
+  } catch (error) { return res.status(500).json({ error: 'Impossible de charger l’historique des récupérations.' }); }
+});
+
+router.get('/rewards/recovery/runs/:runId', async (req, res) => {
+  try {
+    const result = await getRecoveryRun({ runId: req.params.runId, page: req.query?.page, limit: req.query?.limit, status: req.query?.status });
+    return res.json({ success: true, data: result });
+  } catch (error) { return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible de charger cette exécution.' }); }
+});
+
+router.get('/rewards/points-claims', async (req, res) => {
+  try {
+    const result = await rewardsClaims.listAllPointClaims({
+      status: req.query?.status, search: req.query?.q, page: req.query?.page, limit: req.query?.limit,
+    });
+    return res.json({ success: true, data: result });
+  } catch (_) { return res.status(500).json({ error: 'Impossible de charger les demandes de vérification.' }); }
+});
+
+router.get('/rewards/points-claims/:claimId', async (req, res) => {
+  try {
+    return res.json({ success: true, data: await rewardsClaims.getPointClaimByAdmin(req.params.claimId) });
+  } catch (error) { return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible de charger cette demande.' }); }
+});
+
+router.post('/rewards/points-claims/:claimId/resolve', async (req, res) => {
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const action = req.body?.action === 'reject' ? 'reject' : 'resolve';
+    const addPoints = action === 'resolve' && req.body?.addPoints === true;
+    const message = String(req.body?.message || '').trim().slice(0, 500);
+    const claim = await rewardsClaims.getPointClaimByAdmin(req.params.claimId);
+    const audit = {
+      scope: 'platform', actorId, action: `rewards.points_claim.${action}`, entityType: 'rewards_point_claim', entityId: String(claim._id),
+      changedFields: ['status', 'outcome', 'points'], previousValue: `status=${claim.status}`,
+      newValue: action === 'reject' ? 'status=rejected' : `status=resolved;addPoints=${addPoints}`,
+    };
+    if (!await logAuditEvent(req, { ...audit, action: `rewards.points_claim.${action}_attempt` })) {
       return res.status(503).json({ error: 'Action refusée : journal d’audit indisponible.' });
     }
-    if (!await findActiveAssistanceSession({ sessionId, actorId, ...(targetType === 'company' ? { companyId: targetId } : { userId: targetId }) })) {
-      return res.status(403).json({ error: 'Session d’assistance expirée ou terminée.' });
-    }
-    try {
-      const Stripe = require('stripe');
-      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-      await stripe.subscriptions.update(subscription.stripeSubscriptionId, { cancel_at_period_end: action === 'cancel' });
-    } catch (stripeError) {
-      return res.status(502).json({ error: 'Stripe n’a pas confirmé le changement; l’abonnement local reste inchangé.' });
-    }
-    subscription.cancelAtPeriodEnd = action === 'cancel';
-    subscription.cancelledAt = action === 'cancel' ? new Date() : null;
-    await subscription.save();
-    if (!await logAuditEvent(req, auditBase)) {
-      return res.status(500).json({ error: 'Stripe a confirmé le changement, mais son audit de résultat a échoué.' });
-    }
-    return res.json({ success: true, data: {
-      targetType, targetId, plan: subscription.plan, billingCycle: subscription.billingCycle,
-      status: subscription.status, cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
-      currentPeriodEnd: subscription.currentPeriodEnd, cancelledAt: subscription.cancelledAt,
-    } });
-  } catch (error) {
-    return res.status(500).json({ error: 'Impossible de modifier l’abonnement.' });
-  }
+    const updated = await rewardsClaims.resolvePointClaimByAdmin({
+      claimId: claim._id, action, addPoints, message, actorId,
+    });
+    const completed = { ...audit, newValue: `status=${updated.status};outcome=${updated.outcome || 'none'}` };
+    if (!await logAuditEvent(req, completed)) return res.status(500).json({ error: 'Demande traitée, mais son audit de résultat a échoué.', data: updated });
+    return res.json({ success: true, data: updated });
+  } catch (error) { return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossible de traiter cette demande.' }); }
 });
 
-router.patch('/moderation/reports/:reportId', async (req, res) => {
+router.get('/rewards/analytics', async (_req, res) => {
   try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.reportId)) return res.status(400).json({ error: 'Identifiant de signalement invalide.' });
-    const status = String(req.body?.status || '').trim().toLowerCase();
-    const reviewNote = String(req.body?.reviewNote || '').trim();
-    if (!['reviewed', 'dismissed'].includes(status)) return res.status(400).json({ error: 'Décision de modération invalide.' });
-    if (reviewNote.length < 8 || reviewNote.length > 500) return res.status(400).json({ error: 'La note de décision doit contenir entre 8 et 500 caractères.' });
-    const actorId = await getAdminActorId(req, res);
-    if (!actorId) return;
-    const currentReport = await Report.findById(req.params.reportId).select('_id targetType targetId status').lean();
-    if (!currentReport) return res.status(404).json({ error: 'Signalement introuvable.' });
-    if (currentReport.status !== 'pending') return res.status(409).json({ error: 'Ce signalement a déjà été traité.' });
-
-    const action = status === 'reviewed' ? 'moderation.report.review' : 'moderation.report.dismiss';
-    const entityId = `${currentReport.targetType}:${currentReport.targetId}`.slice(0, 80);
-    const auditBase = {
-      scope: 'platform', actorId, action, entityType: 'moderation_report', entityId,
-      changedFields: ['status', 'reviewNote'], reason: reviewNote,
-    };
-    if (!await logAuditEvent(req, { ...auditBase, action: `${action}_attempt` })) {
-      return res.status(503).json({ error: 'Décision refusée : journal d’audit indisponible.' });
-    }
-    const report = await Report.findOneAndUpdate(
-      { _id: currentReport._id, status: 'pending' },
-      { $set: { status, reviewNote, reviewedBy: actorId, reviewedAt: new Date() } },
-      { new: true, runValidators: true },
-    ).populate('reporterId', 'name email').populate('reviewedBy', 'name email').lean();
-    if (!report) return res.status(409).json({ error: 'Ce signalement a déjà été traité par un autre administrateur.' });
-    if (!await logAuditEvent(req, auditBase)) {
-      return res.status(500).json({ error: 'Décision enregistrée, mais la confirmation d’audit a échoué.' });
-    }
-    return res.json({ success: true, data: report });
-  } catch (error) {
-    return res.status(500).json({ error: 'Impossible d’enregistrer la décision de modération.' });
-  }
-});
-
-router.patch('/users/:userId/access', async (req, res) => {
-  try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.userId)) return res.status(400).json({ error: 'Identifiant utilisateur invalide.' });
-    const status = String(req.body?.status || '').trim().toLowerCase();
-    const reason = String(req.body?.reason || '').trim();
-    if (!['active', 'suspended'].includes(status)) return res.status(400).json({ error: 'État de compte invalide.' });
-    if (reason.length < 8 || reason.length > 500) return res.status(400).json({ error: 'Le motif doit contenir entre 8 et 500 caractères.' });
-
-    const [actor, target] = await Promise.all([
-      User.findOne({ firebaseUid: req.user?.uid }).select('_id'),
-      User.findById(req.params.userId).select('_id name email firebaseUid +adminAccessStatus'),
+    const [accounts, totals, recentTransactions] = await Promise.all([
+      GoOnRewardsAccount.find({}).populate('userId', 'name email').sort({ lifetimeEarnedPoints: -1 }).limit(100).lean(),
+      GoOnRewardsAccount.aggregate([
+        { $group: { _id: null, userCount: { $sum: 1 }, availablePoints: { $sum: '$availablePoints' }, lifetimeEarnedPoints: { $sum: '$lifetimeEarnedPoints' }, lifetimeSpentPoints: { $sum: '$lifetimeSpentPoints' } } },
+      ]),
+      GoOnRewardsTransaction.find({}).populate('userId', 'name email').sort({ createdAt: -1 }).limit(100).lean(),
     ]);
-    if (!actor) return res.status(401).json({ error: 'Compte administrateur introuvable.' });
-    if (!target) return res.status(404).json({ error: 'Compte utilisateur introuvable.' });
-    if (status === 'suspended' && target.firebaseUid === req.user?.uid) {
-      return res.status(409).json({ error: 'Vous ne pouvez pas suspendre votre propre compte.' });
-    }
-    const currentStatus = target.adminAccessStatus || 'active';
-    if (currentStatus === status) return res.json({ success: true, data: { _id: target._id, adminAccessStatus: currentStatus } });
 
-    const auditRecorded = await logAuditEvent(req, {
-      scope: 'platform',
-      actorId: actor._id,
-      action: 'user.access.update',
-      entityType: 'user',
-      entityId: String(target._id),
-      changedFields: ['status', 'reason'],
-      reason,
-    });
-    if (!auditRecorded) return res.status(500).json({ error: 'Impossible de journaliser cette action.' });
+    const orderIds = recentTransactions
+      .filter((tx) => tx.sourceType === 'paid_order' && mongoose.Types.ObjectId.isValid(tx.sourceId))
+      .map((tx) => tx.sourceId);
+    const orders = orderIds.length ? await SalesOrder.find({ _id: { $in: orderIds } }).populate('companyId', 'name').select('_id orderNumber companyId currency totalMinor').lean() : [];
+    const orderMap = new Map(orders.map((order) => [String(order._id), order]));
+    const appointmentIds = recentTransactions
+      .filter((tx) => tx.sourceType === 'paid_appointment' && mongoose.Types.ObjectId.isValid(tx.sourceId))
+      .map((tx) => tx.sourceId);
+    const appointments = appointmentIds.length ? await Appointment.find({ _id: { $in: appointmentIds } }).populate('companyId', 'name').select('_id companyId currency totalMinor').lean() : [];
+    const appointmentMap = new Map(appointments.map((appointment) => [String(appointment._id), appointment]));
 
-    const changedAt = new Date();
-    const updateAccessRecord = () => User.updateOne({ _id: target._id }, {
-      $set: {
-        adminAccessStatus: status,
-        adminAccessChangedAt: changedAt,
-        adminAccessChangedBy: actor._id,
-        adminAccessReason: reason,
+    return res.json({ success: true, data: {
+      totals: {
+        userCount: totals[0]?.userCount || 0,
+        availablePoints: totals[0]?.availablePoints || 0,
+        lifetimeEarnedPoints: totals[0]?.lifetimeEarnedPoints || 0,
+        lifetimeSpentPoints: totals[0]?.lifetimeSpentPoints || 0,
       },
-    });
-
-    if (status === 'suspended') await updateAccessRecord();
-    try {
-      await firebaseAdmin.auth().updateUser(target.firebaseUid, { disabled: status === 'suspended' });
-      if (status === 'suspended') await firebaseAdmin.auth().revokeRefreshTokens(target.firebaseUid);
-    } catch (firebaseError) {
-      return res.status(502).json({ error: status === 'suspended'
-        ? 'L’accès GoOn est bloqué, mais la suspension Firebase n’a pas pu être synchronisée.'
-        : 'Impossible de réactiver ce compte dans Firebase.' });
-    }
-    if (status === 'active') await updateAccessRecord();
-
-    return res.json({
-      success: true,
-      data: { _id: target._id, name: target.name, email: target.email, adminAccessStatus: status, adminAccessChangedAt: changedAt, adminAccessReason: reason },
-    });
-  } catch (error) {
-    return res.status(500).json({ error: error.message || 'Impossible de modifier l’accès utilisateur.' });
-  }
+      accounts: accounts.map((account) => ({
+        user: account.userId ? { _id: account.userId._id, name: account.userId.name, email: account.userId.email } : null,
+        availablePoints: account.availablePoints,
+        lifetimeEarnedPoints: account.lifetimeEarnedPoints,
+        lifetimeSpentPoints: account.lifetimeSpentPoints,
+      })),
+      transactions: recentTransactions.map((tx) => {
+        const order = tx.sourceType === 'paid_order' ? orderMap.get(String(tx.sourceId)) : null;
+        const appointment = tx.sourceType === 'paid_appointment' ? appointmentMap.get(String(tx.sourceId)) : null;
+        return {
+          _id: tx._id,
+          type: tx.type,
+          points: tx.points,
+          balanceAfter: tx.balanceAfter,
+          sourceType: tx.sourceType,
+          sourceId: tx.sourceId,
+          description: tx.description,
+          createdAt: tx.createdAt,
+          user: tx.userId ? { _id: tx.userId._id, name: tx.userId.name, email: tx.userId.email } : null,
+          order: order ? { _id: order._id, orderNumber: order.orderNumber, currency: order.currency, totalMinor: order.totalMinor, company: order.companyId } : null,
+          appointment: appointment ? { _id: appointment._id, currency: appointment.currency, totalMinor: appointment.totalMinor, company: appointment.companyId } : null,
+        };
+      }),
+    } });
+  } catch (_) { return res.status(500).json({ error: 'Impossible de charger les statistiques GoOn Rewards.' }); }
 });
 
-router.post('/business-types', async (req, res) => {
+router.get('/notifications', async (req, res) => {
   try {
-    let key;
-    let payload;
-    try {
-      key = normalizeBusinessTypeKey(req.body?.key);
-      payload = normalizeBusinessTypePayload(req.body);
-    } catch (error) {
-      return res.status(400).json({ error: error.message });
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 20));
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const [logs, tickets] = await Promise.all([
+      AuditLog.find({ scope: 'platform' })
+        .populate('actorId', 'name email')
+        .select('_id actorId action entityType entityId changedFields reason createdAt')
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(limit)
+        .lean(),
+      SupportTicket.find({ status: { $in: ['new', 'open', 'awaiting_support'] }, lastActivityAt: { $gte: since } })
+        .populate('requesterId', 'name email')
+        .select('_id subject status lastActivityAt createdAt requesterId')
+        .sort({ lastActivityAt: -1, _id: -1 })
+        .limit(10)
+        .lean(),
+    ]);
+
+    const activity = logs.map((log) => ({ ...log, status: 'read' }));
+    for (const ticket of tickets) {
+      activity.push({
+        _id: `support-${ticket._id}`,
+        ticketId: ticket._id,
+        subject: ticket.subject,
+        status: ticket.status,
+        action: 'support_ticket.create',
+        entityType: 'support_ticket',
+        entityId: String(ticket._id),
+        actorId: ticket.requesterId || null,
+        createdAt: ticket.lastActivityAt || ticket.createdAt,
+      });
     }
-
-    const unknownModules = await validateModuleKeys(payload.moduleKeys);
-    if (unknownModules.length) {
-      return res.status(400).json({ error: 'Modules actifs inconnus.', unknownModules });
-    }
-
-    const actorId = await getAdminActorId(req, res);
-    if (!actorId) return;
-    const businessType = await BusinessType.create({ key, ...payload });
-
-    await logAuditEvent(req, {
-      scope: 'platform',
-      actorId,
-      action: 'business_type.create',
-      entityType: 'business_type',
-      entityId: businessType.key,
-      changedFields: ['name', 'moduleKeys', 'active'],
-    });
-
-    return res.status(201).json({ success: true, data: businessType });
+    activity.sort((first, second) => new Date(second.createdAt) - new Date(first.createdAt));
+    return res.json({ success: true, data: activity.slice(0, limit) });
   } catch (error) {
-    if (error?.code === 11000) {
-      return res.status(409).json({ error: 'Cette clé de domaine existe déjà.' });
-    }
-    return res.status(500).json({ error: 'Impossible de créer ce domaine.' });
-  }
-});
-
-router.patch('/business-types/:key', async (req, res) => {
-  try {
-    const key = String(req.params.key || '').trim().toLowerCase();
-    const businessType = await BusinessType.findOne({ key });
-    if (!businessType) return res.status(404).json({ error: 'Domaine introuvable.' });
-
-    let payload;
-    try {
-      payload = normalizeBusinessTypePayload(req.body);
-    } catch (error) {
-      return res.status(400).json({ error: error.message });
-    }
-
-    const unknownModules = await validateModuleKeys(payload.moduleKeys);
-    if (unknownModules.length) {
-      return res.status(400).json({ error: 'Modules actifs inconnus.', unknownModules });
-    }
-
-    const actorId = await getAdminActorId(req, res);
-    if (!actorId) return;
-    businessType.set(payload);
-    await businessType.save();
-
-    await logAuditEvent(req, {
-      scope: 'platform',
-      actorId,
-      action: 'business_type.update',
-      entityType: 'business_type',
-      entityId: businessType.key,
-      changedFields: Object.keys(payload).filter((field) => field !== 'sortOrder'),
-    });
-
-    return res.json({ success: true, data: businessType });
-  } catch (error) {
-    return res.status(500).json({ error: 'Impossible de modifier ce domaine.' });
-  }
-});
-
-router.patch('/business-modules/:key', async (req, res) => {
-  try {
-    const key = String(req.params.key || '').trim();
-    const module = await BusinessModule.findOne({ key });
-    if (!module) return res.status(404).json({ error: 'Module introuvable.' });
-    if (module.mandatory) return res.status(400).json({ error: 'Ce module est obligatoire.' });
-    if (typeof req.body?.active !== 'boolean') {
-      return res.status(400).json({ error: 'Le statut active doit être un booléen.' });
-    }
-
-    const actorId = await getAdminActorId(req, res);
-    if (!actorId) return;
-    module.active = req.body.active;
-    await module.save();
-
-    await logAuditEvent(req, {
-      scope: 'platform',
-      actorId,
-      action: 'business_module.update',
-      entityType: 'business_module',
-      entityId: module.key,
-      changedFields: ['active'],
-    });
-
-    return res.json({ success: true, data: module });
-  } catch (error) {
-    return res.status(500).json({ error: 'Impossible de modifier ce module.' });
+    return res.status(500).json({ error: 'Impossible de charger les notifications administrateur.' });
   }
 });
 
 router.get('/audit-logs', async (req, res) => {
   try {
     const { page, limit } = normalizePagination(req.query.page, req.query.limit);
-    const search = String(req.query.q || '').trim().slice(0, 100);
-    const filter = { scope: 'platform' };
-    if (search) {
-      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const expression = new RegExp(escaped, 'i');
-      const matchingActors = await User.find({ $or: [{ name: expression }, { email: expression }] }).select('_id').lean();
-      filter.$or = [
-        { action: expression },
-        { entityType: expression },
-        { entityId: expression },
-        { reason: expression },
-        ...(matchingActors.length ? [{ actorId: { $in: matchingActors.map((actor) => actor._id) } }] : []),
-      ];
+    const filter = {};
+    if (req.query.action) filter.action = String(req.query.action).trim().slice(0, 60);
+    if (req.query.entityType) filter.entityType = String(req.query.entityType).trim().slice(0, 40);
+    if (req.query.companyId && mongoose.Types.ObjectId.isValid(req.query.companyId)) {
+      filter.companyId = new mongoose.Types.ObjectId(req.query.companyId);
     }
+
     const [logs, total] = await Promise.all([
       AuditLog.find(filter)
-        .select('actorId action entityType entityId changedFields reason previousValue newValue assistanceSessionId createdAt')
         .populate('actorId', 'name email')
+        .populate('companyId', 'name')
+        .select('scope actorId companyId action entityType entityId changedFields reason previousValue newValue createdAt')
         .sort({ createdAt: -1, _id: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -1356,238 +1743,8 @@ router.get('/audit-logs', async (req, res) => {
       data: logs,
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
     });
-  } catch (error) {
-    return res.status(500).json({ error: 'Impossible de charger le journal plateforme.' });
-  }
-});
-
-router.get('/notifications', async (req, res) => {
-  try {
-    const [auditLogs, tickets] = await Promise.all([
-      AuditLog.find({})
-        .select('actorId action entityType scope createdAt')
-        .populate('actorId', 'name email')
-        .sort({ createdAt: -1, _id: -1 })
-        .limit(30)
-        .lean(),
-      SupportTicket.find({
-        events: {
-          $elemMatch: {
-            action: { $in: ['ticket.created', 'message.added'] },
-            actorType: { $in: ['client', 'professional'] },
-          },
-        },
-      })
-        .select('requesterId requesterType subject status createdAt lastActivityAt events')
-        .populate('requesterId', 'name email')
-        .populate('events.actorId', 'name email')
-        .sort({ lastActivityAt: -1 })
-        .limit(30)
-        .lean(),
-    ]);
-
-    const ticketNotifications = tickets.flatMap((ticket) => ticket.events
-      .filter((event) => ['client', 'professional'].includes(event.actorType)
-        && ['ticket.created', 'message.added'].includes(event.action))
-      .map((event) => ({
-        _id: `ticket:${ticket._id}:${event._id}`,
-        ticketId: String(ticket._id),
-        actorId: event.actorId || ticket.requesterId,
-        action: event.action === 'ticket.created' ? 'support_ticket.create' : 'support_ticket.reply',
-        entityType: 'support_ticket',
-        scope: ticket.requesterType,
-        subject: ticket.subject,
-        status: ticket.status,
-        createdAt: event.createdAt,
-      })));
-    const notifications = [...auditLogs, ...ticketNotifications]
-      .sort((first, second) => new Date(second.createdAt) - new Date(first.createdAt))
-      .slice(0, 30);
-
-    return res.json({ success: true, data: notifications });
-  } catch (error) {
-    return res.status(500).json({ error: 'Impossible de charger les notifications.' });
-  }
-});
-
-router.get('/delegations', async (req, res) => {
-  try {
-    const delegations = await PlatformDelegation.find({})
-      .populate('userId', 'name email avatar')
-      .populate('companyIds', 'name businessTypeId setupStatus isVerified')
-      .populate('createdBy', 'name email')
-      .sort({ updatedAt: -1 })
-      .lean();
-    return res.json({ success: true, data: delegations });
-  } catch (error) {
-    return res.status(500).json({ error: 'Impossible de charger les délégations administratives.' });
-  }
-});
-
-router.post('/delegations', async (req, res) => {
-  try {
-    const name = String(req.body?.name || '').trim().slice(0, 120);
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const companyIds = [...new Set((Array.isArray(req.body?.companyIds) ? req.body.companyIds : []).map((id) => String(id || '').trim()).filter(Boolean))];
-    const roleKey = ['manager', 'staff'].includes(String(req.body?.roleKey || 'manager')) ? String(req.body.roleKey || 'manager') : 'manager';
-
-    if (!name) return res.status(400).json({ error: 'Le nom est obligatoire.' });
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Adresse e-mail invalide.' });
-    if (!companyIds.length) return res.status(400).json({ error: 'Sélectionnez au moins une entreprise.' });
-    if (companyIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
-
-    const [companies, actorId] = await Promise.all([
-      Company.find({ _id: { $in: companyIds } }).select('_id name').lean(),
-      getAdminActorId(req, res),
-    ]);
-    if (!actorId) return;
-    if (companies.length !== companyIds.length) return res.status(400).json({ error: 'Une entreprise sélectionnée est introuvable.' });
-
-    let firebaseUser;
-    let isNewFirebaseUser = false;
-    try {
-      firebaseUser = await firebaseAdmin.auth().getUserByEmail(email);
-    } catch (error) {
-      if (error?.code !== 'auth/user-not-found') throw error;
-      const temporaryPassword = crypto.randomBytes(18).toString('base64url');
-      firebaseUser = await firebaseAdmin.auth().createUser({
-        email,
-        password: temporaryPassword,
-        displayName: name,
-        emailVerified: false,
-        disabled: false,
-      });
-      isNewFirebaseUser = true;
-    }
-
-    let user = await User.findOne({ firebaseUid: firebaseUser.uid });
-    if (!user) {
-      user = await User.create({ firebaseUid: firebaseUser.uid, name, email });
-    } else {
-      user.name = name;
-      user.email = email;
-      await user.save();
-    }
-
-    for (const company of companies) {
-      await ensureCompanyDefaultRoles(company._id);
-      const role = await Role.findOne({ companyId: company._id, key: roleKey });
-      if (!role) return res.status(500).json({ error: `Le rôle ${roleKey} est introuvable pour ${company.name}.` });
-      await Employee.findOneAndUpdate(
-        { companyId: company._id, userId: user._id },
-        { $set: { roleId: role._id, status: 'active', addedBy: actorId } },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-      );
-    }
-
-    const delegation = await PlatformDelegation.findOneAndUpdate(
-      { firebaseUid: firebaseUser.uid },
-      {
-        $set: {
-          userId: user._id,
-          name,
-          email,
-          companyIds: companies.map((company) => company._id),
-          roleKey,
-          status: 'active',
-          createdBy: actorId,
-        },
-      },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-
-    await logAuditEvent(req, {
-      scope: 'platform',
-      actorId,
-      action: 'delegation.create',
-      entityType: 'platform_delegation',
-      entityId: delegation._id,
-      changedFields: ['name', 'email', 'status', 'roleKey', 'companyIds'],
-    });
-
-    let resetLink;
-    try {
-      resetLink = await firebaseAdmin.auth().generatePasswordResetLink(email);
-    } catch (error) {
-      return res.status(500).json({ error: 'Impossible de créer le lien de réinitialisation du mot de passe.' });
-    }
-
-    return res.status(201).json({
-      success: true,
-      data: await PlatformDelegation.findById(delegation._id)
-        .populate('userId', 'name email avatar')
-        .populate('companyIds', 'name businessTypeId setupStatus isVerified')
-        .populate('createdBy', 'name email')
-        .lean(),
-      setup: { isNewFirebaseUser, resetLink },
-    });
-  } catch (error) {
-    if (error?.code === 'auth/email-already-exists') return res.status(409).json({ error: 'Ce compte Firebase existe déjà.' });
-    return res.status(500).json({ error: error.message || 'Impossible de créer cette délégation.' });
-  }
-});
-
-router.patch('/delegations/:id', async (req, res) => {
-  try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Identifiant de délégation invalide.' });
-    const delegation = await PlatformDelegation.findById(req.params.id);
-    if (!delegation) return res.status(404).json({ error: 'Délégation introuvable.' });
-
-    const actorId = await getAdminActorId(req, res);
-    if (!actorId) return;
-
-    const status = ['active', 'suspended', 'revoked'].includes(req.body?.status) ? req.body.status : delegation.status;
-    let companyIds = delegation.companyIds.map((id) => String(id));
-    if (Array.isArray(req.body?.companyIds)) {
-      companyIds = [...new Set(req.body.companyIds.map((id) => String(id || '').trim()).filter(Boolean))];
-      if (companyIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
-      const existingCount = await Company.countDocuments({ _id: { $in: companyIds } });
-      if (existingCount !== companyIds.length) return res.status(400).json({ error: 'Une entreprise sélectionnée est introuvable.' });
-    }
-
-    if (status === 'revoked') {
-      await Employee.deleteMany({ companyId: { $in: companyIds }, userId: delegation.userId });
-    } else {
-      const roleKey = delegation.roleKey === 'staff' ? 'staff' : 'manager';
-      for (const companyId of companyIds) {
-        await ensureCompanyDefaultRoles(companyId);
-        const role = await Role.findOne({ companyId, key: roleKey });
-        if (!role) continue;
-        await Employee.findOneAndUpdate(
-          { companyId, userId: delegation.userId },
-          { $set: { roleId: role._id, status: status === 'active' ? 'active' : 'suspended', addedBy: actorId } },
-          { upsert: true, new: true, setDefaultsOnInsert: true }
-        );
-      }
-
-      const selected = new Set(companyIds);
-      await Employee.updateMany(
-        { userId: delegation.userId, companyId: { $nin: [...selected].map((id) => new mongoose.Types.ObjectId(id)) } },
-        { $set: { status: 'suspended' } }
-      );
-    }
-
-    delegation.status = status;
-    delegation.companyIds = companyIds.map((id) => new mongoose.Types.ObjectId(id));
-    await delegation.save();
-
-    await logAuditEvent(req, {
-      scope: 'platform',
-      actorId,
-      action: status === 'revoked' ? 'delegation.revoke' : 'delegation.update',
-      entityType: 'platform_delegation',
-      entityId: delegation._id,
-      changedFields: ['status', 'companyIds'],
-    });
-
-    const updated = await PlatformDelegation.findById(delegation._id)
-      .populate('userId', 'name email avatar')
-      .populate('companyIds', 'name businessTypeId setupStatus isVerified')
-      .populate('createdBy', 'name email')
-      .lean();
-    return res.json({ success: true, data: updated });
-  } catch (error) {
-    return res.status(500).json({ error: error.message || 'Impossible de modifier cette délégation.' });
+  } catch (_) {
+    return res.status(500).json({ error: 'Impossible de charger le journal d’audit.' });
   }
 });
 

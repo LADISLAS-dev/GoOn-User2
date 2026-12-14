@@ -25,7 +25,7 @@ const upload = require(path.join(__dirname, '../middleware/upload'));
 const { mediaUpload } = require(path.join(__dirname, '../middleware/upload'));
 const authMiddleware = require('../middleware/authMiddleware');
 const admin = require('../services/firebaseAdmin');
-const { storeUploadedFile } = require('../services/mediaStorage');
+const { storeUploadedFile } = require('../services/mediaService');
 const { normalizeDeliveryZones } = require('../services/deliveryService');
 const { isProductCatalogCategory } = require('../services/productService');
 const {
@@ -95,6 +95,12 @@ function normalizeVehicleServiceFields(input = {}) {
     fuelType: normalizeText(input.fuelType, 24),
     seats: normalizeCount(input.seats, 1, 100, 'Le nombre de sièges'),
     luggage: normalizeCount(input.luggage, 0, 100, 'Le nombre de bagages'),
+    priceUnit: ['day', 'week', 'month'].includes(String(input.priceUnit || '').toLowerCase())
+      ? String(input.priceUnit).toLowerCase()
+      : 'day',
+    trunkCapacity: normalizeText(input.trunkCapacity, 32),
+    engine: normalizeText(input.engine, 32),
+    fuelEconomy: normalizeText(input.fuelEconomy, 40),
     features: [...new Set(features.map((value) => normalizeText(value, 48)).filter(Boolean))].slice(0, 12),
   };
 }

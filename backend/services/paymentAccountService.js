@@ -5,6 +5,24 @@ function configurationError(message) {
   return Object.assign(new Error(message), { status: 503 });
 }
 
+const DEFAULT_CURRENCY_BY_COUNTRY = {
+  US: 'usd', CA: 'cad', GB: 'gbp', IE: 'eur', FR: 'eur', DE: 'eur', ES: 'eur',
+  IT: 'eur', NL: 'eur', BE: 'eur', PT: 'eur', AT: 'eur', AU: 'aud', NZ: 'nzd',
+  SG: 'sgd', JP: 'jpy', CH: 'chf', SE: 'sek', DK: 'dkk', NO: 'nok', MX: 'mxn',
+  BR: 'brl', AE: 'aed', HK: 'hkd', ZA: 'zar', IN: 'inr',
+};
+
+function getStripeConnectCountry() {
+  const value = String(process.env.STRIPE_CONNECT_COUNTRY || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(value) ? value : 'US';
+}
+
+function getStripeConnectCurrency(country = getStripeConnectCountry()) {
+  const value = String(process.env.STRIPE_CONNECT_CURRENCY || '').trim().toLowerCase();
+  if (/^[a-z]{3}$/.test(value)) return value;
+  return DEFAULT_CURRENCY_BY_COUNTRY[country] || 'usd';
+}
+
 function getStripeMode() {
   const key = String(process.env.STRIPE_SECRET_KEY || '').trim();
   if (/^(sk|rk)_live_/.test(key)) return 'live';
@@ -44,8 +62,9 @@ function createStripeOAuthAuthorizationUrl({ clientId, redirectUri, state, email
   url.searchParams.set('scope', 'read_write');
   url.searchParams.set('redirect_uri', redirectUri);
   url.searchParams.set('state', state);
-  url.searchParams.set('stripe_user[country]', 'US');
-  url.searchParams.set('stripe_user[currency]', 'usd');
+  const country = getStripeConnectCountry();
+  url.searchParams.set('stripe_user[country]', country);
+  url.searchParams.set('stripe_user[currency]', getStripeConnectCurrency(country));
   url.searchParams.append('stripe_user[requested_capabilities][]', 'card_payments');
   if (email) url.searchParams.set('stripe_user[email]', email);
   if (businessName) url.searchParams.set('stripe_user[business_name]', businessName);
@@ -54,6 +73,31 @@ function createStripeOAuthAuthorizationUrl({ clientId, redirectUri, state, email
 
 function stripeOAuthStateHash(state) {
   return crypto.createHash('sha256').update(String(state)).digest('hex');
+}
+
+async function createStripeOAuthStart(company) {
+  const mode = getStripeMode();
+  const clientId = getStripeConnectClientId(mode);
+  const redirectUri = getStripeConnectRedirectUri();
+  if (!mode) throw configurationError('La clé Stripe doit être une clé secrète valide en mode test ou live.');
+  if (!clientId) throw configurationError('Le client id Stripe Connect n’est pas configuré sur le serveur.');
+  if (!redirectUri) throw configurationError('L’URL de retour Stripe Connect n’est pas configurée.');
+
+  const stripeStatus = ensurePaymentAccounts(company).stripe;
+  const state = crypto.randomBytes(32).toString('hex');
+  stripeStatus.oauthStateHash = stripeOAuthStateHash(state);
+  stripeStatus.oauthStateExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  await company.save();
+
+  return {
+    url: createStripeOAuthAuthorizationUrl({
+      clientId,
+      redirectUri,
+      state,
+      email: company.email || '',
+      businessName: company.name || '',
+    }),
+  };
 }
 
 function resetStripeCapabilities(stripeStatus) {
@@ -202,10 +246,11 @@ async function createStripeOnboarding(company, stripe = null) {
   if (!accountId) {
     const account = await stripe.v2.core.accounts.create({
       contact_email: company.email || undefined,
+      contact_phone: /^\+\d{8,15}$/.test(String(company.phone || '').trim()) ? String(company.phone).trim() : undefined,
       display_name: company.name || undefined,
       dashboard: 'express',
       defaults: {
-        currency: 'usd',
+        currency: getStripeConnectCurrency(),
         responsibilities: {
           fees_collector: 'application',
           losses_collector: 'stripe',
@@ -213,8 +258,9 @@ async function createStripeOnboarding(company, stripe = null) {
         },
       },
       identity: {
-        country: 'US',
+        country: getStripeConnectCountry(),
         entity_type: 'company',
+        business_details: company.name ? { registered_name: company.name } : undefined,
       },
       configuration: {
         merchant: {
@@ -374,6 +420,8 @@ async function getPaymentAccountStatus(company) {
   const stripeStatus = { ...(company.paymentAccounts?.stripe?.toObject?.() || company.paymentAccounts?.stripe || {}) };
   const mode = getStripeMode();
   let payoutDestination = null;
+  let stripeCapabilities = { cardPayments: 'inactive', payouts: 'inactive' };
+  let stripeRequirements = [];
   if (mode) {
     let account = null;
     let stripe = null;
@@ -393,8 +441,16 @@ async function getPaymentAccountStatus(company) {
         stripeStatus.detailsSubmitted = Boolean(account.configuration?.merchant?.applied || account.identity?.country);
         stripeStatus.chargesEnabled = capabilities.card_payments?.status === 'active';
         stripeStatus.payoutsEnabled = capabilities.stripe_balance?.payouts?.status === 'active';
+        stripeCapabilities = {
+          cardPayments: capabilities.card_payments?.status || 'inactive',
+          payouts: capabilities.stripe_balance?.payouts?.status || 'inactive',
+        };
+        stripeRequirements = (account.requirements?.entries || [])
+          .filter((entry) => entry && entry.awaiting_action_from === 'account' && entry.description)
+          .map((entry) => String(entry.description))
+          .slice(0, 6);
       }
-      if (stripeStatus.accountType === 'custom') {
+      if (['custom', 'express', 'standard'].includes(stripeStatus.accountType)) {
         stripe ||= stripeClient();
         try {
           const externalAccounts = await stripe.accounts.listExternalAccounts(stripeStatus.accountId, { limit: 10 });
@@ -438,6 +494,8 @@ async function getPaymentAccountStatus(company) {
       chargesEnabled: Boolean(stripeStatus.chargesEnabled),
       payoutsEnabled: Boolean(stripeStatus.payoutsEnabled),
       payoutDestination,
+      capabilities: stripeCapabilities,
+      requirementsDue: stripeRequirements,
     },
     paypal: {
       connected: company.paymentAccounts?.paypal?.onboardingStatus === 'connected',
@@ -451,8 +509,11 @@ module.exports = {
   createStripeOnboarding,
   completeStripeOAuth,
   createStripeOAuthAuthorizationUrl,
+  createStripeOAuthStart,
   disconnectStripeOAuthAccount,
   getStripeMode,
+  getStripeConnectCountry,
+  getStripeConnectCurrency,
   getStripeConnectClientId,
   getPaypalBaseUrl,
   paypalAccessToken,

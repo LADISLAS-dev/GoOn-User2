@@ -79,7 +79,10 @@ const appointmentSchema = new mongoose.Schema(
 );
 
 appointmentSchema.index({ companyId: 1, marketplaceListingId: 1, createdAt: -1 });
+appointmentSchema.index({ companyId: 1, createdAt: -1 });
+appointmentSchema.index({ companyId: 1, senderId: 1, createdAt: -1 });
 appointmentSchema.index({ senderId: 1, createdAt: -1 });
 appointmentSchema.index({ receiverId: 1, createdAt: -1 });
+appointmentSchema.index({ status: 1, date: 1 });
 
 module.exports = mongoose.model('Appointment', appointmentSchema);

@@ -8,7 +8,7 @@ const { resolveCompanyAccess } = require('../services/rbacService');
 const { getCompanyModuleKeys } = require('../services/businessModuleService');
 const { logAuditEvent } = require('../services/auditLogService');
 const { normalizeBusinessDocument, validatePrivateDocumentFile } = require('../services/businessDocumentService');
-const { createPrivateDocumentDownloadUrl, removePrivateDocument, storePrivateDocument } = require('../services/mediaStorage');
+const { createPrivateDocumentDownloadUrl, removePrivateDocument, storePrivateDocument } = require('../services/mediaService');
 
 const router = express.Router();
 router.use(authMiddleware);

@@ -5,6 +5,8 @@ const User = require('../models/User');
 const rbac = require('../services/rbacService');
 const audit = require('../services/auditLogService');
 const { notificationEngine } = require('../services/notificationEngine');
+const Company = require('../models/company');
+const onlinePayments = require('../services/onlinePaymentService');
 
 test('appointment status changes notify the correct participant through the engine', async (context) => {
   context.mock.method(rbac, 'resolveCompanyAccess', async () => ({ company: { ownerId: 'owner-1' } }));
@@ -46,4 +48,26 @@ test('a confirmed appointment remains successful if the notification fails', asy
   const response = { status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; } };
   await handler({ user: { uid: 'owner-firebase' }, params: { id: 'appointment-1' }, body: { status: 'accepted' } }, response);
   assert.equal(response.body.status, 'accepted');
+});
+
+test('accepting an authorized appointment records the captured payment before updating its status', async (context) => {
+  context.mock.method(rbac, 'resolveCompanyAccess', async () => ({ company: { ownerId: 'owner-1' } }));
+  context.mock.method(audit, 'logAuditEvent', async () => true);
+  context.mock.method(User, 'findOne', async () => ({ _id: 'owner-1', name: 'Owner' }));
+  context.mock.method(User, 'findById', async () => null);
+  const appointment = { _id: 'appointment-1', companyId: 'company-1', senderId: 'customer-1', receiverId: 'owner-1', status: 'pending', paymentMethod: 'stripe', paymentStatus: 'authorized', totalMinor: 1200, currency: 'USD' };
+  context.mock.method(Appointment, 'findById', async () => appointment);
+  context.mock.method(Company, 'findById', () => ({ select: async () => ({ _id: 'company-1' }) }));
+  context.mock.method(onlinePayments, 'captureOnlinePayment', async () => ({ transactionId: 'pi-1', amountMinor: 1200 }));
+  const recorded = context.mock.method(onlinePayments, 'recordCapturedAppointment', async () => appointment);
+  const updated = context.mock.method(Appointment, 'findByIdAndUpdate', async (_id, payload) => ({ ...appointment, ...payload }));
+  const routePath = require.resolve('../routes/appointmentRoutes');
+  delete require.cache[routePath];
+  const router = require(routePath);
+  const handler = router.stack.find((layer) => layer.route?.path === '/:id' && layer.route.methods.patch).route.stack.at(-1).handle;
+  const response = { status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; } };
+  await handler({ user: { uid: 'owner-firebase' }, params: { id: appointment._id }, body: { status: 'accepted' } }, response);
+  assert.equal(response.body.paymentStatus, 'paid');
+  assert.deepEqual(recorded.mock.calls[0].arguments[0], { appointmentId: 'appointment-1', companyId: 'company-1', provider: 'stripe', transactionId: 'pi-1', amountMinor: 1200, currency: 'USD' });
+  assert.equal(updated.mock.callCount(), 1);
 });

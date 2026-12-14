@@ -6,6 +6,7 @@ const { resolveCompanyAccess } = require('../services/rbacService');
 const {
   completeStripeOAuth,
   createPaypalOnboarding,
+  createStripeOAuthStart,
   createStripeOnboarding,
   getPaymentAccountStatus,
 } = require('../services/paymentAccountService');
@@ -54,15 +55,6 @@ async function resolveCompanyOwner(req, res) {
     res.status(403).json({ error: 'Seul le propriétaire peut connecter les comptes de versement.' });
     return null;
   }
-  const categories = [
-    ...(Array.isArray(access.company.categoryIds) ? access.company.categoryIds : []),
-    access.company.categoryId,
-    access.company.businessTypeId,
-  ].map((value) => String(value || '').trim());
-  if (!categories.some((categoryId) => ['2', '3'].includes(categoryId))) {
-    res.status(400).json({ error: 'La connexion des paiements est réservée aux restaurants et aux entreprises Beauty & Fashion.' });
-    return null;
-  }
   return access.company;
 }
 
@@ -82,6 +74,16 @@ router.post('/company/:companyId/stripe/connect', async (req, res) => {
     if (!company) return;
     const result = await createStripeOnboarding(company);
     return res.json({ success: true, data: result });
+  } catch (error) {
+    return res.status(error.status || 502).json({ error: error.message || 'Impossible de démarrer la connexion Stripe.' });
+  }
+});
+
+router.post('/company/:companyId/stripe/oauth/start', async (req, res) => {
+  try {
+    const company = await resolveCompanyOwner(req, res);
+    if (!company) return;
+    return res.json({ success: true, data: await createStripeOAuthStart(company) });
   } catch (error) {
     return res.status(error.status || 502).json({ error: error.message || 'Impossible de démarrer la connexion Stripe.' });
   }

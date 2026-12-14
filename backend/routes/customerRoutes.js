@@ -4,6 +4,7 @@ const Customer = require('../models/Customer');
 const authMiddleware = require('../middleware/authMiddleware');
 const { resolveCompanyAccess } = require('../services/rbacService');
 const { logAuditEvent } = require('../services/auditLogService');
+const { publishIntegrationEventSafe } = require('../services/integrationEventService');
 const {
   buildCustomerFilter,
   normalizeCustomerInput,
@@ -91,6 +92,16 @@ router.post('/company/:companyId', async (req, res) => {
       entityId: customer._id,
       changedFields: Object.keys(customerInput),
     });
+    void publishIntegrationEventSafe({
+      companyId: access.company._id,
+      eventType: 'customer.created',
+      idempotencyKey: `customer.created:${customer._id}`,
+      source: 'customers',
+      data: {
+        customer_id: String(customer._id), name: customer.name, email: customer.email,
+        phone: customer.phone, status: customer.status, tags: customer.tags, created_at: customer.createdAt,
+      },
+    });
 
     return res.status(201).json({ success: true, data: customer });
   } catch (error) {
@@ -126,6 +137,16 @@ router.patch('/:customerId', async (req, res) => {
       entityType: 'customer',
       entityId: customer._id,
       changedFields: Object.keys(customerInput),
+    });
+    void publishIntegrationEventSafe({
+      companyId: access.company._id,
+      eventType: 'customer.updated',
+      idempotencyKey: `customer.updated:${customer._id}:${new Date(customer.updatedAt).getTime()}`,
+      source: 'customers',
+      data: {
+        customer_id: String(customer._id), name: customer.name, email: customer.email,
+        phone: customer.phone, status: customer.status, tags: customer.tags, updated_at: customer.updatedAt,
+      },
     });
     return res.json({ success: true, data: customer });
   } catch (error) {

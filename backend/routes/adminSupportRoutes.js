@@ -14,7 +14,7 @@ const {
   statusAfterSupportReply,
   validateAdminTicketStatusTransition,
 } = require('../services/supportTicketService');
-const { getSupportAttachmentDownload, removePrivateDocument, storeSupportAttachment } = require('../services/supportAttachmentService');
+const { downloadSupportAttachment, removePrivateDocument, storeSupportAttachment } = require('../services/supportAttachmentService');
 
 const router = express.Router();
 router.use(superAdminMiddleware);
@@ -317,7 +317,16 @@ router.get('/tickets/:ticketId/messages/:messageId/attachments/:attachmentId/dow
     const message = ticket.messages.id(req.params.messageId);
     const attachment = message?.attachments.id(req.params.attachmentId);
     if (!attachment) return res.status(404).json({ error: 'Pièce jointe introuvable.' });
-    return res.json({ success: true, ...getSupportAttachmentDownload(attachment.publicId, attachment.format) });
+    const download = await downloadSupportAttachment(attachment.publicId, attachment.format);
+    const filename = String(attachment.name || `piece-jointe.${attachment.format || 'bin'}`).replace(/[\r\n]/g, '_');
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      'Content-Length': String(download.buffer.length),
+      'Content-Type': attachment.mimeType || download.contentType,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.send(download.buffer);
   } catch (error) {
     return res.status(error.status || 503).json({ error: error.message || 'Impossible de préparer le téléchargement.' });
   }

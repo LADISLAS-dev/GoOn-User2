@@ -5,6 +5,15 @@ const logger = require('../utils/logger');
 // Firebase upserts when multiple documents omit the field (stored as null).
 const STALE_USER_INDEXES = ['clerkId_1', 'username_1'];
 
+const CONNECTION_OPTIONS = {
+  serverSelectionTimeoutMS: 5000,
+  connectTimeoutMS: 10000,
+  socketTimeoutMS: 45000,
+  maxPoolSize: Math.max(5, Number(process.env.MONGO_MAX_POOL_SIZE) || 20),
+  minPoolSize: Math.max(0, Number(process.env.MONGO_MIN_POOL_SIZE) || 2),
+  maxIdleTimeMS: 60000,
+};
+
 async function dropStaleUserIndexes() {
   const collection = mongoose.connection.collection('users');
   if (!collection) return;
@@ -31,9 +40,7 @@ const connectDB = async () => {
   }
 
   try {
-    const conn = await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
-    });
+    const conn = await mongoose.connect(uri, CONNECTION_OPTIONS);
 
     logger.info(`✅ MongoDB connected: ${conn.connection.host}`);
     await dropStaleUserIndexes();
@@ -56,9 +63,7 @@ const connectDB = async () => {
     if (isSrvResolutionError && directUri) {
       try {
         logger.warn('⚠️ SRV lookup failed; retrying MongoDB connection with MONGODB_URI_DIRECT...');
-        const conn = await mongoose.connect(directUri, {
-          serverSelectionTimeoutMS: 5000,
-        });
+        const conn = await mongoose.connect(directUri, CONNECTION_OPTIONS);
 
         logger.info(`✅ MongoDB connected via direct URI: ${conn.connection.host}`);
         await dropStaleUserIndexes();

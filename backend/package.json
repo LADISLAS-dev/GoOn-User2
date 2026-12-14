@@ -6,7 +6,11 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
+    "splain:test": "node scripts/testSplainVideo.js",
+    "browserless:smoke": "node scripts/browserlessSmoke.js",
+    "media:worker": "node workers/mediaWorker.js",
     "test": "node --test",
+    "db:indexes": "node scripts/createIndexes.js",
     "test:profile": "node --test tests/profile-persistence.test.js",
     "push:audit": "node scripts/auditPushReadiness.js",
     "discovery:backfill-location": "node scripts/backfillCompanyLocationPoint.js",
@@ -15,21 +19,30 @@
     "purge:legacy-expo-tokens:apply": "DRY_RUN=false CONFIRM_PURGE=YES_I_AM_SURE node scripts/purgeLegacyExpoTokens.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1184.0",
+    "@aws-sdk/client-sqs": "^3.1184.0",
+    "@aws-sdk/s3-presigned-post": "^3.1184.0",
     "cloudinary": "^2.8.0",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
     "dotenv": "^16.6.1",
     "express": "^4.22.2",
+    "express-rate-limit": "^8.7.6",
     "file-type": "^21.3.4",
     "firebase-admin": "^13.10.0",
+    "helmet": "^8.3.1",
     "mongoose": "^8.24.0",
     "multer": "^2.1.1",
     "node-fetch": "^2.7.0",
-    "stripe": "^23.0.1"
+    "qrcode": "^1.5.4",
+    "stripe": "^23.0.1",
+    "svix": "1.99.1"
   },
   "devDependencies": {
-    "nodemon": "^3.1.0"
+    "nodemon": "^3.1.0",
+    "playwright-core": "1.66.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   }
 }

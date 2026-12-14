@@ -212,6 +212,172 @@ test('ready is an intermediate order status before service', () => {
   assert.equal(canTransitionSalesOrder('fulfilled', 'ready'), false);
 });
 
+test('public restaurant checkout notifies the merchant owner through the real route', async (context) => {
+  const Company = require('../models/company');
+  const Product = require('../models/Product');
+  const SalesOrder = require('../models/SalesOrder');
+  const User = require('../models/User');
+  const audit = require('../services/auditLogService');
+  const { businessEventEngine } = require('../services/businessEventEngine');
+  const { notificationEngine } = require('../services/notificationEngine');
+
+  const company = {
+    _id: '507f1f77bcf86cd799439011',
+    name: 'Madison des Crepes',
+    ownerId: 'owner-1',
+    categoryIds: ['2'],
+    setupStatus: 'ready',
+  };
+  const product = {
+    _id: '507f1f77bcf86cd799439012',
+    name: 'Crepe bonbon',
+    sku: 'CREPE1',
+    priceMinor: 3500,
+    currency: 'USD',
+    discountPercent: 0,
+    bulkMinQuantity: 0,
+    bulkDiscountPercent: 0,
+  };
+  const createdOrder = {
+    _id: '507f1f77bcf86cd799439013',
+    companyId: company._id,
+    orderNumber: 'SO-TEST',
+    status: 'draft',
+    channel: 'restaurant_app',
+    totalMinor: 3500,
+    currency: 'USD',
+    toObject() {
+      return {
+        _id: this._id,
+        companyId: this.companyId,
+        orderNumber: this.orderNumber,
+        status: this.status,
+        totalMinor: this.totalMinor,
+      };
+    },
+  };
+
+  context.mock.method(Company, 'findById', () => ({ select: () => ({ lean: async () => company }) }));
+  context.mock.method(Product, 'find', () => ({ select: async () => [product] }));
+  context.mock.method(SalesOrder, 'create', async () => createdOrder);
+  context.mock.method(audit, 'logAuditEvent', async () => true);
+  context.mock.method(businessEventEngine, 'publish', async () => ({}));
+  context.mock.method(User, 'findById', async (id) => ({ _id: id, language: 'en' }));
+  const notify = context.mock.method(notificationEngine, 'notify', async (values) => values);
+
+  const router = require('../routes/salesOrderRoutes');
+  const route = router.stack.find((layer) => layer.route?.path === '/public/company/:companyId/checkout' && layer.route.methods.post).route;
+  const handler = route.stack[route.stack.length - 1].handle;
+  const response = {
+    status(code) { this.statusCode = code; return this; },
+    json(value) { this.body = value; return this; },
+  };
+
+  await handler({
+    ip: '203.0.113.24',
+    params: { companyId: company._id },
+    body: {
+      currency: 'USD',
+      customer: { name: 'Joe', phone: '8327142016' },
+      tableNumber: '12',
+      fulfillmentType: 'dine_in',
+      paymentMethod: 'pay_at_venue',
+      tipRateBps: 0,
+      lines: [{ productId: product._id, quantity: 1 }],
+    },
+  }, response);
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.success, true);
+  assert.equal(notify.mock.callCount(), 1);
+  const request = notify.mock.calls[0].arguments[0];
+  assert.equal(request.receiver._id, 'owner-1');
+  assert.equal(request.notification.title, 'New order');
+  assert.equal(request.notification.type, 'order');
+  assert.equal(request.notification.idempotencyKey, `order:${createdOrder._id}:merchant:created`);
+  assert.equal(request.data.orderId, createdOrder._id);
+  assert.equal(request.data.targetType, 'ORDER');
+  assert.match(request.notification.message, /SO-TEST/);
+});
+
+test('public restaurant checkout sends no merchant notification when the owner orders', async (context) => {
+  const Company = require('../models/company');
+  const Product = require('../models/Product');
+  const SalesOrder = require('../models/SalesOrder');
+  const User = require('../models/User');
+  const audit = require('../services/auditLogService');
+  const { businessEventEngine } = require('../services/businessEventEngine');
+  const { notificationEngine } = require('../services/notificationEngine');
+
+  const company = {
+    _id: '507f1f77bcf86cd799439021',
+    name: 'Madison des Crepes',
+    ownerId: 'owner-1',
+    categoryIds: ['2'],
+    setupStatus: 'ready',
+  };
+  const product = {
+    _id: '507f1f77bcf86cd799439022',
+    name: 'Crepe jean',
+    sku: 'CREPE2',
+    priceMinor: 4500,
+    currency: 'USD',
+    discountPercent: 0,
+    bulkMinQuantity: 0,
+    bulkDiscountPercent: 0,
+  };
+  const createdOrder = {
+    _id: '507f1f77bcf86cd799439023',
+    companyId: company._id,
+    orderNumber: 'SO-OWNER',
+    status: 'draft',
+    channel: 'restaurant_app',
+    totalMinor: 4500,
+    currency: 'USD',
+    toObject() {
+      return { _id: this._id, companyId: this.companyId, orderNumber: this.orderNumber, totalMinor: this.totalMinor };
+    },
+  };
+
+  context.mock.method(Company, 'findById', () => ({ select: () => ({ lean: async () => company }) }));
+  context.mock.method(Product, 'find', () => ({ select: async () => [product] }));
+  context.mock.method(SalesOrder, 'create', async () => createdOrder);
+  context.mock.method(audit, 'logAuditEvent', async () => true);
+  context.mock.method(businessEventEngine, 'publish', async () => ({}));
+  // The signed-in user is the business owner.
+  context.mock.method(User, 'findOne', () => ({ select: async () => ({ _id: 'owner-1' }) }));
+  const findOwner = context.mock.method(User, 'findById', async (id) => ({ _id: id, language: 'en' }));
+  const notify = context.mock.method(notificationEngine, 'notify', async (values) => values);
+
+  const router = require('../routes/salesOrderRoutes');
+  const route = router.stack.find((layer) => layer.route?.path === '/public/company/:companyId/checkout' && layer.route.methods.post).route;
+  const handler = route.stack[route.stack.length - 1].handle;
+  const response = {
+    status(code) { this.statusCode = code; return this; },
+    json(value) { this.body = value; return this; },
+  };
+
+  await handler({
+    ip: '203.0.113.25',
+    user: { uid: 'owner-firebase' },
+    params: { companyId: company._id },
+    body: {
+      currency: 'USD',
+      customer: { name: 'Ramp', phone: '8327142016' },
+      tableNumber: '3',
+      fulfillmentType: 'dine_in',
+      paymentMethod: 'pay_at_venue',
+      tipRateBps: 0,
+      lines: [{ productId: product._id, quantity: 1 }],
+    },
+  }, response);
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.success, true);
+  assert.equal(notify.mock.callCount(), 0);
+  assert.equal(findOwner.mock.callCount(), 0);
+});
+
 test('order status notifications are localized and skip unknown statuses', () => {
   const { buildOrderStatusCopy } = require('../services/orderNotificationService');
   const context = { company: 'Chez Awa', orderNumber: 'SO-1', takeaway: true };

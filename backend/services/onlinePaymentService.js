@@ -1,11 +1,14 @@
 const mongoose = require('mongoose');
 const SalesOrder = require('../models/SalesOrder');
 const SalesOrderPayment = require('../models/SalesOrderPayment');
+const Appointment = require('../models/Appointment');
 const { getSalesOrderPaymentStatus } = require('./salesOrderService');
 const { awardLoyaltyPointsForPaidOrder, commitLoyaltyReservationForPaidOrder } = require('./loyaltyService');
+const { awardGoOnPointsForPaidOrderSafely, awardGoOnPointsForPaidAppointmentSafely } = require('./goOnRewardsService');
 const { commitCouponReservation } = require('./promotionCouponService');
 const { logAuditEvent } = require('./auditLogService');
 const { getPaypalBaseUrl, getStripeMode, paypalAccessToken } = require('./paymentAccountService');
+const { publishIntegrationEventSafe } = require('./integrationEventService');
 
 function fail(status, message) {
   return Object.assign(new Error(message), { status });
@@ -153,7 +156,7 @@ async function createStripeCheckoutSession(order, company) {
   const paymentLabel = isAppointmentPayment(order) ? 'Service appointment' : order.channel === 'retail_app' ? 'Retail order' : 'Restaurant order';
   const session = await getStripe().checkout.sessions.create({
     mode: 'payment',
-    payment_method_types: ['card'],
+    allowed_payment_method_types: ['card'],
     line_items: [{
       price_data: {
         currency: 'usd',
@@ -335,6 +338,39 @@ async function voidOnlinePayment(order, company) {
   if (result.status && result.status !== 'VOIDED') throw fail(502, 'PayPal n’a pas libéré l’autorisation.');
 }
 
+async function recordCapturedAppointment({ appointmentId, companyId, provider, transactionId, amountMinor, currency }) {
+  if (!['stripe', 'paypal'].includes(provider) || !transactionId || !Number.isSafeInteger(amountMinor) || amountMinor < 1) {
+    throw fail(400, 'Les informations de capture sont invalides.');
+  }
+  const session = await mongoose.startSession();
+  let finalAppointment;
+  try {
+    await session.withTransaction(async () => {
+      const appointment = await Appointment.findOne({ _id: appointmentId, companyId }).session(session);
+      if (!appointment) throw fail(404, 'Rendez-vous introuvable.');
+      if (appointment.paymentMethod !== provider || appointment.currency !== String(currency || '').toUpperCase()
+        || appointment.totalMinor !== amountMinor || !['authorized', 'paid'].includes(appointment.paymentStatus)
+        || (provider === 'stripe' && String(appointment.stripePaymentIntentId) !== String(transactionId))
+        || (appointment.paymentStatus === 'paid' && appointment.paidMinor !== amountMinor)) {
+        throw fail(409, 'La capture ne correspond pas au rendez-vous.');
+      }
+      if (appointment.paymentStatus === 'paid') {
+        finalAppointment = appointment;
+        return;
+      }
+      appointment.paymentStatus = 'paid';
+      appointment.paidMinor = amountMinor;
+      await appointment.save({ session });
+      finalAppointment = appointment;
+    });
+  } finally {
+    await session.endSession();
+  }
+  // Points are awarded after the payment is saved: a Rewards failure never fails a valid capture.
+  await awardGoOnPointsForPaidAppointmentSafely(finalAppointment);
+  return finalAppointment;
+}
+
 async function recordCapturedPayment({ orderId, companyId, provider, transactionId, amountMinor, currency }) {
   if (!['stripe', 'paypal'].includes(provider)
     || !transactionId
@@ -387,6 +423,21 @@ async function recordCapturedPayment({ orderId, companyId, provider, transaction
   } finally {
     await session.endSession();
   }
+  // Points are awarded after the payment is saved: a Rewards failure never fails a valid capture.
+  await awardGoOnPointsForPaidOrderSafely(finalOrder);
+  if (finalOrder?.paymentStatus === 'paid') {
+    void publishIntegrationEventSafe({
+      companyId,
+      eventType: 'order.paid',
+      idempotencyKey: `order.paid:${finalOrder._id}:${provider}:${transactionId}`,
+      source: 'payments',
+      data: {
+        order_id: String(finalOrder._id), order_number: finalOrder.orderNumber,
+        provider, transaction_id: String(transactionId), amount_minor: amountMinor,
+        currency: finalOrder.currency, paid_at: new Date().toISOString(),
+      },
+    });
+  }
   await logAuditEvent({ ip: '', get: () => '' }, {
     companyId,
     actorId: null,
@@ -409,6 +460,7 @@ module.exports = {
   createStripeCheckoutSession,
   getPublicPaymentOptions,
   getStripeAccountIdForOrder,
+  recordCapturedAppointment,
   recordCapturedPayment,
   verifyStripeCheckoutSession,
   voidOnlinePayment,

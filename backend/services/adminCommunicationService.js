@@ -300,6 +300,12 @@ function startAdminCommunicationWorker() {
   return workerTimer;
 }
 
+function stopAdminCommunicationWorker() {
+  if (!workerTimer) return;
+  clearInterval(workerTimer);
+  workerTimer = null;
+}
+
 module.exports = {
   CAMPAIGN_CHANNELS,
   CAMPAIGN_SEGMENTS,
@@ -310,4 +316,5 @@ module.exports = {
   normalizeCommunicationInput,
   processCampaignBatch,
   startAdminCommunicationWorker,
+  stopAdminCommunicationWorker,
 };

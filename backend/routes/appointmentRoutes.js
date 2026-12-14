@@ -17,7 +17,7 @@ const {
 const AppointmentAppreciation = require('../models/AppointmentAppreciation');
 const { hasPermission, resolveCompanyAccess } = require('../services/rbacService');
 const { logAuditEvent } = require('../services/auditLogService');
-const { captureOnlinePayment, getPublicPaymentOptions, voidOnlinePayment } = require('../services/onlinePaymentService');
+const { captureOnlinePayment, getPublicPaymentOptions, recordCapturedAppointment, voidOnlinePayment } = require('../services/onlinePaymentService');
 const { businessEventEngine } = require('../services/businessEventEngine');
 const { buildAppointmentCancelledEvent, buildReviewCreatedEvent } = require('../services/businessEventPayloads');
 
@@ -530,6 +530,10 @@ router.patch('/:id', authMiddleware, async (req, res) => {
         if (capture.amountMinor !== existing.totalMinor) {
           return res.status(409).json({ error: 'Le montant capturé ne correspond pas au rendez-vous.' });
         }
+        await recordCapturedAppointment({
+          appointmentId: existing._id, companyId: existing.companyId, provider: existing.paymentMethod,
+          transactionId: capture.transactionId, amountMinor: capture.amountMinor, currency: existing.currency,
+        });
         updatePayload.paymentStatus = 'paid';
         updatePayload.paidMinor = existing.totalMinor;
       } else if (['rejected', 'cancelled'].includes(nextStatus) && existing.paymentStatus === 'authorized') {

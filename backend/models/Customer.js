@@ -24,11 +24,13 @@ const customerSchema = new mongoose.Schema(
     },
     tags: { type: [{ type: String, trim: true, maxlength: 32 }], default: [] },
     notes: { type: String, default: '', trim: true, maxlength: 2000 },
+    isFavorite: { type: Boolean, default: false, index: true },
   },
   { timestamps: true }
 );
 
 customerSchema.index({ companyId: 1, updatedAt: -1 });
 customerSchema.index({ companyId: 1, email: 1 });
+customerSchema.index({ companyId: 1, isFavorite: 1, updatedAt: -1 });
 
 module.exports = mongoose.model('Customer', customerSchema);

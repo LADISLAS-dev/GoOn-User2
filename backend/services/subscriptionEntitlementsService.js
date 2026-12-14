@@ -7,7 +7,7 @@ const ACTIVE_STATUSES = new Set(['trialing', 'active']);
 
 const PLAN_MODULE_KEYS = {
   starter: new Set([
-    'company', 'business_info', 'appointments', 'messages', 'marketplace_listings',
+    'company', 'business_info', 'appointments', 'messages', 'marketplace_listings', 'loyalty',
   ]),
   growth: new Set([
     'company', 'business_info', 'appointments', 'messages', 'marketplace_listings',

@@ -12,10 +12,11 @@ const Appointment = require('../models/Appointment');
 const AppointmentAppreciation = require('../models/AppointmentAppreciation');
 const Notification = require('../models/Notification');
 const Message = require('../models/Message');
+const MediaAsset = require('../models/MediaAsset');
 const authMiddleware = require('../middleware/authMiddleware');
 const admin = require('../services/firebaseAdmin');
 const upload = require('../middleware/upload');
-const { storeUploadedFile } = require('../services/mediaStorage');
+const { buildPublicDeliveryUrl, storeUploadedFile } = require('../services/mediaService');
 const { removeMarketplaceApplications } = require('../services/marketplaceApplicationService');
 const { removePublicationViews } = require('../services/publicationViewCleanup');
 const {
@@ -571,9 +572,13 @@ router.patch('/profile', authMiddleware, upload.single('avatarFile'), async (req
       return res.status(403).json({ error: 'Account deleted', code: 'ACCOUNT_DELETED' });
     }
 
-    const { name, email, bio, avatar, language, homeBusinessId } = req.body;
+    const { name, email, bio, phone, avatar, avatarMediaAssetId, language, homeBusinessId } = req.body;
     const hasHomeBusinessSelection = Object.prototype.hasOwnProperty.call(req.body || {}, 'homeBusinessId');
     const cleanLanguage = normalizeLanguage(language, '');
+    const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+    if (cleanPhone && (cleanPhone.length > 40 || cleanPhone.replace(/\D/g, '').length < 6)) {
+      return res.status(400).json({ error: 'Numéro de téléphone invalide.' });
+    }
     const uploadedAvatarUrl = req.file
       ? await storeUploadedFile(req.file, {
           folder: 'goon/avatars',
@@ -582,6 +587,22 @@ router.patch('/profile', authMiddleware, upload.single('avatarFile'), async (req
       : null;
 
     const existingUser = await User.findOne({ firebaseUid });
+    let resolvedMediaAvatarUrl = '';
+    if (avatarMediaAssetId) {
+      if (!mongoose.Types.ObjectId.isValid(avatarMediaAssetId) || !existingUser) {
+        return res.status(400).json({ error: 'Référence de média invalide.' });
+      }
+      const avatarAsset = await MediaAsset.findOne({
+        _id: avatarMediaAssetId,
+        ownerId: existingUser._id,
+        uploadedBy: existingUser._id,
+        purpose: 'avatar',
+        visibility: 'public',
+        status: 'READY',
+      }).select('_id objectKey mimeType status visibility').lean();
+      if (!avatarAsset) return res.status(403).json({ error: 'Cet avatar ne peut pas être utilisé.' });
+      resolvedMediaAvatarUrl = buildPublicDeliveryUrl(avatarAsset, {}, process.env);
+    }
     const nextName = typeof name === 'string' ? name.trim() : (existingUser?.name || 'User');
     const nextEmail = typeof email === 'string'
       ? email.trim().toLowerCase()
@@ -636,13 +657,23 @@ router.patch('/profile', authMiddleware, upload.single('avatarFile'), async (req
       update.bio = bio;
     }
 
+    if (typeof phone === 'string') {
+      update.phone = cleanPhone;
+    }
+
     if (uploadedAvatarUrl) {
       if (existingUser?.avatar) {
         tryDeleteLocalAvatar(existingUser.avatar);
       }
       update.avatar = uploadedAvatarUrl;
+      update.avatarMediaAssetId = null;
+    } else if (resolvedMediaAvatarUrl) {
+      if (existingUser?.avatar) tryDeleteLocalAvatar(existingUser.avatar);
+      update.avatar = resolvedMediaAvatarUrl;
+      update.avatarMediaAssetId = avatarMediaAssetId;
     } else if (typeof avatar === 'string') {
       update.avatar = normalizeAvatarValue(avatar);
+      update.avatarMediaAssetId = null;
     }
 
     if (existingUser) {
@@ -664,12 +695,13 @@ router.patch('/profile', authMiddleware, upload.single('avatarFile'), async (req
             name: nextName,
             email: nextEmail,
             bio: typeof bio === 'string' ? bio : existingByEmail.bio,
+            ...(typeof phone === 'string' ? { phone: cleanPhone } : {}),
             ...(hasHomeBusinessSelection ? { homeBusinessId: update.homeBusinessId } : {}),
             ...(cleanLanguage ? { language: cleanLanguage } : {}),
             ...(uploadedAvatarUrl
-              ? { avatar: uploadedAvatarUrl }
+              ? { avatar: uploadedAvatarUrl, avatarMediaAssetId: null }
               : typeof avatar === 'string'
-              ? { avatar: normalizeAvatarValue(avatar) }
+              ? { avatar: normalizeAvatarValue(avatar), avatarMediaAssetId: null }
               : {}),
           },
         },
@@ -684,6 +716,7 @@ router.patch('/profile', authMiddleware, upload.single('avatarFile'), async (req
       name: nextName,
       email: nextEmail,
       bio: typeof bio === 'string' ? bio : '',
+      ...(typeof phone === 'string' ? { phone: cleanPhone } : {}),
       ...(hasHomeBusinessSelection ? { homeBusinessId: update.homeBusinessId } : {}),
       avatar: uploadedAvatarUrl || (typeof avatar === 'string' ? normalizeAvatarValue(avatar) : ''),
       ...(cleanLanguage ? { language: cleanLanguage } : {}),
@@ -855,7 +888,7 @@ router.patch('/:id/push-token', authMiddleware, async (req, res) => {
       userId: currentUser._id,
       requestedUserId: req.params.id,
       firebaseUid: req.user.uid,
-      token: token ? token.substring(0, 30) + '...' : null,
+      hasToken: Boolean(token),
     });
 
     if (!token) {
@@ -900,7 +933,7 @@ router.patch('/:id/push-token', authMiddleware, async (req, res) => {
     const updatedUser = await User.findById(currentUser._id);
     console.log('[TOKEN-SYNC] Token registered successfully:', {
       userId: updatedUser._id,
-      expoPushToken: updatedUser.expoPushToken ? updatedUser.expoPushToken.substring(0, 30) + '...' : null,
+      hasToken: Boolean(updatedUser.expoPushToken),
       tokenCount: (updatedUser.expoPushTokens || []).length,
     });
     return res.status(200).json(updatedUser || currentUser);
@@ -926,7 +959,7 @@ router.delete('/:id/push-token', authMiddleware, async (req, res) => {
     console.log('[TOKEN-SYNC] Removing token on logout:', {
       userId: currentUser._id,
       requestedUserId: req.params.id,
-      token: token ? token.substring(0, 30) + '...' : 'all tokens',
+      hasToken: Boolean(token),
     });
 
     if (token) {
@@ -982,7 +1015,7 @@ router.patch('/push-token', authMiddleware, async (req, res) => {
       });
     }
 
-    console.log('[TOKEN-SYNC] Token received via fallback:', token.substring(0, 30) + '...');
+    console.log('[TOKEN-SYNC] Token received via fallback:', { hasToken: true });
 
     const preferredTokens = selectPreferredPushTokens([
       ...(Array.isArray(currentUser?.expoPushTokens) ? currentUser.expoPushTokens : []),
@@ -1016,7 +1049,7 @@ router.patch('/push-token', authMiddleware, async (req, res) => {
     const updatedUser = await User.findById(currentUser._id);
     console.log('[TOKEN-SYNC] Token registered successfully via fallback route:', {
       userId: updatedUser._id,
-      expoPushToken: updatedUser.expoPushToken ? updatedUser.expoPushToken.substring(0, 30) + '...' : null,
+      hasToken: Boolean(updatedUser.expoPushToken),
       tokenCount: (updatedUser.expoPushTokens || []).length,
     });
     return res.status(200).json(updatedUser || currentUser);

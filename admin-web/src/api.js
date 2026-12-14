@@ -19,6 +19,18 @@ export async function apiRequest(path, { token, method = 'GET', body, signal, as
   return payload
 }
 
+export async function downloadApiFile(path, { token, signal } = {}) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    signal,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  })
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}))
+    throw new Error(payload.error || payload.message || `Erreur API (${response.status})`)
+  }
+  return { blob: await response.blob(), contentType: response.headers.get('content-type') || 'application/octet-stream' }
+}
+
 export async function uploadAttachment(path, { token, file, signal, fieldName = 'file' } = {}) {
   const formData = new FormData()
   formData.append(fieldName, file)

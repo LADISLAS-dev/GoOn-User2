@@ -1,4 +1,5 @@
 const User = require('../models/User');
+const Company = require('../models/company');
 const { extractAllPushTokens } = require('../utils/pushTokenSelection');
 const { getUserNotificationLanguage } = require('../utils/notificationLocalization');
 const { notificationEngine } = require('./notificationEngine');
@@ -60,6 +61,83 @@ function buildOrderStatusCopy(language, status, context) {
   return builder ? builder(context) : null;
 }
 
+const MERCHANT_NEW_ORDER_COPY = {
+  fr: (ctx) => ({
+    title: 'Nouvelle commande',
+    message: `Commande ${ctx.orderNumber} reçue (${ctx.amount}). Ouvre-la pour l’accepter.`,
+  }),
+  en: (ctx) => ({
+    title: 'New order',
+    message: `Order ${ctx.orderNumber} received (${ctx.amount}). Open it to accept.`,
+  }),
+};
+
+function buildMerchantNewOrderCopy(language, context) {
+  const pack = MERCHANT_NEW_ORDER_COPY[language] || MERCHANT_NEW_ORDER_COPY.en;
+  return pack(context);
+}
+
+function formatOrderAmount(order, language) {
+  const currency = String(order?.currency || 'USD').toUpperCase();
+  const totalMinor = Number(order?.totalMinor || 0);
+  try {
+    const digits = new Intl.NumberFormat('en', { style: 'currency', currency })
+      .resolvedOptions().maximumFractionDigits;
+    return new Intl.NumberFormat(language === 'fr' ? 'fr-FR' : 'en-US', { style: 'currency', currency })
+      .format(totalMinor / 10 ** digits);
+  } catch (_) {
+    return `${(totalMinor / 100).toFixed(2)} ${currency}`;
+  }
+}
+
+// Notify the business owner when a customer sends an order.
+async function notifyMerchantNewOrder({ order, company, actorId }) {
+  if (!order?._id || !order?.companyId) return null;
+  try {
+    const companyId = order.companyId;
+    const ownerId = company?.ownerId
+      ? company.ownerId
+      : (await Company.findById(companyId).select('ownerId').lean())?.ownerId;
+    if (!ownerId) return null;
+    // The owner already knows when the owner is the one who created the order.
+    if (actorId && String(ownerId) === String(actorId)) return null;
+
+    const owner = await User.findById(ownerId);
+    if (!owner) return null;
+
+    const language = getUserNotificationLanguage(owner);
+    const copy = buildMerchantNewOrderCopy(language, {
+      orderNumber: order.orderNumber || 'GoOn',
+      amount: formatOrderAmount(order, language),
+    });
+
+    return await notificationEngine.notify({
+      receiver: owner,
+      notification: {
+        companyId,
+        senderType: 'system',
+        title: copy.title,
+        message: copy.message,
+        type: 'order',
+        priority: 'high',
+        idempotencyKey: `order:${order._id}:merchant:created`,
+      },
+      data: {
+        companyId: String(companyId),
+        orderId: String(order._id),
+        orderNumber: order.orderNumber || '',
+        status: order.status || 'received',
+        targetType: 'ORDER',
+        targetId: String(order._id),
+      },
+      pushOptions: { tokens: extractAllPushTokens(owner) },
+    });
+  } catch (error) {
+    console.warn('Merchant order notification failed:', error?.message || error);
+    return null;
+  }
+}
+
 async function notifyOrderStatusChange({ order, companyName, actorId }) {
   if (!order?.createdBy || !['restaurant_app', 'retail_app'].includes(order.channel) || !actorId) return null;
   try {
@@ -100,4 +178,4 @@ async function notifyOrderStatusChange({ order, companyName, actorId }) {
   }
 }
 
-module.exports = { buildOrderStatusCopy, notifyOrderStatusChange };
+module.exports = { buildOrderStatusCopy, buildMerchantNewOrderCopy, notifyMerchantNewOrder, notifyOrderStatusChange };

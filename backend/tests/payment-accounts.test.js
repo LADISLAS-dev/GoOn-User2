@@ -1,12 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const {
   createPaypalOnboarding,
   createStripeOnboarding,
   createStripeOAuthAuthorizationUrl,
+  createStripeOAuthStart,
   completeStripeOAuth,
   disconnectStripeOAuthAccount,
   getStripeConnectClientId,
+  getStripeConnectCountry,
+  getStripeConnectCurrency,
   getStripeMode,
   getPaymentAccountStatus,
 } = require('../services/paymentAccountService');
@@ -29,6 +33,8 @@ test('payment account status reports unconnected providers without external call
       chargesEnabled: false,
       payoutsEnabled: false,
       payoutDestination: null,
+      capabilities: { cardPayments: 'inactive', payouts: 'inactive' },
+      requirementsDue: [],
     },
     paypal: { connected: false, pending: false },
   });
@@ -133,6 +139,10 @@ test('Stripe onboarding creates a V2 account with Stripe as losses collector', a
     assert.equal(calls[0].type, 'create-account');
     assert.equal(Object.hasOwn(calls[0].params, 'type'), false);
     assert.equal(calls[0].params.contact_email, 'owner@example.test');
+    assert.equal(calls[0].params.display_name, 'Fallback Test');
+    assert.equal(calls[0].params.identity.business_details.registered_name, 'Fallback Test');
+    assert.equal(Object.hasOwn(calls[0].params, 'contact_phone'), true);
+    assert.equal(calls[0].params.contact_phone, undefined);
     assert.equal(calls[0].params.defaults.responsibilities.losses_collector, 'stripe');
     assert.equal(calls[0].params.configuration.merchant.capabilities.card_payments.requested, true);
     assert.equal(calls[0].options.idempotencyKey, 'goon_connect_v2_company-test');
@@ -195,6 +205,57 @@ test('Stripe onboarding keeps the V1 account-link flow for existing Express acco
   }
 });
 
+test('connected account country and currency come from configuration', () => {
+  const previous = {
+    country: process.env.STRIPE_CONNECT_COUNTRY,
+    currency: process.env.STRIPE_CONNECT_CURRENCY,
+  };
+  delete process.env.STRIPE_CONNECT_COUNTRY;
+  delete process.env.STRIPE_CONNECT_CURRENCY;
+  try {
+    assert.equal(getStripeConnectCountry(), 'US');
+    assert.equal(getStripeConnectCurrency(), 'usd');
+
+    process.env.STRIPE_CONNECT_COUNTRY = 'fr';
+    assert.equal(getStripeConnectCountry(), 'FR');
+    assert.equal(getStripeConnectCurrency(), 'eur');
+
+    process.env.STRIPE_CONNECT_CURRENCY = 'CAD';
+    assert.equal(getStripeConnectCurrency(), 'cad');
+
+    process.env.STRIPE_CONNECT_COUNTRY = 'not-a-country';
+    assert.equal(getStripeConnectCountry(), 'US');
+  } finally {
+    for (const [key, value] of [['STRIPE_CONNECT_COUNTRY', previous.country], ['STRIPE_CONNECT_CURRENCY', previous.currency]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('Stripe OAuth authorization URL carries the configured country and currency', () => {
+  const previous = {
+    country: process.env.STRIPE_CONNECT_COUNTRY,
+    currency: process.env.STRIPE_CONNECT_CURRENCY,
+  };
+  process.env.STRIPE_CONNECT_COUNTRY = 'CA';
+  delete process.env.STRIPE_CONNECT_CURRENCY;
+  try {
+    const url = new URL(createStripeOAuthAuthorizationUrl({
+      clientId: 'ca_test_platform',
+      redirectUri: 'https://api.example.test/payment-accounts/stripe/oauth/callback',
+      state: 'random-state-value',
+    }));
+    assert.equal(url.searchParams.get('stripe_user[country]'), 'CA');
+    assert.equal(url.searchParams.get('stripe_user[currency]'), 'cad');
+  } finally {
+    for (const [key, value] of [['STRIPE_CONNECT_COUNTRY', previous.country], ['STRIPE_CONNECT_CURRENCY', previous.currency]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('Stripe OAuth authorization URL binds client, redirect, state and requested capability', () => {
   const url = new URL(createStripeOAuthAuthorizationUrl({
     clientId: 'ca_test_platform',
@@ -211,6 +272,71 @@ test('Stripe OAuth authorization URL binds client, redirect, state and requested
   assert.equal(url.searchParams.get('stripe_user[email]'), 'owner@example.test');
   assert.equal(url.searchParams.get('stripe_user[business_name]'), 'GoOn Test Restaurant');
   assert.deepEqual(url.searchParams.getAll('stripe_user[requested_capabilities][]'), ['card_payments']);
+});
+
+test('Stripe OAuth start stores a hashed state and returns an authorization URL', async () => {
+  const keys = [
+    'STRIPE_SECRET_KEY',
+    'STRIPE_CONNECT_CLIENT_ID',
+    'STRIPE_CONNECT_CLIENT_ID_TEST',
+    'STRIPE_CONNECT_REDIRECT_URI',
+  ];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, {
+    STRIPE_SECRET_KEY: 'sk_test_placeholder',
+    STRIPE_CONNECT_CLIENT_ID_TEST: 'ca_test_platform',
+    STRIPE_CONNECT_REDIRECT_URI: 'https://api.example.test/payment-accounts/stripe/oauth/callback',
+  });
+  delete process.env.STRIPE_CONNECT_CLIENT_ID;
+
+  let saveCount = 0;
+  const company = {
+    _id: 'company-test',
+    email: 'owner@example.test',
+    name: 'GoOn Test',
+    paymentAccounts: { stripe: {} },
+    async save() { saveCount += 1; },
+  };
+
+  try {
+    const result = await createStripeOAuthStart(company);
+    const url = new URL(result.url);
+    const state = url.searchParams.get('state');
+    assert.equal(url.origin, 'https://connect.stripe.com');
+    assert.equal(url.searchParams.get('client_id'), 'ca_test_platform');
+    assert.equal(url.searchParams.get('redirect_uri'), 'https://api.example.test/payment-accounts/stripe/oauth/callback');
+    assert.equal(url.searchParams.get('stripe_user[email]'), 'owner@example.test');
+    assert.equal(url.searchParams.get('stripe_user[business_name]'), 'GoOn Test');
+    assert.ok(state && state.length >= 32);
+    assert.equal(company.paymentAccounts.stripe.oauthStateHash, crypto.createHash('sha256').update(state).digest('hex'));
+    assert.ok(company.paymentAccounts.stripe.oauthStateExpiresAt > new Date());
+    assert.equal(saveCount, 1);
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});
+
+test('Stripe OAuth start fails closed when the client id is missing', async () => {
+  const keys = ['STRIPE_SECRET_KEY', 'STRIPE_CONNECT_CLIENT_ID', 'STRIPE_CONNECT_CLIENT_ID_TEST', 'STRIPE_CONNECT_CLIENT_ID_LIVE'];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  process.env.STRIPE_SECRET_KEY = 'sk_test_placeholder';
+  delete process.env.STRIPE_CONNECT_CLIENT_ID;
+  delete process.env.STRIPE_CONNECT_CLIENT_ID_TEST;
+  delete process.env.STRIPE_CONNECT_CLIENT_ID_LIVE;
+  try {
+    await assert.rejects(
+      createStripeOAuthStart({ _id: 'company-test', paymentAccounts: { stripe: {} }, async save() {} }),
+      (error) => error.status === 503 && /client id/.test(error.message)
+    );
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
 });
 
 test('Stripe OAuth callback rejects invalid state before reading any company', async () => {
@@ -343,6 +469,7 @@ test('user card vault stores only a hidden Stripe customer reference, never raw 
   assert.equal(User.schema.path('stripeCustomerId').options.select, false);
   assert.equal(User.schema.path('stripeCardConsentAt').options.select, false);
   assert.equal(User.schema.path('stripeCardConsentVersion').options.select, false);
+  assert.equal(User.schema.path('stripeCardSetupSessionId').options.select, false);
   for (const field of ['cardNumber', 'cardCvc', 'cardExpiry', 'pan']) {
     assert.equal(User.schema.path(field), undefined);
   }

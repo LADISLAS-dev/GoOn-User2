@@ -43,7 +43,21 @@ function extractBusinessDraftRequirements(brief) {
   return {
     serviceCount: requestedCount(brief, ['services?', 'prestations?', 'offres?']),
     serviceCategoryCount: requestedCount(brief, ['service categories', 'categories?', 'catégories?']),
+    productCount: requestedCount(brief, ['products?', 'produits?', 'articles?', 'items?', 'vêtements?', 'vetements?', 'tenues?', 'coutures?', 'robes?', 'costumes?']),
   };
+}
+
+const FRENCH_HINTS = ['le ', 'la ', 'les ', 'une ', 'des ', 'avec ', 'pour ', 'nous ', 'je ', 'dans ', ' et ', 'du ', 'au ', 'mon ', 'notre '];
+const ENGLISH_HINTS = ['the ', ' and ', ' with ', ' our ', ' we ', ' for ', ' a ', ' of ', ' in ', ' my '];
+
+// The draft must be written in the language of the owner's brief, not of the app menus.
+function detectBriefLanguage(brief) {
+  const text = ` ${String(brief || '').toLowerCase()} `;
+  const french = FRENCH_HINTS.filter((hint) => text.includes(hint)).length;
+  const english = ENGLISH_HINTS.filter((hint) => text.includes(hint)).length;
+  if (french > english && french >= 2) return 'fr';
+  if (english > french && english >= 2) return 'en';
+  return '';
 }
 
 function cleanText(value, maxLength) {
@@ -60,7 +74,7 @@ function cleanDraftText(value, maxLength) {
     .slice(0, maxLength);
 }
 
-function normalizeBusinessContentDraft(raw = {}) {
+function normalizeBusinessContentDraft(raw = {}, requirements = {}) {
   const products = (Array.isArray(raw?.suggestedProducts) ? raw.suggestedProducts : [])
     .slice(0, MAX_SUGGESTED_PRODUCTS)
     .map((product) => {
@@ -77,6 +91,9 @@ function normalizeBusinessContentDraft(raw = {}) {
       };
     })
     .filter((product) => product.name);
+  const maxProducts = Number.isInteger(requirements.productCount)
+    ? Math.min(MAX_SUGGESTED_PRODUCTS, requirements.productCount)
+    : MAX_SUGGESTED_PRODUCTS;
   const normalizeList = (values, maxItems, maxLength) => [...new Set(
     (Array.isArray(values) ? values : [])
       .map((value) => cleanDraftText(value, maxLength))
@@ -86,7 +103,7 @@ function normalizeBusinessContentDraft(raw = {}) {
   return {
     businessHighlights: normalizeList(raw?.businessHighlights, 5, 120),
     suggestedCategories: normalizeList(raw?.suggestedCategories, 8, 48),
-    suggestedProducts: products,
+    suggestedProducts: products.slice(0, maxProducts),
     businessTags: normalizeList(raw?.businessTags, 12, 36),
     logoIdeas: normalizeList(raw?.logoIdeas, 3, 180),
     coverImageIdeas: normalizeList(raw?.coverImageIdeas, 3, 180),
@@ -204,7 +221,7 @@ function normalizeBusinessDraft(raw, businessTypes, businessModules, language = 
       'ai'
     ),
     platformConfig,
-    contentDraft: normalizeBusinessContentDraft(raw?.contentDraft),
+    contentDraft: normalizeBusinessContentDraft(raw?.contentDraft, requirements),
     recommendedModules,
     services,
     serviceCategories,
@@ -260,6 +277,7 @@ async function generateBusinessDraft({ brief, language = 'fr' }) {
     labels: type.labels,
   }));
   const requirements = extractBusinessDraftRequirements(normalizedBrief);
+  const copyLanguage = detectBriefLanguage(normalizedBrief) || language;
 
   let response;
   try {
@@ -278,9 +296,12 @@ async function generateBusinessDraft({ brief, language = 'fr' }) {
             role: 'system',
             content: [
               'You are GoOn, a careful business onboarding assistant.',
-              `Write user-facing copy in language code: ${language}.`,
+              `Write all user-facing copy (name, slogan, description, services, products, policies) in language code: ${copyLanguage}.`,
               'Return only a JSON object with companyName, slogan, description, customerIntro, location, seoKeywords, businessTypeKey, designPresetId, businessExperience, platformConfig, services, serviceCategories, and contentDraft.',
               'Choose businessTypeKey only from the provided catalog. Do not invent business facts, licenses, awards, opening hours, or guarantees.',
+              'When the brief names the business (a name followed by LLC, Inc, SARL, Ltd, or after "appelée", "appelé", "called", "named"), set companyName to exactly that name. Do not rename it or replace it with a generic title.',
+              'Keep every activity the brief states. When the owner lists several activities (for example rental, resale, transport), describe all of them in the description and cover them in services. Do not drop an activity.',
+              'If requestedCounts.productCount is set, return exactly that many product suggestions in contentDraft.suggestedProducts.',
               `If requestedCounts asks for a serviceCount or serviceCategoryCount, return exactly that many service suggestions and unique service category labels (maximum ${MAX_SERVICES} services and ${MAX_SERVICE_CATEGORIES} categories). Distribute the requested services across those categories and preserve the requested quantities; do not silently return fewer.`,
               'In contentDraft, suggest up to five businessHighlights based only on the owner brief and verified company profile; do not invent credentials, guarantees, rankings, prices, or outcomes. Also suggest business-specific categories, product ideas, tags, logo concepts, cover image concepts, a welcome message, default notification copy, FAQs, and policy/terms/privacy drafts when relevant. These are unverified drafts only: never claim legal compliance, generate actual image URLs, publish content, or turn product ideas into live products.',
               `Choose platformConfig.family only from ${PLATFORM_TEMPLATE_FAMILY_IDS.join(', ')}. Select optional modules and order navigation only from the chosen family's allowlisted modules and navigation keys. Never invent screen routes.`,
@@ -342,7 +363,7 @@ async function generateBusinessDraft({ brief, language = 'fr' }) {
 
   const rawDraft = parseModelJson(content);
   const knownTypes = businessTypes.length ? businessTypes : BUSINESS_TYPES;
-  return normalizeBusinessDraft(rawDraft, knownTypes, businessModules, language, requirements);
+  return normalizeBusinessDraft(rawDraft, knownTypes, businessModules, copyLanguage, requirements);
 }
 
 module.exports = {
@@ -351,6 +372,7 @@ module.exports = {
   MAX_SERVICE_CATEGORIES,
   MAX_SUGGESTED_PRODUCTS,
   classifyProviderFailure,
+  detectBriefLanguage,
   extractBusinessDraftRequirements,
   generateBusinessDraft,
   normalizeBusinessContentDraft,

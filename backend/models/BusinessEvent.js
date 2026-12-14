@@ -21,5 +21,6 @@ businessEventSchema.index({ eventType: 1, _id: 1 });
 businessEventSchema.index({ businessId: 1, createdAt: -1 });
 businessEventSchema.index({ businessId: 1, eventType: 1, 'metadata.productId': 1, userId: 1 });
 businessEventSchema.index({ businessId: 1, eventType: 1, 'metadata.serviceId': 1, userId: 1 });
+businessEventSchema.index({ userId: 1, eventType: 1, occurredAt: -1 });
 
 module.exports = mongoose.model('BusinessEvent', businessEventSchema);

@@ -1,0 +1,10 @@
+FROM node:20-alpine
+
+RUN apk add --no-cache clamav ffmpeg
+
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --omit=dev
+COPY . .
+
+CMD ["sh", "-c", "freshclam && node workers/mediaWorker.js"]

@@ -6,6 +6,8 @@ const NOTIFICATION_METADATA_FIELDS = new Set([
   'categoryLabel', 'distanceMeters', 'reasonCode', 'eventType', 'publicEventId', 'eventTitle', 'eventVenue', 'eventStartsAt', 'eventEndsAt', 'productCount',
   'businessCount', 'orderNumber', 'listingId', 'supportTicketId', 'requesterType',
   'mediaUrl', 'mediaType', 'campaignId',
+  // GoOn Rewards centre: category, kind and linked ids.
+  'category', 'kind', 'claimId', 'redemptionId', 'offerId', 'sourceType', 'sourceId', 'points', 'status',
 ]);
 
 function normalizeId(value) {

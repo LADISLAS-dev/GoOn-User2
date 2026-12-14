@@ -43,7 +43,16 @@ async function storeUploadedFile(file, options = {}) {
   const fallbackUrl = `${localPrefix}${path.basename(file.path)}`;
 
   const cloudinary = getCloudinaryClient();
-  if (!cloudinary) return fallbackUrl;
+  if (!cloudinary) {
+    if (process.env.NODE_ENV === 'production') {
+      await removeLocalFile(file.path);
+      const error = new Error('Le stockage média persistant n’est pas configuré.');
+      error.status = 503;
+      error.code = 'PUBLIC_MEDIA_STORAGE_NOT_CONFIGURED';
+      throw error;
+    }
+    return fallbackUrl;
+  }
 
   try {
     const result = await cloudinary.uploader.upload(file.path, {
@@ -56,6 +65,13 @@ async function storeUploadedFile(file, options = {}) {
     await removeLocalFile(file.path);
     return result?.secure_url || result?.url || fallbackUrl;
   } catch (err) {
+    if (process.env.NODE_ENV === 'production') {
+      await removeLocalFile(file.path);
+      const error = new Error('Le stockage média persistant est indisponible.');
+      error.status = 503;
+      error.code = 'PUBLIC_MEDIA_STORAGE_FAILED';
+      throw error;
+    }
     console.warn('Cloudinary upload failed, fallback to local file:', err?.message || err);
     return fallbackUrl;
   }

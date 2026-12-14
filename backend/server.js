@@ -1,9 +1,16 @@
 require('dotenv').config();
+require('./config/mongooseObservability');
 const express = require('express');
-const cors = require('cors');
+const mongoose = require('mongoose');
 const path = require('path');
 const fs = require('fs');
-const { startKeepAlive } = require('./utils/keepAlive');
+const { startKeepAlive, stopKeepAlive } = require('./utils/keepAlive');
+const { requestContext, accessLog, metricsEndpoint, healthLive, healthReady, health, notFound, errorHandler } = require('./middleware/observability');
+const { helmetMiddleware, compressionMiddleware, corsMiddleware, rateLimiter, sanitizeRequest, allowedOrigins } = require('./middleware/security');
+const { assertEncryptionConfigured } = require('./services/integrationCrypto');
+const metrics = require('./utils/metrics');
+const structuredLogger = require('./utils/structuredLogger');
+const { startRewardsMaintenanceService, stopRewardsMaintenanceService } = require('./services/rewardsMaintenanceService');
 
 const connectDB = require('./config/database');
 
@@ -29,6 +36,7 @@ const workflowRoutes = require('./routes/workflowRoutes');
 const promotionRoutes = require('./routes/promotionRoutes');
 const loyaltyRoutes = require('./routes/loyaltyRoutes');
 const documentRoutes = require('./routes/documentRoutes');
+const mediaRoutes = require('./routes/mediaRoutes');
 const procurementRoutes = require('./routes/procurementRoutes');
 const invoiceRoutes = require('./routes/invoiceRoutes');
 const salesOrderRoutes = require('./routes/salesOrderRoutes');
@@ -36,13 +44,15 @@ const paymentAccountRoutes = require('./routes/paymentAccountRoutes');
 const onlinePaymentRoutes = require('./routes/onlinePaymentRoutes');
 const userPaymentMethodRoutes = require('./routes/userPaymentMethodRoutes');
 const aiAssistantRoutes = require('./routes/aiAssistantRoutes');
+const aiIntelligenceRoutes = require('./routes/aiIntelligenceRoutes');
+const aiEngine = require('./services/ai/aiEngine');
 const { router: subscriptionRoutes, handleSubscriptionWebhook } = require('./routes/subscriptionRoutes');
 const { router: providerWebhookRoutes, stripeWebhookHandler } = require('./routes/providerWebhookRoutes');
 const authMiddleware = require('./middleware/authMiddleware');
-const { startAppointmentReminderService } = require('./services/appointmentReminderService');
-const { startNotificationDigestService } = require('./services/notificationDigestService');
+const { startAppointmentReminderService, stopAppointmentReminderService } = require('./services/appointmentReminderService');
+const { startNotificationDigestService, stopNotificationDigestService } = require('./services/notificationDigestService');
 const { startBusinessEventDispatcher } = require('./services/businessEventEngine');
-const { isEventEngineEnabled } = require('./utils/envFlags');
+const { isEventEngineEnabled, parseBooleanFlag } = require('./utils/envFlags');
 const {
   registerBusinessCreatedConsumer,
   startBusinessCreatedAnnouncementService,
@@ -60,16 +70,45 @@ const { registerNotificationActionAttributionConsumer } = require('./services/no
 const { syncBusinessModuleCatalog } = require('./services/businessModuleService');
 const { syncPermissionCatalog } = require('./services/rbacService');
 const { syncBusinessTypeCatalog } = require('./services/businessTypeService');
-const { startAdminCommunicationWorker } = require('./services/adminCommunicationService');
+const { startAdminCommunicationWorker, stopAdminCommunicationWorker } = require('./services/adminCommunicationService');
+const merchantRoutes = require('./routes/merchantRoutes');
+const growthRoutes = require('./routes/growthRoutes');
+const enterpriseRoutes = require('./routes/enterpriseRoutes');
+const { enterpriseSnapshotWorker } = require('./services/enterprise/enterpriseSnapshotWorker');
+const publicApiRoutes = require('./routes/publicApiRoutes');
+const integrationRoutes = require('./routes/integrationRoutes');
+const { ensureGrowthDefaults } = require('./services/growthPlatformService');
+const { startMarketingAutomationWorker } = require('./services/growthMarketingService');
+const { startWebhookWorker } = require('./services/webhookService');
+const { registerOrderEventBridge } = require('./services/integrationEventService');
+const { processMessageRetries } = require('./services/integrationMessagingService');
+const { handleEmailBounce } = require('./routes/integrationProviderWebhookRoutes');
+const { startMerchantCampaignWorker, stopMerchantCampaignWorker } = require('./services/merchantCampaignWorker');
+const gamificationRoutes = require('./routes/gamificationRoutes');
+const gamificationAdminRoutes = require('./routes/gamificationAdminRoutes');
+const { gamificationConfigService } = require('./services/gamificationConfigService');
 
 const app = express();
 
 /* ================= MIDDLEWARE ================= */
-app.use(cors({ origin: '*' }));
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use(requestContext);
+app.use(accessLog);
+app.use(helmetMiddleware);
+app.use(compressionMiddleware);
+app.use(corsMiddleware);
+app.use(rateLimiter);
 app.post('/online-payments/webhooks/stripe', express.raw({ type: 'application/json' }), stripeWebhookHandler);
 app.post('/subscriptions/webhooks/stripe', express.raw({ type: 'application/json' }), handleSubscriptionWebhook);
-app.use(express.json());
+app.post('/integrations/providers/email/bounce', express.raw({ type: 'application/json', limit: '256kb' }), handleEmailBounce);
+app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
+app.use(sanitizeRequest);
+
+/* ================= PUBLIC API v1 ================= */
+app.use('/api/v1', publicApiRoutes);
+app.use('/integrations', integrationRoutes);
 
 /* ================= STATIC FILES (UPLOADS) ================= */
 const uploadsRoot = path.join(__dirname, 'uploads');
@@ -81,6 +120,8 @@ app.use('/notifications', notificationRoutes);
 app.use('/business-activity', businessActivityRoutes);
 app.use('/business-events', businessPublicEventRoutes);
 app.use('/admin/support', require('./routes/adminSupportRoutes'));
+app.use('/admin/delegated', require('./routes/delegatedAdminRoutes'));
+app.use('/admin/gamification', gamificationAdminRoutes);
 app.use('/appointments', appointmentRoutes);
 app.use('/companies', companyRoutes);
 app.use('/messages', messageRoutes);
@@ -91,14 +132,20 @@ app.use('/employees', employeeRoutes);
 app.use('/audit-logs', auditLogRoutes);
 app.use('/business-types', businessTypeRoutes);
 app.use('/admin', adminRoutes);
+app.use('/merchant', merchantRoutes);
+app.use('/growth', growthRoutes);
+app.use('/enterprise', enterpriseRoutes);
+app.use('/gamification', gamificationRoutes);
 app.use('/products', productRoutes);
 app.use('/marketplace', marketplaceRoutes);
 app.use('/support', require('./routes/supportRoutes'));
+app.use('/media', mediaRoutes);
 app.use('/recommendations', recommendationRoutes);
 app.use('/tasks', taskRoutes);
 app.use('/workflows', workflowRoutes);
 app.use('/promotions', promotionRoutes);
 app.use('/loyalty', loyaltyRoutes);
+app.use('/rewards', require('./routes/goOnRewardsRoutes'));
 app.use('/documents', documentRoutes);
 app.use('/exchange-rates', require('./routes/exchangeRateRoutes'));
 app.use('/procurement', procurementRoutes);
@@ -107,11 +154,12 @@ app.use('/sales-orders', salesOrderRoutes);
 app.use('/payment-accounts', paymentAccountRoutes);
 app.use('/payment-methods', userPaymentMethodRoutes);
 app.use('/subscriptions', subscriptionRoutes);
+app.use('/ai', aiIntelligenceRoutes);
 app.use('/ai', aiAssistantRoutes);
 app.use('/online-payments', onlinePaymentRoutes);
 app.use('/online-payments/webhooks', providerWebhookRoutes);
 
-/* ================= HEALTH ================= */
+/* ================= HEALTH AND METRICS ================= */
 app.get('/', (req, res) => {
   res.json({ status: 'API running 🚀' });
 });
@@ -125,22 +173,36 @@ app.get('/health', (req, res) => {
   res.json({
     status: 'ok',
     uptime: process.uptime(),
+    db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+    workers: metrics.getWorkerStatuses(),
     eventEngine: {
       enabled: isEventEngineEnabled(),
       configuredValue: process.env.GOON_EVENT_ENGINE_ENABLED ?? null,
     },
   });
 });
+app.get('/health/live', healthLive);
+app.get('/health/ready', healthReady);
+app.get('/metrics', metricsEndpoint);
+
+app.use(notFound);
+app.use(errorHandler);
 
 /* ================= START ================= */
 const PORT = process.env.PORT || 1992;
+const WORKERS_ENABLED = parseBooleanFlag(process.env.WORKERS_ENABLED, true);
+let httpServer = null;
+let shuttingDown = false;
+let stopMarketingAutomationWorker = null;
+let stopWebhookWorker = null;
+let stopEnterpriseSnapshotWorker = null;
+let integrationMessageTimer = null;
 
-const startServer = async () => {
-  await connectDB();
-  await syncBusinessModuleCatalog();
-  await syncPermissionCatalog();
-  await syncBusinessTypeCatalog();
-  console.log('✅ MongoDB connected');
+function startWorkers() {
+  if (!WORKERS_ENABLED) {
+    structuredLogger.warn('Background workers disabled by WORKERS_ENABLED=false.');
+    return;
+  }
   if (isEventEngineEnabled()) {
     registerBusinessCreatedConsumer();
     registerProductCreatedAnnouncementConsumer();
@@ -150,32 +212,153 @@ const startServer = async () => {
     registerCategoryInterestConsumer();
     registerBusinessAnalyticsConsumer();
     registerNotificationActionAttributionConsumer();
-    await startBusinessEventDispatcher();
+    startBusinessEventDispatcher();
     startBusinessCreatedAnnouncementService();
     startProductCreatedAnnouncementService();
+    metrics.setWorkerStatus('eventDispatcher', true);
   } else {
-    console.warn('Business event consumers are disabled. Set GOON_EVENT_ENGINE_ENABLED=true to process event-based notifications.');
+    structuredLogger.warn('Business event consumers are disabled. Set GOON_EVENT_ENGINE_ENABLED=true to process event-based notifications.');
   }
   startAppointmentReminderService();
+  metrics.setWorkerStatus('appointmentReminders', true);
   startNotificationDigestService();
+  metrics.setWorkerStatus('notificationDigest', true);
   startAdminCommunicationWorker();
+  metrics.setWorkerStatus('adminCommunications', true);
+  startRewardsMaintenanceService();
+  metrics.setWorkerStatus('rewardsMaintenance', true);
+  startMerchantCampaignWorker();
+  metrics.setWorkerStatus('merchantCampaigns', true);
+  stopMarketingAutomationWorker = startMarketingAutomationWorker();
+  metrics.setWorkerStatus('marketingAutomation', true);
+  try {
+    registerOrderEventBridge();
+  } catch (error) {
+    structuredLogger.warn('Integration order event bridge skipped', { error: String(error?.message || error) });
+  }
+  stopWebhookWorker = startWebhookWorker();
+  metrics.setWorkerStatus('webhooks', true);
+  integrationMessageTimer = setInterval(() => {
+    processMessageRetries({ limit: 20 }).catch(() => {});
+  }, 30000);
+  integrationMessageTimer.unref?.();
+  metrics.setWorkerStatus('integrationMessages', true);
+  if (String(process.env.ENTERPRISE_SNAPSHOT_WORKER_ENABLED || 'true').toLowerCase() !== 'false') {
+    stopEnterpriseSnapshotWorker = enterpriseSnapshotWorker.start();
+    metrics.setWorkerStatus('enterpriseSnapshots', true);
+  }
+}
 
-  const server = app.listen(PORT, () => {
-    console.log(`🚀 Server running on port ${PORT}`);
+async function shutdown(signal = 'SIGTERM', exitCode = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  structuredLogger.info('Shutdown started', { signal });
+  stopKeepAlive();
+  stopAppointmentReminderService();
+  stopNotificationDigestService();
+  stopAdminCommunicationWorker();
+  stopRewardsMaintenanceService();
+  stopMerchantCampaignWorker();
+  if (stopMarketingAutomationWorker) {
+    stopMarketingAutomationWorker();
+    stopMarketingAutomationWorker = null;
+  }
+  if (stopWebhookWorker) {
+    stopWebhookWorker();
+    stopWebhookWorker = null;
+  }
+  if (stopEnterpriseSnapshotWorker) {
+    stopEnterpriseSnapshotWorker();
+    stopEnterpriseSnapshotWorker = null;
+  }
+  if (integrationMessageTimer) {
+    clearInterval(integrationMessageTimer);
+    integrationMessageTimer = null;
+  }
+  if (httpServer) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 10000);
+      timer.unref?.();
+      httpServer.close(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+  try {
+    await mongoose.connection.close(false);
+  } catch (error) {
+    structuredLogger.error('MongoDB close failed', { error: String(error?.message || error) });
+  }
+  structuredLogger.info('Shutdown complete', { signal });
+  process.exitCode = exitCode;
+  // Give stdout a moment to flush, then force exit if another handle remains.
+  const forceExit = setTimeout(() => process.exit(exitCode), 5000);
+  forceExit.unref?.();
+}
+
+const startServer = async () => {
+  if (String(process.env.NODE_ENV || '').toLowerCase() === 'production') {
+    assertEncryptionConfigured();
+    if (!allowedOrigins().length) throw new Error('CORS_ORIGINS must list the production web origins.');
+  }
+  await connectDB();
+  try {
+    await gamificationConfigService.ensureDefaults();
+  } catch (error) {
+    structuredLogger.warn('Gamification defaults skipped', { error: String(error?.message || error) });
+  }
+  try {
+    await aiEngine.ensureDefaults();
+  } catch (error) {
+    structuredLogger.warn('AI module defaults skipped', { error: String(error?.message || error) });
+  }
+  try {
+    await ensureGrowthDefaults();
+  } catch (error) {
+    structuredLogger.warn('Growth defaults skipped', { error: String(error?.message || error) });
+  }
+  await syncBusinessModuleCatalog();
+  await syncPermissionCatalog();
+  await syncBusinessTypeCatalog();
+  structuredLogger.info('MongoDB connected');
+  startWorkers();
+
+  httpServer = app.listen(PORT, () => {
+    structuredLogger.info('Server running', { port: PORT, workers: WORKERS_ENABLED });
     // Keep the instance awake so push sends never hit a cold-start timeout.
     startKeepAlive();
   });
+  httpServer.requestTimeout = 120000;
+  httpServer.headersTimeout = 65000;
+  httpServer.keepAliveTimeout = 65000;
 
-  server.on('error', (err) => {
+  httpServer.on('error', (err) => {
     if (err?.code === 'EADDRINUSE') {
-      console.error(`❌ Port ${PORT} is already in use. Stop the other process or change PORT in backend/.env.`);
+      structuredLogger.error(`Port ${PORT} is already in use. Stop the other process or change PORT in backend/.env.`);
       return;
     }
-    console.error('❌ Server start error:', err.message);
+    structuredLogger.error('Server start error', { error: String(err?.message || err) });
   });
+  return httpServer;
 };
 
-startServer().catch((err) => {
-  console.error('❌ Fatal startup error:', err?.message || err);
-  process.exit(1);
+process.on('SIGTERM', () => { shutdown('SIGTERM'); });
+process.on('SIGINT', () => { shutdown('SIGINT'); });
+process.on('unhandledRejection', (reason) => {
+  structuredLogger.error('Unhandled promise rejection', { error: String(reason?.message || reason) });
 });
+process.on('uncaughtException', (error) => {
+  metrics.increment('goon_process_crashes_total', { type: 'uncaught_exception' });
+  structuredLogger.error('Uncaught exception', { error: String(error?.message || error) });
+  shutdown('uncaughtException', 1);
+});
+
+module.exports = { app, startServer, shutdown };
+
+if (require.main === module) {
+  startServer().catch((err) => {
+    structuredLogger.error('Fatal startup error', { error: String(err?.message || err) });
+    process.exit(1);
+  });
+}

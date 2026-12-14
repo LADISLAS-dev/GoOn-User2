@@ -18,9 +18,11 @@ After deploying, add the actual site domain to Firebase **Authentication > Setti
 
 ## Team access
 
-Each operator must use an individual Firebase account. Both the console and backend currently require Super Admin authorization: a verified `superAdmin` claim or a UID in the backend's `SUPER_ADMIN_UIDS` allowlist. Business team roles in Admin team do not provide restricted access to this entire console.
+Each operator must use an individual Firebase account. Global console routes require Super Admin authorization: a verified `superAdmin` claim or a UID in the backend's `SUPER_ADMIN_UIDS` allowlist.
 
-Only grant access to fully trusted platform administrators. Implement scoped platform roles before onboarding restricted support operators. Test an authorized account and an ordinary account: the ordinary account must be denied by `/admin/access` and protected endpoints. Never share a login.
+Admin team delegations do not inherit Super Admin access. Active delegates use a separate `/admin/delegated` API surface that returns only assigned, non-archived businesses. Managers can read sales orders for those businesses; Staff cannot. Global users, payments, subscriptions, audit, moderation, communication, and platform settings remain unavailable to delegates. The backend checks the active delegation and company scope on every request; suspending or revoking a delegation removes access without changing the account's unrelated GoOn access.
+
+New Firebase accounts receive a password setup link. Existing Firebase accounts can be assigned without resetting their password. Test a Super Admin, an active Manager, an active Staff account, a suspended delegate, and an ordinary account. Confirm that requests for unassigned businesses are denied and that the ordinary account is denied by `/admin/access` and protected endpoints. Never share a login.
 
 Rotate previously exposed credentials and coordinate repository-history cleanup before sharing repository access. Do not commit credentials, environment files or migration backups.
 

@@ -12,6 +12,9 @@ const REMINDER_WINDOWS_MINUTES = [24 * 60, 60, 15];
 const POLL_INTERVAL_MS = 60 * 1000;
 const TRIGGER_GRACE_MS = 2 * 60 * 1000;
 const MISSED_AFTER_MINUTES = 15;
+const REMINDER_SCAN_LIMIT = 500;
+const MAX_REMINDER_HORIZON_MINUTES = 24 * 60 + MISSED_AFTER_MINUTES + 5;
+const REMINDER_LOOKBACK_MINUTES = MISSED_AFTER_MINUTES + 5;
 
 let intervalRef = null;
 let isTickRunning = false;
@@ -120,12 +123,17 @@ async function reminderTick() {
 
   try {
     const now = new Date();
+    // Bound the scan to appointments whose reminder window can be active now.
+    const from = new Date(now.getTime() - REMINDER_LOOKBACK_MINUTES * 60 * 1000).toISOString();
+    const to = new Date(now.getTime() + MAX_REMINDER_HORIZON_MINUTES * 60 * 1000).toISOString();
 
     const appointments = await Appointment.find({
       status: { $in: ['pending', 'accepted'] },
-      date: { $exists: true, $ne: null, $ne: '' },
+      date: { $gte: from, $lte: to },
     })
       .select('_id companyId senderId receiverId date status')
+      .sort({ date: 1 })
+      .limit(REMINDER_SCAN_LIMIT)
       .lean();
 
     if (!appointments.length) return;
@@ -157,10 +165,18 @@ function startAppointmentReminderService() {
 
   reminderTick();
   intervalRef = setInterval(reminderTick, POLL_INTERVAL_MS);
+  intervalRef.unref?.();
   console.log('Reminder service started (24h, 1h, 15min + now + missed windows).');
+}
+
+function stopAppointmentReminderService() {
+  if (!intervalRef) return;
+  clearInterval(intervalRef);
+  intervalRef = null;
 }
 
 module.exports = {
   startAppointmentReminderService,
+  stopAppointmentReminderService,
   processAppointmentReminder,
 };

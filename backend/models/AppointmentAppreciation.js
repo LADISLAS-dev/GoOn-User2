@@ -45,6 +45,10 @@ const appointmentAppreciationSchema = new mongoose.Schema(
     businessResponse: { type: String, default: '', trim: true, maxlength: 500 },
     businessRespondedAt: { type: Date, default: null },
     businessResponderId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    hiddenAt: { type: Date, default: null },
+    hiddenBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    reportedAt: { type: Date, default: null },
+    reportReason: { type: String, default: '', trim: true, maxlength: 500 },
   },
   { timestamps: true }
 );
@@ -53,5 +57,7 @@ appointmentAppreciationSchema.index(
   { appointmentId: 1, reviewerId: 1 },
   { unique: true }
 );
+appointmentAppreciationSchema.index({ companyId: 1, createdAt: -1 });
+appointmentAppreciationSchema.index({ companyId: 1, rating: 1 });
 
 module.exports = mongoose.model('AppointmentAppreciation', appointmentAppreciationSchema);

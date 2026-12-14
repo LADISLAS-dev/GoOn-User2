@@ -1,6 +1,7 @@
 const BusinessModule = require('../models/BusinessModule');
 const { getBusinessTypeModuleKeys } = require('./businessTypeService');
 const { getCompanyEntitlements, isModuleAllowed, requiredPlanForModule } = require('./subscriptionEntitlementsService');
+const { hasPermission } = require('./rbacService');
 const PRODUCT_CATALOG_CATEGORY_IDS = new Set(['12', '13', '15', '25', '36']);
 
 const BUSINESS_MODULES = [
@@ -21,7 +22,7 @@ const BUSINESS_MODULES = [
     icon: '🎁',
     screen: 'Loyalty',
     requiredPermission: 'loyalty:read',
-    categoryIds: ['2', '12', '13', '15', '25', '36'],
+    categoryIds: [],
     defaultEnabled: false,
     mandatory: false,
     active: true,
@@ -267,12 +268,12 @@ function getCategoryRequiredModuleKeys(company) {
 
 function getCompanyModuleKeys(company, catalog = BUSINESS_MODULES) {
   const categoryRequiredKeys = getCategoryRequiredModuleKeys(company);
+  const activeCatalog = catalog.filter((module) => module.active !== false);
+  // The Pro space opens with the whole catalog on: the merchant turns off what they do not use.
   if (!Array.isArray(company?.enabledModules)) {
-    const defaults = getDefaultModuleKeys(
-      company?.categoryIds?.length ? company.categoryIds : company?.categoryId,
-      catalog
-    );
-    return [...new Set([...defaults, ...categoryRequiredKeys])];
+    return [...activeCatalog]
+      .sort((left, right) => (left.sortOrder || 0) - (right.sortOrder || 0))
+      .map((module) => module.key);
   }
 
   const savedChoices = new Map(
@@ -281,11 +282,11 @@ function getCompanyModuleKeys(company, catalog = BUSINESS_MODULES) {
       .map((module) => [String(module.key).trim(), module.enabled !== false])
   );
 
-  return catalog
-    .filter((module) => module.active !== false && (
+  return activeCatalog
+    .filter((module) => (
       module.mandatory || categoryRequiredKeys.has(module.key) || (savedChoices.has(module.key)
         ? savedChoices.get(module.key)
-        : module.defaultEnabled !== false)
+        : true)
     ))
     .sort((left, right) => (left.sortOrder || 0) - (right.sortOrder || 0))
     .map((module) => module.key);

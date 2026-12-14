@@ -7,7 +7,7 @@ const PublicationView = require('../models/PublicationView');
 const mongoose = require('mongoose');
 const authMiddleware = require('../middleware/authMiddleware');
 const { mediaUpload } = require('../middleware/upload');
-const { storeUploadedFile } = require('../services/mediaStorage');
+const { storeUploadedFile } = require('../services/mediaService');
 
 const sanitizeBg = (bg) => {
   if (!Array.isArray(bg)) return undefined;

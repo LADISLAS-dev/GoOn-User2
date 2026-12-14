@@ -44,12 +44,47 @@ async function createCardSetupUrl(user, consentVersion) {
     cancel_url: cancelUrl.toString(),
   }, { idempotencyKey: `goon_card_setup_${user._id}_${Date.now()}` });
   if (!session.url) throw new Error('Stripe n’a pas retourné de lien sécurisé.');
+  user.stripeCardSetupSessionId = session.id;
+  await user.save();
   return { url: session.url };
+}
+
+// Attaches the card from a completed Stripe setup session when Stripe did not attach it.
+async function reconcileSetupSession(user, stripe) {
+  if (!user.stripeCardSetupSessionId || !user.stripeCustomerId) return false;
+  let session;
+  try {
+    session = await stripe.checkout.sessions.retrieve(user.stripeCardSetupSessionId, { expand: ['setup_intent'] });
+  } catch (_) {
+    user.stripeCardSetupSessionId = '';
+    await user.save();
+    return false;
+  }
+  if (session.status !== 'complete') return false;
+
+  const intent = session.setup_intent;
+  const paymentMethodId = typeof intent === 'string' ? intent : intent?.payment_method;
+  user.stripeCardSetupSessionId = '';
+  if (!paymentMethodId) {
+    await user.save();
+    return false;
+  }
+
+  const method = await stripe.paymentMethods.retrieve(String(paymentMethodId));
+  if (method.customer === user.stripeCustomerId) {
+    await user.save();
+    return false;
+  }
+
+  await stripe.paymentMethods.attach(String(paymentMethodId), { customer: user.stripeCustomerId });
+  await user.save();
+  return true;
 }
 
 async function listUserCards(user) {
   if (!user.stripeCustomerId) return [];
   const stripe = stripeClient();
+  await reconcileSetupSession(user, stripe).catch(() => {});
   const [methods, customer] = await Promise.all([
     stripe.paymentMethods.list({ customer: user.stripeCustomerId, type: 'card', limit: 20 }),
     stripe.customers.retrieve(user.stripeCustomerId),

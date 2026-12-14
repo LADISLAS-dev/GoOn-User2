@@ -1,7 +1,9 @@
 const express = require('express');
 const Company = require('../models/company');
 const SalesOrder = require('../models/SalesOrder');
+const Appointment = require('../models/Appointment');
 const { logAuditEvent } = require('../services/auditLogService');
+const { publishIntegrationEventSafe } = require('../services/integrationEventService');
 const {
   disconnectStripeOAuthAccount,
   getPaypalBaseUrl,
@@ -9,6 +11,7 @@ const {
 } = require('../services/paymentAccountService');
 const {
   getStripeAccountIdForOrder,
+  recordCapturedAppointment,
   recordCapturedPayment,
   verifyStripeCheckoutSession,
   voidOnlinePayment,
@@ -93,7 +96,20 @@ async function stripeWebhookHandler(req, res) {
     const intent = resource;
     if (!intent.object?.includes('payment_intent')) return res.json({ received: true });
     const order = await SalesOrder.findOne({ stripePaymentIntentId: intent.id });
-    if (!order) return res.json({ received: true });
+    if (!order) {
+      if (event.type !== 'payment_intent.succeeded' || intent.status !== 'succeeded') return res.json({ received: true });
+      const appointment = await Appointment.findOne({ stripePaymentIntentId: intent.id, paymentMethod: 'stripe' });
+      if (!appointment) return res.json({ received: true });
+      const company = await Company.findById(appointment.companyId).select('paymentAccounts');
+      if (!company || getStripeAccountIdForOrder(appointment, company) !== String(event.account)) {
+        return res.status(400).json({ error: 'Compte Stripe non correspondant.' });
+      }
+      await recordCapturedAppointment({
+        appointmentId: appointment._id, companyId: appointment.companyId, provider: 'stripe', transactionId: intent.id,
+        amountMinor: intent.amount_received, currency: intent.currency,
+      });
+      return res.json({ received: true });
+    }
     const company = await Company.findById(order.companyId).select('paymentAccounts');
     if (!company || getStripeAccountIdForOrder(order, company) !== String(event.account)) {
       return res.status(400).json({ error: 'Compte Stripe non correspondant.' });
@@ -134,6 +150,21 @@ async function stripeWebhookHandler(req, res) {
     } else if (event.type === 'payment_intent.canceled' && order.paymentStatus !== 'paid') {
       order.paymentStatus = 'voided';
       await order.save();
+    } else if (event.type === 'payment_intent.payment_failed') {
+      order.paymentStatus = 'failed';
+      await order.save();
+      void publishIntegrationEventSafe({
+        companyId: order.companyId,
+        eventType: 'payment.failed',
+        idempotencyKey: `payment.failed:${intent.id}:${event.id || intent.status}`,
+        source: 'stripe',
+        data: {
+          order_id: String(order._id), order_number: order.orderNumber,
+          payment_intent_id: String(intent.id), amount_minor: Number(intent.amount || 0),
+          currency: String(intent.currency || order.currency || '').toUpperCase(),
+          failure_message: String(intent.last_payment_error?.message || '').slice(0, 300),
+        },
+      });
     }
     return res.json({ received: true });
   } catch (error) {
@@ -176,7 +207,18 @@ router.post('/paypal', async (req, res) => {
     const paypalOrderId = related.order_id || resource.id;
     if (!paypalOrderId) return res.json({ received: true });
     const order = await SalesOrder.findOne({ paypalOrderId, paymentMethod: 'paypal' });
-    if (!order) return res.json({ received: true });
+    if (!order) {
+      if (event.event_type !== 'PAYMENT.CAPTURE.COMPLETED' || resource.status !== 'COMPLETED' || !related.order_id) return res.json({ received: true });
+      const appointment = await Appointment.findOne({ paypalOrderId: related.order_id, paymentMethod: 'paypal' });
+      if (!appointment) return res.json({ received: true });
+      const company = await Company.findById(appointment.companyId).select('paymentAccounts');
+      if (!company?.paymentAccounts?.paypal?.merchantId) return res.status(400).json({ error: 'Compte PayPal non connecté.' });
+      await recordCapturedAppointment({
+        appointmentId: appointment._id, companyId: appointment.companyId, provider: 'paypal', transactionId: resource.id,
+        amountMinor: Math.round(Number(resource.amount?.value || 0) * 100), currency: resource.amount?.currency_code,
+      });
+      return res.json({ received: true });
+    }
     const company = await Company.findById(order.companyId).select('paymentAccounts');
     if (!company?.paymentAccounts?.paypal?.merchantId) return res.status(400).json({ error: 'Compte PayPal non connecté.' });
 

@@ -1,12 +1,19 @@
 import { useEffect, useState, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import {
   Activity, AlertTriangle, ArrowRight, BatteryFull, Bell, Building2, CalendarDays, Check,
   ChevronDown, ChevronLeft, ChevronRight, CircleDashed, Clock3, CreditCard, FileText, Headset, Heart, Home, LayoutDashboard,
-  Eye, LockKeyhole, LogOut, MapPin, MessageCircle, Package, RefreshCw, Search, Send, ShieldCheck, ShoppingBag, SlidersHorizontal,
-  UserCog, UserRound, Users, Wifi, X, ArrowUpRight, Plus, Copy, KeyRound, Save, Paperclip, ShoppingCart, Image, Pencil, Trash2,
+  Eye, LockKeyhole, LogOut, MapPin, MessageCircle, Package, RefreshCw, Rocket, Search, Send, ShieldCheck, ShoppingBag, SlidersHorizontal,
+  UserCog, UserRound, Users, Wifi, X, ArrowUpRight, Plus, Copy, KeyRound, Save, Paperclip, ShoppingCart, Image, Pencil, Trash2, Gift,
+  Trophy, Sparkles, Layers,
 } from 'lucide-react'
-import { API_BASE, apiRequest, queryString, uploadAttachment } from './api'
+import { API_BASE, apiRequest, downloadApiFile, queryString, uploadAttachment } from './api'
+import GamificationPanel from './GamificationPanel'
+import AIPanel from './AIPanel'
+import GrowthPanel from './GrowthPanel'
+import EnterprisePanel from './EnterprisePanel'
+import IntegrationsPanel from './IntegrationsPanel'
 import { auth, firebaseConfigured } from './firebase'
 import { BUSINESS_EXPERIENCE_SECTION_LABELS } from '../../frontend/utils/businessExperienceLayouts.js'
 import { getCompanyCategoryVisual } from '../../frontend/utils/companyCategoryVisual.js'
@@ -27,6 +34,12 @@ const navigation = [
   { id: 'businesses', label: 'Businesses', icon: Building2, available: true },
   { id: 'payments', label: 'Payments', icon: CreditCard, available: true },
   { id: 'catalog', label: 'Catalog', icon: Package, available: true },
+  { id: 'rewards', label: 'GoOn Rewards', icon: Gift, available: true },
+  { id: 'gamification', label: 'Gamification', icon: Trophy, available: true },
+  { id: 'ai', label: 'AI Intelligence', icon: Sparkles, available: true },
+  { id: 'growth', label: 'Growth & Launch', icon: Rocket, available: true },
+  { id: 'enterprise', label: 'Enterprise Intelligence', icon: Activity, available: true },
+  { id: 'integrations', label: 'Integrations', icon: Layers, available: true },
   { id: 'banners', label: 'Home banners', icon: Image, available: true },
   { id: 'support', label: 'Support', icon: Headset, available: true },
   { id: 'audit', label: 'Audit log', icon: FileText, available: true },
@@ -55,6 +68,7 @@ function App() {
   const [authReady, setAuthReady] = useState(previewMode || !firebaseConfigured)
   const [access, setAccess] = useState(previewMode ? 'allowed' : firebaseConfigured ? 'checking' : 'signed-out')
   const [accessError, setAccessError] = useState('')
+  const [platformDelegation, setPlatformDelegation] = useState(null)
   const [section, setSection] = useState('overview')
   const [businessNavigationId, setBusinessNavigationId] = useState('')
   const [businessVerificationNavigation, setBusinessVerificationNavigation] = useState('')
@@ -79,8 +93,14 @@ function App() {
       setAuthReady(true)
       setAccess(nextUser ? 'checking' : 'signed-out')
       setAccessError('')
+      setPlatformDelegation(null)
     })
   }, [])
+
+  useEffect(() => {
+    if (pageContentRef.current) pageContentRef.current.scrollTop = 0
+    window.scrollTo(0, 0)
+  }, [section])
 
   useEffect(() => {
     if (previewMode) return undefined
@@ -89,7 +109,16 @@ function App() {
     user.getIdToken().then((token) => apiRequest('/admin/access', { token }))
       .then((result) => {
         if (!active) return
-        setAccess(result.isSuperAdmin ? 'allowed' : 'denied')
+        if (result.isSuperAdmin) {
+          setPlatformDelegation(null)
+          setAccess('allowed')
+        } else if (result.delegation?.roleKey) {
+          setPlatformDelegation(result.delegation)
+          setAccess('delegated')
+        } else {
+          setPlatformDelegation(null)
+          setAccess('denied')
+        }
       })
       .catch((error) => {
         if (!active) return
@@ -157,12 +186,13 @@ function App() {
   if (!firebaseConfigured) return <LoginScreen email={email} setEmail={setEmail} password={password} setPassword={setPassword} onSubmit={handleLogin} error="Configure the Firebase variables in admin-web/.env.local to enable sign-in." busy={busy} />
   if (!user) return <LoginScreen email={email} setEmail={setEmail} password={password} setPassword={setPassword} onSubmit={handleLogin} error={loginError} busy={busy} />
   if (access === 'checking') return <Splash label="Verifying secure access" />
+  if (access === 'delegated') return <DelegatedConsole tokenUser={user} delegation={platformDelegation} onLogout={handleLogout} />
   if (access !== 'allowed') return <AccessDenied message={accessError} onLogout={handleLogout} />
 
   return (
     <div className="console-shell">
       <aside className="sidebar">
-        <a className="brand" href="#overview" onClick={() => setSection('overview')}>
+        <a className="brand" href="#overview" onClick={() => { setWorkspaceMenuOpen(false); setSection('overview') }}>
           <span className="brand-mark"><img src="/goon-logo.png" alt="GoOn" /></span>
           <span className="brand-copy"><strong>goon</strong><small>CONTROL ROOM</small></span>
         </a>
@@ -174,7 +204,7 @@ function App() {
         <nav className="main-nav" aria-label="Primary navigation">
           {navigation.map((item) => {
             const Icon = item.icon
-            return <button key={item.id} className={`nav-item ${section === item.id ? 'active' : ''} ${!item.available ? 'locked' : ''}`} onClick={() => setSection(item.id)}>
+            return <button key={item.id} className={`nav-item ${section === item.id ? 'active' : ''} ${!item.available ? 'locked' : ''}`} onClick={() => { setWorkspaceMenuOpen(false); setSection(item.id) }}>
               <Icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{!item.available && <span className="nav-soon">API</span>}
             </button>
           })}
@@ -231,6 +261,12 @@ function App() {
           {section === 'businesses' && <BusinessesPage tokenUser={user} initialCompanyId={businessNavigationId} initialVerificationFilter={businessVerificationNavigation} />}
           {section === 'orders' && <OrdersPage tokenUser={user} />}
           {section === 'subscriptions' && <SubscriptionsPage tokenUser={user} />}
+          {section === 'rewards' && <RewardsPage tokenUser={user} />}
+          {section === 'gamification' && <GamificationPanel tokenUser={user} />}
+          {section === 'ai' && <AIPanel tokenUser={user} />}
+          {section === 'growth' && <GrowthPanel tokenUser={user} />}
+          {section === 'enterprise' && <EnterprisePanel tokenUser={user} />}
+          {section === 'integrations' && <IntegrationsPanel tokenUser={user} />}
           {section === 'payments' && <PaymentsPage tokenUser={user} />}
           {section === 'catalog' && <CatalogPage tokenUser={user} />}
           {section === 'banners' && <BannersPage tokenUser={user} />}
@@ -269,6 +305,79 @@ function AccessDenied({ message, onLogout }) {
   return <main className="auth-screen"><div className="auth-brand"><span className="brand-mark"><img src="/goon-logo.png" alt="GoOn" /></span><span className="brand-copy"><strong>goon</strong><small>CONTROL ROOM</small></span></div><section className="denied-panel"><div className="denied-icon"><ShieldCheck size={25} /></div><p className="login-kicker">ACCESS DENIED</p><h1>Unauthorized<br />account.</h1><p>{message || 'This account is authenticated, but it does not have GoOn Super Admin access.'}</p><button className="secondary-button" onClick={onLogout}><LogOut size={16} /> Sign out</button></section></main>
 }
 
+function DelegatedConsole({ tokenUser, delegation, onLogout }) {
+  const [companies, setCompanies] = useState([])
+  const [selectedId, setSelectedId] = useState('')
+  const [ordersResult, setOrdersResult] = useState({ companyId: '', items: [], error: '' })
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest('/admin/delegated/companies', { token }))
+      .then((result) => {
+        if (!active) return
+        const nextCompanies = Array.isArray(result.data) ? result.data : []
+        setCompanies(nextCompanies)
+        setSelectedId((current) => nextCompanies.some((company) => String(company._id) === String(current)) ? current : String(nextCompanies[0]?._id || ''))
+      })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser])
+
+  useEffect(() => {
+    if (delegation?.roleKey !== 'manager' || !selectedId) return undefined
+    let active = true
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/delegated/companies/${encodeURIComponent(selectedId)}/orders?page=1&limit=25`, { token }))
+      .then((result) => { if (active) setOrdersResult({ companyId: selectedId, items: Array.isArray(result.data) ? result.data : [], error: '' }) })
+      .catch((loadError) => { if (active) setOrdersResult({ companyId: selectedId, items: [], error: loadError.message }) })
+    return () => { active = false }
+  }, [tokenUser, delegation?.roleKey, selectedId])
+
+  const selectedCompany = companies.find((company) => String(company._id) === String(selectedId)) || null
+  const roleLabel = delegation?.roleKey === 'manager' ? 'Manager' : 'Staff'
+  const orders = ordersResult.companyId === selectedId ? ordersResult.items : []
+  const ordersError = ordersResult.companyId === selectedId ? ordersResult.error : ''
+  const ordersLoading = delegation?.roleKey === 'manager' && Boolean(selectedId) && ordersResult.companyId !== selectedId
+
+  return <div className="console-shell delegated-console">
+    <main className="main-area">
+      <header className="topbar"><div className="delegated-brand"><span className="brand-mark"><img src="/goon-logo.png" alt="GoOn" /></span><span className="brand-copy"><strong>goon</strong><small>BUSINESS ACCESS</small></span><span className="status-tag">{roleLabel}</span></div><div className="topbar-actions"><button type="button" className="secondary-button" onClick={onLogout}><LogOut size={14} /> Sign out</button></div></header>
+      <div className="page-content">
+        <PageHeading eyebrow="ASSIGNED ACCESS" title="My businesses" description="Only businesses assigned to your account are shown here." />
+        {error && <ErrorBanner message={error} />}
+        <section className={`panel delegated-workspace ${mobileDetailOpen ? 'mobile-detail-open' : 'mobile-list-open'}`}>
+          <aside className="delegated-company-list">
+            <div className="delegated-list-heading"><b>Assigned businesses</b><span>{number(companies.length)}</span></div>
+            <div className="delegated-company-items">
+              {companies.map((company) => <button type="button" className={`delegated-company-item ${String(company._id) === String(selectedId) ? 'selected' : ''}`} key={company._id} onClick={() => { setSelectedId(String(company._id)); setMobileDetailOpen(true) }}>
+                <span><b>{company.name}</b><small>{company.businessTypeId || 'Business'}</small></span><ChevronRight size={16} />
+              </button>)}
+              {loading && <LoadingLine />}
+              {!loading && !error && !companies.length && <EmptyState title="No businesses assigned" text="Ask a Super Admin to assign a business to your account." />}
+            </div>
+          </aside>
+          <section className="delegated-company-detail">
+            <button type="button" className="mobile-detail-back" onClick={() => setMobileDetailOpen(false)}><ChevronLeft size={16} /> Assigned businesses</button>
+            {loading ? <LoadingLine /> : selectedCompany ? <>
+              <div className="delegated-company-heading"><div><span className="eyebrow">ASSIGNED BUSINESS</span><h2>{selectedCompany.name}</h2><p>{selectedCompany.businessTypeId || 'Business'}{selectedCompany.location ? ` · ${selectedCompany.location}` : ''}</p></div><StatusTag value={selectedCompany.setupStatus || 'active'} /></div>
+              <div className="delegated-company-facts"><span><small>Verification</small><b>{selectedCompany.isVerified ? 'Verified' : 'Pending'}</b></span><span><small>Your role</small><b>{roleLabel}</b></span></div>
+              {delegation?.roleKey === 'manager' ? <section className="delegated-orders">
+                <div className="delegated-list-heading"><b>Recent sales orders</b><span>{number(orders.length)}</span></div>
+                {ordersError && <ErrorBanner message={ordersError} />}
+                {ordersLoading ? <LoadingLine /> : orders.length ? <div className="delegated-order-list">{orders.map((order) => <article className="delegated-order-item" key={order._id}><div><b>{order.orderNumber}</b><time>{shortDate(order.createdAt)}</time></div><span>{order.customer?.name || 'Customer'}</span><StatusTag value={order.status} /><strong>{money(order.totalMinor, order.currency)}</strong></article>)}</div> : !ordersError ? <EmptyState title="No recent orders" text="Sales orders for this business will appear here." /> : null}
+              </section> : <p className="delegated-readonly-note">Your Staff role can view assigned business information. Sales orders are available to Managers.</p>}
+            </> : !error ? <EmptyState title="Select a business" text="Choose an assigned business to see its information." /> : null}
+          </section>
+        </section>
+      </div>
+      <footer className="page-footer"><span>GoOn Operations</span><span>Scoped business access · {roleLabel}</span></footer>
+    </main>
+  </div>
+}
+
 async function tokenFor(user) { return user.getIdToken() }
 
 function useReload() {
@@ -278,6 +387,94 @@ function useReload() {
 
 function PageHeading({ eyebrow, title, description, action }) {
   return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>
+}
+
+function FilterDropdown({ label, value, options, onChange, disabled = false, className = '' }) {
+  const [open, setOpen] = useState(false)
+  const [menuPosition, setMenuPosition] = useState(null)
+  const rootRef = useRef(null)
+  const triggerRef = useRef(null)
+  const menuRef = useRef(null)
+  const selected = options.find((option) => option.value === value) || options[0]
+
+  function closeMenu(restoreFocus = false) {
+    setOpen(false)
+    setMenuPosition(null)
+    if (restoreFocus) triggerRef.current?.focus()
+  }
+
+  function openMenu() {
+    if (disabled || !triggerRef.current) return
+    const rect = triggerRef.current.getBoundingClientRect()
+    const margin = 8
+    const width = Math.min(Math.max(rect.width, 220), window.innerWidth - margin * 2)
+    const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))
+    const below = window.innerHeight - rect.bottom - margin
+    const above = rect.top - margin
+    const placeAbove = below < 180 && above > below
+    const availableHeight = placeAbove ? above : below
+    const maxHeight = Math.max(100, Math.min(320, availableHeight))
+    const top = placeAbove
+      ? Math.max(margin, rect.top - maxHeight - 6)
+      : Math.min(window.innerHeight - maxHeight - margin, rect.bottom + 6)
+    setMenuPosition({ left, top, width, maxHeight })
+    setOpen(true)
+  }
+
+  useEffect(() => {
+    if (!open || !menuPosition) return undefined
+    const selectedOption = menuRef.current?.querySelector('button[aria-selected="true"]:not(:disabled)')
+    const firstOption = menuRef.current?.querySelector('button:not(:disabled)')
+    ;(selectedOption || firstOption)?.focus()
+    function closeOnOutsideClick(event) {
+      if (!rootRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) closeMenu()
+    }
+    function closeOnEscape(event) {
+      if (event.key !== 'Escape') return
+      closeMenu(true)
+    }
+    function closeOnViewportChange() { closeMenu() }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    window.addEventListener('scroll', closeOnViewportChange, true)
+    window.addEventListener('resize', closeOnViewportChange)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+      window.removeEventListener('scroll', closeOnViewportChange, true)
+      window.removeEventListener('resize', closeOnViewportChange)
+    }
+  }, [open, menuPosition])
+
+  function handleMenuKeyDown(event) {
+    if (event.key === 'Escape') {
+      closeMenu(true)
+      return
+    }
+    if (!open && event.target === triggerRef.current && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault()
+      openMenu()
+      return
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const buttons = [...(menuRef.current?.querySelectorAll('button:not(:disabled)') || [])]
+    if (!buttons.length) return
+    const currentIndex = buttons.indexOf(document.activeElement)
+    const nextIndex = event.key === 'Home' ? 0
+      : event.key === 'End' ? buttons.length - 1
+        : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+    buttons[nextIndex]?.focus()
+  }
+
+  return <div className={`filter-dropdown ${className}`.trim()} ref={rootRef} onKeyDown={handleMenuKeyDown}>
+    <button ref={triggerRef} type="button" className="filter-dropdown-trigger" disabled={disabled} aria-label={`${label}: ${selected?.label || ''}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => open ? closeMenu() : openMenu()}>
+      <span>{selected?.label || label}</span><ChevronDown size={14} aria-hidden="true" />
+    </button>
+    {open && menuPosition && createPortal(<div className="filter-dropdown-menu" ref={menuRef} role="listbox" aria-label={label} style={{ position: 'fixed', top: menuPosition.top, left: menuPosition.left, width: menuPosition.width, maxHeight: menuPosition.maxHeight, zIndex: 10000 }}>{options.map((option, index) => <button key={`${String(option.value)}-${index}`} type="button" role="option" disabled={option.disabled} aria-selected={value === option.value} className={value === option.value ? 'selected' : ''} onClick={() => { onChange(option.value); closeMenu(true) }}>
+      <span>{option.label}</span>{value === option.value && <Check size={14} aria-hidden="true" />}
+    </button>)}</div>, document.body)}
+  </div>
 }
 
 function MetricCard({ label, value, note, icon: Icon, tone }) {
@@ -329,7 +526,7 @@ function OverviewPage({ tokenUser, onReviewBusinesses, onReviewModeration, onRev
     <section className="attention-panel" aria-labelledby="attention-heading">
       <div className="attention-panel-heading"><div><span className="eyebrow">PRIORITÉS</span><h2 id="attention-heading">À traiter</h2></div><span>{previewMode || loading ? '—' : number(attentionTotal)} en attente</span></div>
       <div className="attention-selection">
-        <label className="attention-select"><span>Choisir une file</span><select value={attentionSelection} onChange={(event) => setAttentionSelection(event.target.value)}>{attentionOptions.map((option) => <option key={option.id} value={option.id}>{option.label} · {previewMode ? '—' : loading ? '…' : number(option.count)}</option>)}</select></label>
+        <div className="attention-select"><span>Choisir une file</span><FilterDropdown className="attention-filter" label="Choisir une file" value={attentionSelection} options={attentionOptions.map((option) => ({ value: option.id, label: `${option.label} · ${previewMode ? '—' : loading ? '…' : number(option.count)}` }))} onChange={setAttentionSelection} /></div>
         <div className="attention-selected-row"><span className={`attention-icon ${selectedAttention.tone}`}><selectedAttention.icon size={16} /></span><span className="attention-copy"><b>{selectedAttention.label}</b><small>{selectedAttention.description}</small></span><strong>{previewMode ? '—' : loading ? '…' : number(selectedAttention.count)}</strong><button type="button" className="secondary-button" onClick={selectedAttention.onOpen} disabled={previewMode || loading || !selectedAttention.count}>Ouvrir la file <ArrowUpRight size={14} /></button></div>
       </div>
       {!previewMode && !loading && !attentionTotal && <p className="attention-clear"><Check size={14} /> Aucune action prioritaire en attente.</p>}
@@ -464,7 +661,7 @@ function SubscriptionsPage({ tokenUser }) {
       <div className="catalog-editor-heading"><b>Accès Pro temporaire sans paiement</b><button type="button" className="icon-button" title="Fermer" aria-label="Fermer la période de grâce" disabled={Boolean(actionBusyId)} onClick={() => setGraceForm(null)}><X size={15} /></button></div>
       <div className="catalog-type-fields">
         <label>E-mail du compte GoOn<input type="email" autoComplete="off" required maxLength={254} value={graceForm.email} onChange={(event) => setGraceForm({ ...graceForm, email: event.target.value })} /></label>
-        <label>Formule<select className="grace-plan-select" value={graceForm.plan} onChange={(event) => setGraceForm({ ...graceForm, plan: event.target.value })}><option value="starter">Starter</option><option value="growth">Growth</option><option value="business">Business</option></select></label>
+        <label>Formule<FilterDropdown className="grace-plan-select" label="Formule" value={graceForm.plan} options={[{ value: 'starter', label: 'Starter' }, { value: 'growth', label: 'Growth' }, { value: 'business', label: 'Business' }]} onChange={(value) => setGraceForm({ ...graceForm, plan: value })} /></label>
         <label>Durée en jours<input type="number" required min={1} max={90} step={1} value={graceForm.days} onChange={(event) => setGraceForm({ ...graceForm, days: event.target.value })} /></label>
         <label className="grace-reason-field">Motif administratif<input required minLength={8} maxLength={500} value={graceForm.reason} onChange={(event) => setGraceForm({ ...graceForm, reason: event.target.value })} /></label>
       </div>
@@ -477,7 +674,7 @@ function SubscriptionsPage({ tokenUser }) {
       <MetricCard label="Stripe managed" value={previewMode ? '—' : loading ? '…' : number(stripeCount)} note="Provider-managed plans" icon={CreditCard} tone="yellow" />
     </div>
     <section className="panel table-panel">
-      <div className="table-toolbar"><div className="table-count"><strong>{previewMode ? '—' : number(visibleItems.length)}</strong> subscriptions</div><div className="module-filters"><label className="module-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search account or plan" /></label><select aria-label="Filter by status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="grace">Période de grâce</option><option value="active">Active</option><option value="trialing">Trialing</option><option value="past_due">Past due</option><option value="cancelled">Cancelled</option></select></div></div>
+      <div className="table-toolbar"><div className="table-count"><strong>{previewMode ? '—' : number(visibleItems.length)}</strong> subscriptions</div><div className="module-filters"><label className="module-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search account or plan" /></label><FilterDropdown className="subscription-status-filter" label="Filter by status" value={status} options={[{ value: '', label: 'All statuses' }, { value: 'grace', label: 'Période de grâce' }, { value: 'active', label: 'Active' }, { value: 'trialing', label: 'Trialing' }, { value: 'past_due', label: 'Past due' }, { value: 'cancelled', label: 'Cancelled' }]} onChange={setStatus} /></div></div>
       {error && !previewMode && <ErrorBanner message={error} onRetry={reload} />}
       {notice && <div className="success-notice" role="status">{notice}</div>}
       {previewMode ? <EmptyState title="Preview without data" text="Connect the admin API to review subscriptions." /> : <><label className="subscription-reason">Reason required for a subscription change<input value={actionReason} onChange={(event) => setActionReason(event.target.value)} minLength="8" maxLength="500" placeholder="Explain the requested change" /></label><div className="table-scroll"><table><thead><tr><th>ACCOUNT</th><th>PLAN</th><th>STATUS</th><th>BILLING</th><th>RENEWAL</th><th>PROVIDER</th><th>ACTION</th></tr></thead><tbody>
@@ -487,6 +684,364 @@ function SubscriptionsPage({ tokenUser }) {
       </tbody></table></div></>}
     </section>
   </>
+}
+
+function RewardsPage({ tokenUser }) {
+  const [rule, setRule] = useState({ enabled: false, pointsPerMajorUnit: 1, maxPointsPerOrder: 10000 })
+  const [analytics, setAnalytics] = useState({ totals: { userCount: 0, availablePoints: 0, lifetimeEarnedPoints: 0, lifetimeSpentPoints: 0 }, accounts: [], transactions: [] })
+  const [loading, setLoading] = useState(!previewMode)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [revision, reload] = useReload()
+  const exampleRate = Number(rule.pointsPerMajorUnit)
+  const exampleCap = Number(rule.maxPointsPerOrder)
+  const validExample = Number.isSafeInteger(exampleRate) && exampleRate >= 1 && exampleRate <= 1000 && Number.isSafeInteger(exampleCap) && exampleCap >= 1 && exampleCap <= 10000000
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    tokenUser.getIdToken().then((token) => Promise.all([
+      apiRequest('/admin/rewards/rules', { token }),
+      apiRequest('/admin/rewards/analytics', { token }),
+    ])).then(([ruleResult, analyticsResult]) => {
+      if (active) {
+        setRule(ruleResult.data)
+        setAnalytics(analyticsResult.data)
+      }
+    }).catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, revision])
+
+  async function saveRule(event) {
+    event.preventDefault()
+    if (saving || loading) return
+    const next = { ...rule, pointsPerMajorUnit: Number(rule.pointsPerMajorUnit), maxPointsPerOrder: Number(rule.maxPointsPerOrder) }
+    if (next.enabled && !window.confirm('This enables GoOn-wide points for newly paid eligible orders and online appointments. No points are awarded retroactively. Continue?')) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const token = await tokenUser.getIdToken()
+      const result = await apiRequest('/admin/rewards/rules/paid_order', { token, method: 'PATCH', body: next })
+      setRule(result.data)
+      setNotice('GoOn Rewards earning rule saved and audited.')
+    } catch (saveError) { setError(saveError.message) }
+    finally { setSaving(false) }
+  }
+
+  return <>
+    <PageHeading eyebrow="LOYALTY PLATFORM" title="GoOn Rewards" description="Configure the first global earn rule. Merchant loyalty balances remain separate." action={<button className="secondary-button" onClick={reload} disabled={loading || saving}><RefreshCw size={15} /> Refresh</button>} />
+    {error && !previewMode && <ErrorBanner message={error} onRetry={() => { setError(''); reload() }} />}
+    {notice && <div className="success-notice" role="status">{notice}</div>}
+    {previewMode ? <EmptyState title="Preview without data" text="Connect the admin API to configure GoOn Rewards." /> : <form className="catalog-type-editor rewards-rule-editor" onSubmit={saveRule}>
+      <div className="catalog-editor-heading"><b>Paid order and appointment earning rule</b><span className={rule.enabled ? 'status-tag good' : 'status-tag'}>{rule.enabled ? 'Enabled' : 'Disabled'}</span></div>
+      <p className="rewards-rule-note">Points are added after eligible orders and online appointments are fully paid, excluding order tips and delivery fees. Each payment is processed once. Existing merchant loyalty points are unaffected.</p>
+      <div className="catalog-type-fields rewards-rule-fields">
+        <div className="rewards-rule-field">
+          <label htmlFor="rewards-rate">Earning rate</label>
+          <div className="rewards-input-wrap"><input id="rewards-rate" type="number" min="1" max="1000" step="1" required aria-describedby="rewards-rate-help" value={rule.pointsPerMajorUnit} onChange={(event) => setRule({ ...rule, pointsPerMajorUnit: event.target.value })} /><span aria-hidden="true">pts / unit</span></div>
+          <p id="rewards-rate-help">Points per currency unit; results round down.</p>
+        </div>
+        <div className="rewards-rule-field">
+          <label htmlFor="rewards-cap">Maximum per payment</label>
+          <div className="rewards-input-wrap"><input id="rewards-cap" type="number" min="1" max="10000000" step="1" required aria-describedby="rewards-cap-help" value={rule.maxPointsPerOrder} onChange={(event) => setRule({ ...rule, maxPointsPerOrder: event.target.value })} /><span aria-hidden="true">pts</span></div>
+          <p id="rewards-cap-help">Limit for each eligible order or appointment.</p>
+        </div>
+      </div>
+      <div className="rewards-example" aria-live="polite"><span>Example</span><strong>{validExample ? `10 currency units = ${Math.min(10 * exampleRate, exampleCap).toLocaleString('en-US')} points` : 'Enter valid values to see an example.'}</strong><small>Based on the eligible amount, subject to the limit.</small></div>
+      <div className="catalog-editor-actions rewards-rule-actions"><label className="catalog-active-toggle"><input type="checkbox" checked={rule.enabled} onChange={(event) => setRule({ ...rule, enabled: event.target.checked })} /> Enable for future eligible payments</label><span /><button className="primary-button" disabled={saving || loading}><Save size={15} /> {saving ? 'Saving…' : 'Save rule'}</button></div>
+    </form>}
+    <RewardsRecoveryPanel tokenUser={tokenUser} />
+    <RewardsClaimsPanel tokenUser={tokenUser} />
+    {!previewMode && !loading && <>
+      <div className="user-stats-grid" style={{ marginTop: 14 }}>
+        <div className="metric-card"><div className="metric-icon good"><Users size={18} /></div><small>WALLET HOLDERS</small><b>{analytics.totals.userCount}</b></div>
+        <div className="metric-card"><div className="metric-icon"><Gift size={18} /></div><small>AVAILABLE POINTS</small><b>{analytics.totals.availablePoints}</b></div>
+        <div className="metric-card"><div className="metric-icon good"><ArrowUpRight size={18} /></div><small>LIFETIME EARNED</small><b>{analytics.totals.lifetimeEarnedPoints}</b></div>
+        <div className="metric-card"><div className="metric-icon"><ShoppingBag size={18} /></div><small>LIFETIME SPENT</small><b>{analytics.totals.lifetimeSpentPoints}</b></div>
+      </div>
+      <section className="panel table-panel" style={{ marginTop: 14 }}>
+        <div className="table-toolbar"><div className="table-count"><strong>{analytics.accounts.length}</strong> wallet holders</div></div>
+        <div className="table-scroll"><table><thead><tr><th>USER</th><th>AVAILABLE</th><th>EARNED</th><th>SPENT</th></tr></thead><tbody>
+          {analytics.accounts.map((account) => <tr key={String(account.user?._id || account.user?.email)}><td><div className="module-primary-cell"><b>{account.user?.name || 'Unknown user'}</b><small>{account.user?.email || '—'}</small></div></td><td>{account.availablePoints}</td><td>{account.lifetimeEarnedPoints}</td><td>{account.lifetimeSpentPoints}</td></tr>)}
+          {!analytics.accounts.length && <tr><td colSpan="4"><span className="table-subtle">No GoOn Rewards wallet activity yet.</span></td></tr>}
+        </tbody></table></div>
+      </section>
+      <section className="panel table-panel" style={{ marginTop: 14 }}>
+        <div className="table-toolbar"><div className="table-count"><strong>{analytics.transactions.length}</strong> recent reward transactions</div></div>
+        <div className="table-scroll"><table><thead><tr><th>USER</th><th>TYPE</th><th>POINTS</th><th>COMMERCIAL SOURCE</th><th>DATE</th></tr></thead><tbody>
+          {analytics.transactions.map((tx) => <tr key={String(tx._id)}><td><div className="module-primary-cell"><b>{tx.user?.name || 'Unknown user'}</b><small>{tx.user?.email || '—'}</small></div></td><td>{tx.type}</td><td>{tx.points}</td><td><div className="module-primary-cell"><b>{tx.order?.company?.name || tx.appointment?.company?.name || tx.sourceType}</b><small>{tx.order?.orderNumber || (tx.appointment ? `Appointment · ${tx.sourceId}` : tx.sourceId)}</small></div></td><td>{tx.createdAt ? new Date(tx.createdAt).toLocaleString() : '—'}</td></tr>)}
+          {!analytics.transactions.length && <tr><td colSpan="5"><span className="table-subtle">No GoOn Rewards transactions yet.</span></td></tr>}
+        </tbody></table></div>
+      </section>
+    </>}
+  </>
+}
+
+const RECOVERY_STATUS_LABELS = { running: 'En cours', completed: 'Terminé', interrupted: 'Interrompu', failed: 'Échoué' }
+const RECOVERY_ITEM_LABELS = { credited: 'Attribuée', already_rewarded: 'Déjà attribuée', skipped: 'Ignorée', failed: 'Échouée' }
+const RECOVERY_ITEM_FILTERS = [
+  { value: '', label: 'Toutes les opérations' },
+  { value: 'credited', label: 'Attribuées' },
+  { value: 'already_rewarded', label: 'Déjà attribuées' },
+  { value: 'skipped', label: 'Ignorées' },
+  { value: 'failed', label: 'Échouées' },
+]
+const RECOVERY_ERROR_LABELS = {
+  ALREADY_REWARDED: 'Points déjà attribués', SOURCE_NOT_ELIGIBLE: 'Opération non éligible', SOURCE_NOT_FOUND: 'Source introuvable',
+  INVALID_SOURCE: 'Source invalide', USER_NOT_FOUND: 'Utilisateur introuvable', ACCOUNT_ERROR: 'Compte de points indisponible',
+  TRANSACTION_ERROR: 'Écriture atomique impossible', DAILY_LIMIT_REACHED: 'Plafond journalier atteint',
+  CONCURRENT_MODIFICATION: 'Modification concurrente', DATABASE_ERROR: 'Erreur de base de données', UNKNOWN_ERROR: 'Erreur technique',
+}
+
+function RewardsClaimsPanel({ tokenUser }) {
+  const [status, setStatus] = useState('')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [data, setData] = useState({ claims: [], pagination: { page: 1, pages: 1, total: 0 } })
+  const [loading, setLoading] = useState(!previewMode)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [selected, setSelected] = useState(null)
+  const [message, setMessage] = useState('')
+  const [addPoints, setAddPoints] = useState(false)
+  const [busy, setBusy] = useState('')
+
+  const load = async () => {
+    if (previewMode) return
+    setLoading(true)
+    try {
+      const token = await tokenUser.getIdToken()
+      const result = await apiRequest(`/admin/rewards/points-claims${queryString({ status, q: search, page, limit: 10 })}`, { token })
+      setData(result.data || { claims: [], pagination: { page: 1, pages: 1, total: 0 } })
+      setError('')
+    } catch (requestError) { setError(requestError.message || 'Impossible de charger les demandes.') } finally { setLoading(false) }
+  }
+
+  useEffect(() => { load() }, [status, page])
+
+  const decide = async (action) => {
+    if (!selected || busy) return
+    setBusy(action)
+    setNotice('')
+    try {
+      const token = await tokenUser.getIdToken()
+      const result = await apiRequest(`/admin/rewards/points-claims/${encodeURIComponent(selected._id)}/resolve`, {
+        token, method: 'POST',
+        body: { action, addPoints: action === 'resolve' && addPoints, message },
+      })
+      setNotice(action === 'reject' ? 'Demande refusée et audit enregistré.' : `Demande résolue${result.data?.outcome === 'points_added' ? ', points ajoutés' : ''} et audit enregistré.`)
+      setSelected(null); setMessage(''); setAddPoints(false)
+      await load()
+    } catch (requestError) { setError(requestError.message || 'Impossible de traiter cette demande.') } finally { setBusy('') }
+  }
+
+  const openClaim = (claim) => { setSelected(claim); setMessage(''); setAddPoints(false) }
+  const pages = Math.max(1, data.pagination?.pages || 1)
+
+  return <section className="panel recovery-panel">
+    <div className="table-toolbar"><div className="table-count"><strong>Demandes de vérification</strong> · points manquants</div><button className="secondary-button" onClick={load} disabled={loading}><RefreshCw size={15} /> Actualiser</button></div>
+    {error && <ErrorBanner message={error} onRetry={load} />}
+    {notice && <div className="success-notice" role="status">{notice}</div>}
+    <div className="catalog-type-fields rewards-rule-fields">
+      <div className="rewards-rule-field"><label htmlFor="claims-status">Statut</label><select id="claims-status" value={status} onChange={(event) => { setStatus(event.target.value); setPage(1) }}><option value="">Tous</option><option value="pending">En attente</option><option value="in_review">En cours</option><option value="resolved">Résolues</option><option value="rejected">Refusées</option></select></div>
+      <form className="rewards-rule-field" onSubmit={(event) => { event.preventDefault(); setPage(1); load() }}><label htmlFor="claims-search">Recherche</label><input id="claims-search" type="search" placeholder="Référence ou identifiant" value={search} onChange={(event) => setSearch(event.target.value)} /><button className="secondary-button" type="submit" disabled={loading}>Chercher</button></form>
+    </div>
+    {loading ? <p className="table-subtle">Chargement…</p> : <div className="table-scroll"><table><thead><tr><th>DATE</th><th>CLIENT</th><th>RÉFÉRENCE</th><th>SOURCE</th><th>STATUT</th><th /></tr></thead><tbody>
+      {data.claims.map((claim) => {
+        const client = claim.userId?.name || claim.userId?.email || '—'
+        return <tr key={String(claim._id)}>
+          <td>{shortDate(claim.createdAt, true)}</td>
+          <td><div className="module-primary-cell"><b>{client}</b><small>{String(claim.userId?._id || claim.userId || '')}</small></div></td>
+          <td>{claim.reference || '—'}</td>
+          <td>{claim.sourceType === 'order' ? 'Commande' : 'Rendez-vous'} · {number(claim.amountMinor)} {claim.currency}</td>
+          <td><StatusTag value={claim.status} label={claim.status} /></td>
+          <td><button className="secondary-button" onClick={() => openClaim(claim)}>Détails</button></td>
+        </tr>
+      })}
+      {!data.claims.length && <tr><td colSpan="6"><span className="table-subtle">Aucune demande.</span></td></tr>}
+    </tbody></table></div>}
+    <div className="table-toolbar"><span className="table-subtle">{number(data.pagination?.total || 0)} demande(s) · page {page} / {pages}</span><div className="catalog-editor-actions"><button className="secondary-button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Précédent</button><button className="secondary-button" disabled={page >= pages} onClick={() => setPage(page + 1)}>Suivant</button></div></div>
+    {selected && <div className="recovery-preview">
+      <div className="recovery-preview-head"><div><b>{selected.reference || 'Demande'} · {selected.sourceType === 'order' ? 'commande' : 'rendez-vous'}</b><small>Créée le {shortDate(selected.createdAt, true)}</small></div><StatusTag value={selected.status} label={selected.status} /></div>
+      <p className="rewards-rule-note">Client : {selected.userId?.name || selected.userId?.email || String(selected.userId?._id || selected.userId || '—')} · Montant {number(selected.amountMinor)} {selected.currency}</p>
+      {selected.description && <p className="rewards-rule-note">{selected.description}</p>}
+      <div className="recovery-last"><span>Historique</span></div>
+      <ul className="recovery-list">{(selected.updates || []).map((update, index) => <li key={index}><b>{update.status}</b> · {shortDate(update.at, true)}{update.message ? ` · ${update.message}` : ''}</li>)}{!(selected.updates || []).length && <li className="table-subtle">Aucun historique.</li>}</ul>
+      <div className="rewards-rule-field"><label htmlFor="claim-message">Commentaire de décision</label><textarea id="claim-message" rows="3" maxLength="500" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Explique la décision. Ce texte est envoyé au client et conservé dans l’audit." /></div>
+      <label className="catalog-active-toggle"><input type="checkbox" checked={addPoints} onChange={(event) => setAddPoints(event.target.checked)} /> Ajouter les points avec le moteur Rewards (calcul serveur)</label>
+      <div className="catalog-editor-actions"><button className="secondary-button" onClick={() => setSelected(null)}>Fermer</button><button className="secondary-button" disabled={!!busy} onClick={() => decide('reject')}>{busy === 'reject' ? 'Refus…' : 'Rejeter'}</button><button className="primary-button" disabled={!!busy} onClick={() => decide('resolve')}>{busy === 'resolve' ? 'Traitement…' : 'Résoudre'}</button></div>
+    </div>}
+  </section>
+}
+
+function RewardsRecoveryPanel({ tokenUser }) {
+  const [history, setHistory] = useState({ runs: [], totals: { runs: 0, creditedPoints: 0, credited: 0, scanned: 0, failed: 0 }, lastRun: null, pagination: { page: 1, pages: 1, total: 0 } })
+  const [historyPage, setHistoryPage] = useState(1)
+  const [loadingHistory, setLoadingHistory] = useState(!previewMode)
+  const [historyError, setHistoryError] = useState('')
+  const [sinceDays, setSinceDays] = useState('30')
+  const [limit, setLimit] = useState('50')
+  const [preview, setPreview] = useState(null)
+  const [previewError, setPreviewError] = useState('')
+  const [previewBusy, setPreviewBusy] = useState(false)
+  const [runBusy, setRunBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [now, setNow] = useState(0)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [detail, setDetail] = useState(null)
+  const [detailBusy, setDetailBusy] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  const [detailStatus, setDetailStatus] = useState('')
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    setLoadingHistory(true)
+    tokenUser.getIdToken().then((token) => apiRequest(`/admin/rewards/recovery/runs${queryString({ page: historyPage, limit: 10 })}`, { token }))
+      .then((result) => { if (active) { setHistory(result.data); setHistoryError('') } })
+      .catch((loadError) => { if (active) setHistoryError(loadError.message) })
+      .finally(() => { if (active) setLoadingHistory(false) })
+    return () => { active = false }
+  }, [tokenUser, historyPage, reloadKey])
+
+  const previewExpired = Boolean(preview && new Date(preview.expiresAt).getTime() <= now)
+
+  function changeParam(setter) {
+    return (event) => {
+      setter(event.target.value)
+      // A preview is bound to its parameters: any change invalidates it locally.
+      if (preview) { setPreview(null); setNotice('Paramètres modifiés : lance un nouvel aperçu.') }
+    }
+  }
+
+  async function loadPreview(event) {
+    event.preventDefault()
+    if (previewBusy || runBusy) return
+    setPreviewBusy(true)
+    setPreviewError('')
+    setNotice('')
+    try {
+      const token = await tokenUser.getIdToken()
+      const result = await apiRequest('/admin/rewards/recovery/preview', { token, method: 'POST', body: { sinceDays: Number(sinceDays), limit: Number(limit) } })
+      setPreview(result.data)
+    } catch (error) { setPreviewError(error.message) } finally { setPreviewBusy(false) }
+  }
+
+  async function applyRecovery() {
+    if (!preview || previewExpired || runBusy) return
+    if (!window.confirm(`Attribuer jusqu’à ${number(preview.totalPoints)} points sur ${number(preview.operationCount)} opération(s) ? La récupération utilise l’aperçu affiché et ne peut pas être rejouée.`)) return
+    setRunBusy(true)
+    setPreviewError('')
+    setNotice('')
+    try {
+      const token = await tokenUser.getIdToken()
+      const result = await apiRequest('/admin/rewards/recovery/run', { token, method: 'POST', body: { previewId: preview.previewId } })
+      const data = result.data
+      setNotice(`Récupération ${String(RECOVERY_STATUS_LABELS[data.status] || data.status).toLowerCase()} : ${number(data.creditedPoints)} point(s) attribué(s), ${number(data.credited)} réussite(s), ${number(data.failed)} échec(s).`)
+      setPreview(null)
+      setHistoryPage(1)
+      setReloadKey((value) => value + 1)
+    } catch (error) {
+      setPreviewError(error.message)
+      if (/aperçu/i.test(error.message)) setPreview(null)
+    } finally { setRunBusy(false) }
+  }
+
+  async function openRun(runId, status = '') {
+    setDetailBusy(true)
+    setDetailError('')
+    setDetailStatus(status)
+    try {
+      const token = await tokenUser.getIdToken()
+      const result = await apiRequest(`/admin/rewards/recovery/runs/${encodeURIComponent(runId)}${queryString({ page: 1, limit: 10, status })}`, { token })
+      setDetail(result.data)
+    } catch (error) { setDetailError(error.message) } finally { setDetailBusy(false) }
+  }
+
+  async function loadDetailPage(page, status = detailStatus) {
+    if (!detail) return
+    setDetailBusy(true)
+    setDetailError('')
+    try {
+      const token = await tokenUser.getIdToken()
+      const result = await apiRequest(`/admin/rewards/recovery/runs/${encodeURIComponent(detail.runId)}${queryString({ page, limit: 10, status })}`, { token })
+      setDetail(result.data)
+      setDetailStatus(status)
+    } catch (error) { setDetailError(error.message) } finally { setDetailBusy(false) }
+  }
+
+  const totals = history.totals || { runs: 0, creditedPoints: 0, scanned: 0, failed: 0 }
+  const lastRun = history.lastRun
+
+  return <section className="panel recovery-panel">
+    <div className="table-toolbar"><div className="table-count"><strong>Récupération de points</strong> · opérations payées sans points</div><button className="secondary-button" onClick={() => setReloadKey((value) => value + 1)} disabled={loadingHistory || runBusy}><RefreshCw size={15} /> Actualiser</button></div>
+    {historyError && <ErrorBanner message={historyError} onRetry={() => setReloadKey((value) => value + 1)} />}
+    {notice && <div className="success-notice" role="status">{notice}</div>}
+    <form className="catalog-type-editor recovery-editor" onSubmit={loadPreview}>
+      <div className="catalog-editor-heading"><b>Aperçu obligatoire</b><span className="status-tag attention">Aucun point crédité</span></div>
+      <p className="rewards-rule-note">L’aperçu lit les commandes et rendez-vous payés sans points. Il ne modifie aucun solde. La récupération utilise ensuite l’identifiant généré par le serveur.</p>
+      <div className="catalog-type-fields rewards-rule-fields">
+        <div className="rewards-rule-field"><label htmlFor="recovery-days">Période rétroactive</label><div className="rewards-input-wrap"><input id="recovery-days" type="number" min="1" max="90" step="1" required value={sinceDays} onChange={changeParam(setSinceDays)} /><span aria-hidden="true">jours</span></div><p>De 1 à 90 jours.</p></div>
+        <div className="rewards-rule-field"><label htmlFor="recovery-limit">Limite d’opérations</label><div className="rewards-input-wrap"><input id="recovery-limit" type="number" min="1" max="200" step="1" required value={limit} onChange={changeParam(setLimit)} /><span aria-hidden="true">opérations</span></div><p>De 1 à 200 par exécution.</p></div>
+      </div>
+      <div className="catalog-editor-actions rewards-rule-actions"><span /><button className="primary-button" disabled={previewBusy || runBusy}><Eye size={15} /> {previewBusy ? 'Analyse…' : 'Lancer l’aperçu'}</button></div>
+    </form>
+    {previewError && <div className="form-error" role="alert"><AlertTriangle size={16} /><span>{previewError}</span></div>}
+    {!previewMode && <><div className="user-stats-grid recovery-metrics">
+      <div className="metric-card"><div className="metric-icon"><Clock3 size={18} /></div><small>RÉCUPÉRATIONS</small><b>{number(totals.runs)}</b></div>
+      <div className="metric-card"><div className="metric-icon good"><Gift size={18} /></div><small>POINTS RÉCUPÉRÉS</small><b>{number(totals.creditedPoints)}</b></div>
+      <div className="metric-card"><div className="metric-icon"><Search size={18} /></div><small>OPÉRATIONS EXAMINÉES</small><b>{number(totals.scanned)}</b></div>
+      <div className="metric-card"><div className="metric-icon"><AlertTriangle size={18} /></div><small>OPÉRATIONS ÉCHOUÉES</small><b>{number(totals.failed)}</b></div>
+    </div>
+    <div className="recovery-last"><span>Dernière exécution</span>{lastRun ? <><b>{shortDate(lastRun.startedAt, true)}</b><StatusTag value={lastRun.status} label={RECOVERY_STATUS_LABELS[lastRun.status] || lastRun.status} /></> : <span className="table-subtle">Aucune exécution</span>}</div>
+
+    {preview && <div className="recovery-preview">
+      <div className="recovery-preview-head">
+        <div><b>{number(preview.operationCount)} opération(s) · {number(preview.totalPoints)} point(s)</b><small>Aperçu {String(preview.previewId).slice(0, 12)}…</small></div>
+        <span className={previewExpired ? 'status-tag attention' : 'status-tag good'}>{previewExpired ? 'Aperçu expiré' : `Expire à ${shortDate(preview.expiresAt, true)}`}</span>
+      </div>
+      {preview.ruleEnabled === false && <p className="recovery-warning"><AlertTriangle size={15} /> La règle d’attribution est désactivée : aucune opération ne sera créditée.</p>}
+      {preview.hasMore && <p className="recovery-warning"><AlertTriangle size={15} /> La limite est atteinte. D’autres opérations peuvent rester à traiter après celle-ci.</p>}
+      {preview.operationCount ? <div className="table-scroll"><table><thead><tr><th>TYPE</th><th>IDENTIFIANT SOURCE</th><th>POINTS CALCULÉS</th><th>DATE</th></tr></thead><tbody>
+        {preview.candidates.map((candidate) => <tr key={`${candidate.kind}-${candidate.sourceId}`}><td><span className="type-label">{candidate.kind === 'order' ? 'Commande' : 'Rendez-vous'}</span></td><td><span className="table-subtle">{candidate.sourceId}</span></td><td>{number(candidate.points)}</td><td>{shortDate(candidate.createdAt, true)}</td></tr>)}
+      </tbody></table></div> : <div className="recovery-empty">Aucune opération récupérable sur cette période.</div>}
+      <div className="recovery-confirm">
+        <p>{previewExpired ? 'Cet aperçu a expiré. Lance un nouvel aperçu pour continuer.' : 'Cette action crédite les points affichés uniquement. Un nouvel aperçu est nécessaire pour une autre exécution.'}</p>
+        <button className="primary-button" onClick={applyRecovery} disabled={previewExpired || runBusy || !preview.operationCount}><Check size={15} /> {runBusy ? 'Récupération…' : 'Confirmer la récupération'}</button>
+      </div>
+    </div>}
+
+    <div className="table-toolbar recovery-history-head"><div className="table-count"><strong>{number(history.pagination.total)}</strong> exécution(s)</div></div>
+    <div className="table-scroll"><table><thead><tr><th>EXÉCUTION</th><th>ADMINISTRATEUR</th><th>DATE</th><th>PÉRIODE</th><th>OPÉRATIONS</th><th>POINTS</th><th>SUCCÈS</th><th>ÉCHECS</th><th>ÉTAT</th><th /></tr></thead><tbody>
+      {(history.runs || []).map((run) => <tr key={run.runId}><td><span className="type-label" title={run.runId}>{String(run.runId).slice(0, 8)}…</span></td><td><span className="table-subtle">{String(run.actorId || '').slice(0, 8)}…</span></td><td>{shortDate(run.startedAt, true)}</td><td>{number(run.sinceDays)} j · {number(run.limit)} max</td><td>{number(run.summary?.credited)}/{number(run.summary?.recoverable)}</td><td>{number(run.summary?.creditedPoints)}</td><td>{number(run.summary?.credited)}</td><td>{number(run.summary?.failed)}</td><td><StatusTag value={run.status} label={RECOVERY_STATUS_LABELS[run.status] || run.status} /></td><td><button className="secondary-button" onClick={() => openRun(run.runId)} disabled={detailBusy}>Détails</button></td></tr>)}
+      {loadingHistory && <tr><td colSpan="10"><LoadingLine /></td></tr>}
+      {!loadingHistory && !historyError && !(history.runs || []).length && <tr><td colSpan="10"><EmptyState title="Aucune récupération" text="Lance un aperçu pour préparer la première récupération." /></td></tr>}
+    </tbody></table></div>
+    {(history.pagination.pages || 1) > 1 && <div className="recovery-pager"><button className="secondary-button" onClick={() => setHistoryPage((page) => Math.max(1, page - 1))} disabled={historyPage <= 1 || loadingHistory}><ChevronLeft size={15} /> Précédent</button><span>Page {historyPage} sur {history.pagination.pages}</span><button className="secondary-button" onClick={() => setHistoryPage((page) => Math.min(history.pagination.pages, page + 1))} disabled={historyPage >= history.pagination.pages || loadingHistory}>Suivant <ChevronRight size={15} /></button></div>}
+
+    {detailError && <ErrorBanner message={detailError} onRetry={() => openRun(detail?.runId || '')} />}
+    {detail && <div className="recovery-detail">
+      <div className="recovery-preview-head"><div><b>Exécution {String(detail.runId).slice(0, 8)}…</b><small>{shortDate(detail.startedAt, true)} · {number(detail.sinceDays)} jours · statut {RECOVERY_STATUS_LABELS[detail.status] || detail.status}</small></div><button className="icon-button" aria-label="Fermer" title="Fermer" onClick={() => setDetail(null)}><X size={15} /></button></div>
+      <div className="recovery-summary"><span>Examinées <b>{number(detail.summary?.scanned)}</b></span><span>Récupérables <b>{number(detail.summary?.recoverable)}</b></span><span>Attribuées <b>{number(detail.summary?.credited)}</b></span><span>Déjà attribuées <b>{number(detail.summary?.alreadyRewarded)}</b></span><span>Ignorées <b>{number(detail.summary?.skipped)}</b></span><span>Échouées <b>{number(detail.summary?.failed)}</b></span><span>Points <b>{number(detail.summary?.creditedPoints)}</b></span></div>
+      {detail.summary?.errors && Object.keys(detail.summary.errors).length > 0 && <p className="recovery-warning"><AlertTriangle size={15} /> {Object.entries(detail.summary.errors).map(([code, count]) => `${RECOVERY_ERROR_LABELS[code] || 'Erreur'} : ${number(count)}`).join(' · ')}</p>}
+      <div className="module-filters"><FilterDropdown label="Filtrer par statut" value={detailStatus} options={RECOVERY_ITEM_FILTERS} onChange={(value) => loadDetailPage(1, value)} /></div>
+      <div className="table-scroll"><table><thead><tr><th>TYPE</th><th>SOURCE</th><th>CALCULÉS</th><th>ATTRIBUÉS</th><th>STATUT</th><th>CAUSE</th><th>DATE</th><th>CLÉ D’IDEMPOTENCE</th></tr></thead><tbody>
+        {(detail.items || []).map((item) => <tr key={`${item.idempotencyKey}-${item.at}`}><td><span className="type-label">{item.kind === 'order' ? 'Commande' : 'Rendez-vous'}</span></td><td><span className="table-subtle">{item.sourceId}</span></td><td>{number(item.pointsCalculated)}</td><td>{number(item.pointsCredited)}</td><td><StatusTag value={item.status === 'credited' ? 'active' : item.status === 'already_rewarded' ? 'pending' : 'neutral'} label={RECOVERY_ITEM_LABELS[item.status] || item.status} /></td><td>{item.errorCode ? (RECOVERY_ERROR_LABELS[item.errorCode] || item.errorCode) : '—'}</td><td>{shortDate(item.at, true)}</td><td><span className="table-subtle">{item.idempotencyKey}</span></td></tr>)}
+        {detailBusy && <tr><td colSpan="8"><LoadingLine /></td></tr>}
+        {!detailBusy && !(detail.items || []).length && <tr><td colSpan="8"><span className="table-subtle">Aucune opération pour ce filtre.</span></td></tr>}
+      </tbody></table></div>
+      {(detail.pagination?.pages || 1) > 1 && <div className="recovery-pager"><button className="secondary-button" onClick={() => loadDetailPage(detail.pagination.page - 1)} disabled={detail.pagination.page <= 1 || detailBusy}><ChevronLeft size={15} /> Précédent</button><span>Page {detail.pagination.page} sur {detail.pagination.pages} · {number(detail.pagination.total)} opération(s)</span><button className="secondary-button" onClick={() => loadDetailPage(detail.pagination.page + 1)} disabled={detail.pagination.page >= detail.pagination.pages || detailBusy}>Suivant <ChevronRight size={15} /></button></div>}
+    </div>}
+    </>}
+  </section>
 }
 
 function BannersPage({ tokenUser }) {
@@ -573,7 +1128,7 @@ function BannersPage({ tokenUser }) {
         <label>Lien du détail<input type="url" maxLength={500} value={draft.ctaUrl} onChange={(event) => setDraft({ ...draft, ctaUrl: event.target.value })} /></label>
         <label>Image ou vidéo<input type="file" accept="image/*,video/*" disabled={busy} onChange={uploadMedia} /></label>
         <label>URL du média<input value={draft.mediaUrl} onChange={(event) => setDraft({ ...draft, mediaUrl: event.target.value })} /></label>
-        <label>Type de média<select value={draft.mediaType} onChange={(event) => setDraft({ ...draft, mediaType: event.target.value })}><option value="none">Aucun</option><option value="image">Image</option><option value="video">Vidéo</option></select></label>
+        <label>Type de média<FilterDropdown label="Type de média" value={draft.mediaType} options={[{ value: 'none', label: 'Aucun' }, { value: 'image', label: 'Image' }, { value: 'video', label: 'Vidéo' }]} onChange={(value) => setDraft({ ...draft, mediaType: value })} /></label>
         <div className="banner-admin-colors"><label>Fond<input type="color" value={/^#[0-9a-f]{6}$/i.test(draft.bg[0]) ? draft.bg[0] : '#2d1b69'} onChange={(event) => setDraft({ ...draft, bg: [event.target.value, draft.bg[1]] })} /></label><label>Accent<input type="color" value={/^#[0-9a-f]{6}$/i.test(draft.bg[1]) ? draft.bg[1] : '#7b2fbe'} onChange={(event) => setDraft({ ...draft, bg: [draft.bg[0], event.target.value] })} /></label></div>
         <label className="banner-admin-description">Description<textarea maxLength={3000} rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
       </div>
@@ -730,9 +1285,14 @@ function CatalogPage({ tokenUser }) {
   </>
 }
 
+const SUPPORT_STATUS_LABELS = { new: 'Nouveau', open: 'Ouvert', awaiting_support: 'À traiter', awaiting_requester: 'En attente utilisateur', resolved: 'Résolu', closed: 'Clôturé' }
+const SUPPORT_CATEGORY_LABELS = { account: 'Compte', order: 'Commande', payment: 'Paiement', refund: 'Remboursement', store: 'Boutique', products: 'Produits', services: 'Services', business_profile: 'Profil entreprise', technical: 'Technique', general: 'Général' }
+const SUPPORT_REQUESTER_LABELS = { client: 'Client', professional: 'Professionnel' }
+
 function SupportPage({ tokenUser, initialTicketId = '' }) {
   const [tickets, setTickets] = useState([])
   const [selectedId, setSelectedId] = useState(initialTicketId)
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(Boolean(initialTicketId))
   const [status, setStatus] = useState('')
   const [requesterType, setRequesterType] = useState('')
   const [category, setCategory] = useState('')
@@ -916,19 +1476,20 @@ function SupportPage({ tokenUser, initialTicketId = '' }) {
 
   async function downloadAttachment(message, attachment) {
     if (!selectedTicket || previewMode) return
-    const downloadWindow = window.open('', '_blank')
-    if (!downloadWindow) {
-      setError('Autorise les fenêtres contextuelles pour télécharger cette pièce jointe.')
-      return
-    }
-    downloadWindow.opener = null
     setError('')
     try {
       const token = await tokenFor(tokenUser)
-      const result = await apiRequest(`/admin/support/tickets/${selectedTicket._id}/messages/${message._id}/attachments/${attachment._id}/download`, { token })
-      downloadWindow.location.replace(result.url)
+      const path = `/admin/support/tickets/${selectedTicket._id}/messages/${message._id}/attachments/${attachment._id}/download`
+      const result = await downloadApiFile(path, { token })
+      const objectUrl = URL.createObjectURL(result.blob)
+      const link = document.createElement('a')
+      link.href = objectUrl
+      link.download = attachment.name || 'piece-jointe'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000)
     } catch (downloadError) {
-      downloadWindow.close()
       setError(downloadError.message)
     }
   }
@@ -948,11 +1509,18 @@ function SupportPage({ tokenUser, initialTicketId = '' }) {
     {error && !previewMode && <ErrorBanner message={error} onRetry={reload} />}
     {notice && <div className="success-notice" role="status">{notice}</div>}
     {pendingAttachmentUpload && <div className="support-upload-retry" role="status"><span>{pendingAttachmentUpload.files.length} pièce(s) jointe(s) restent à envoyer pour « {pendingAttachmentUpload.ticketSubject} ».</span><button type="button" className="secondary-button" onClick={retryPendingAttachments} disabled={busy}><RefreshCw size={14} /> Réessayer l’envoi</button></div>}
-    <section className="panel support-workspace">
+    <section className={`panel support-workspace ${mobileDetailOpen ? 'mobile-detail-open' : 'mobile-list-open'}`}>
       <aside className="support-list-panel">
-        <div className="support-toolbar"><select aria-label="Filter tickets by status" value={status} onChange={(event) => updateTicketFilter(setStatus, event.target.value)}><option value="">All statuses</option><option value="new">New</option><option value="open">Open</option><option value="awaiting_support">Awaiting support</option><option value="awaiting_requester">Awaiting requester</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select><select aria-label="Filter by category" value={category} onChange={(event) => updateTicketFilter(setCategory, event.target.value)}><option value="">All categories</option><option value="account">Account</option><option value="order">Order</option><option value="payment">Payment</option><option value="refund">Refund</option><option value="store">Store</option><option value="products">Products</option><option value="services">Services</option><option value="business_profile">Business profile</option><option value="technical">Technical</option><option value="general">General</option></select><select aria-label="Filter by priority" value={priority} onChange={(event) => updateTicketFilter(setPriority, event.target.value)}><option value="">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select><select aria-label="Filter by requester" value={requesterType} onChange={(event) => updateTicketFilter(setRequesterType, event.target.value)}><option value="">Everyone</option><option value="client">Customers</option><option value="professional">Businesses</option></select><select aria-label="Filter by assignment" value={assignedTo} onChange={(event) => updateTicketFilter(setAssignedTo, event.target.value)}><option value="">All assignees</option><option value="unassigned">Unassigned</option>{agents.map((agent) => <option key={agent._id} value={agent._id}>{agent.name || agent.email}</option>)}</select><form className="support-search" onSubmit={submitTicketSearch}><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search subject or reference" aria-label="Search support tickets" /><button type="submit" aria-label="Search tickets"><ArrowUpRight size={13} /></button></form></div>
+        <div className="support-toolbar">
+          <FilterDropdown label="Filter tickets by status" value={status} options={[{ value: '', label: 'All statuses' }, { value: 'new', label: 'New' }, { value: 'open', label: 'Open' }, { value: 'awaiting_support', label: 'Awaiting support' }, { value: 'awaiting_requester', label: 'Awaiting requester' }, { value: 'resolved', label: 'Resolved' }, { value: 'closed', label: 'Closed' }]} onChange={(value) => updateTicketFilter(setStatus, value)} />
+          <FilterDropdown label="Filter by category" value={category} options={[{ value: '', label: 'All categories' }, { value: 'account', label: 'Account' }, { value: 'order', label: 'Order' }, { value: 'payment', label: 'Payment' }, { value: 'refund', label: 'Refund' }, { value: 'store', label: 'Store' }, { value: 'products', label: 'Products' }, { value: 'services', label: 'Services' }, { value: 'business_profile', label: 'Business profile' }, { value: 'technical', label: 'Technical' }, { value: 'general', label: 'General' }]} onChange={(value) => updateTicketFilter(setCategory, value)} />
+          <FilterDropdown label="Filter by priority" value={priority} options={[{ value: '', label: 'All priorities' }, { value: 'urgent', label: 'Urgent' }, { value: 'high', label: 'High' }, { value: 'normal', label: 'Normal' }, { value: 'low', label: 'Low' }]} onChange={(value) => updateTicketFilter(setPriority, value)} />
+          <FilterDropdown label="Filter by requester" value={requesterType} options={[{ value: '', label: 'Everyone' }, { value: 'client', label: 'Customers' }, { value: 'professional', label: 'Businesses' }]} onChange={(value) => updateTicketFilter(setRequesterType, value)} />
+          <FilterDropdown label="Filter by assignment" value={assignedTo} options={[{ value: '', label: 'All assignees' }, { value: 'unassigned', label: 'Unassigned' }, ...agents.map((agent) => ({ value: agent._id, label: agent.name || agent.email }))]} onChange={(value) => updateTicketFilter(setAssignedTo, value)} />
+          <form className="support-search" onSubmit={submitTicketSearch}><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search subject or reference" aria-label="Search support tickets" /><button type="submit" aria-label="Search tickets"><ArrowUpRight size={13} /></button></form>
+        </div>
         <div className="support-ticket-list">
-          {tickets.map((ticket) => <button type="button" className={`support-ticket-item ${selectedTicket?._id === ticket._id ? 'selected' : ''}`} key={ticket._id} onClick={() => { setSelectedId(ticket._id); setNotice(''); setError(''); setReply('') }}><div className="support-ticket-top"><StatusTag value={ticket.status} /><span className={`support-priority ${ticket.priority}`}>{humanize(ticket.priority)}</span><time>{relativeTime(ticket.lastActivityAt || ticket.updatedAt)}</time></div><b>{ticket.subject}</b><small>{ticket.requesterId?.name || ticket.requesterId?.email || 'Utilisateur'} · {ticket.companyId?.name || humanize(ticket.requesterType)}</small></button>)}
+          {tickets.map((ticket) => <button type="button" className={`support-ticket-item ${selectedTicket?._id === ticket._id ? 'selected' : ''}`} key={ticket._id} onClick={() => { setSelectedId(ticket._id); setMobileDetailOpen(true); setNotice(''); setError(''); setReply('') }}><div className="support-ticket-top"><StatusTag value={ticket.status} label={SUPPORT_STATUS_LABELS[ticket.status]} /><span className={`support-priority ${ticket.priority}`}>{humanize(ticket.priority)}</span><time>{relativeTime(ticket.lastActivityAt || ticket.updatedAt)}</time></div><b>{ticket.subject}</b><small>{ticket.requesterId?.name || ticket.requesterId?.email || 'Utilisateur'} · {ticket.companyId?.name || humanize(ticket.requesterType)}</small></button>)}
           {loading && <LoadingLine />}
           {!loading && !error && !tickets.length && <EmptyState title={previewMode ? 'Preview without data' : 'No support tickets'} text={previewMode ? 'Connect the admin API to load the support queue.' : 'Tickets matching these filters will appear here.'} />}
         </div>
@@ -960,8 +1528,9 @@ function SupportPage({ tokenUser, initialTicketId = '' }) {
       </aside>
       <div className="support-detail-panel">
         {selectedTicket ? <>
-          <div className="support-detail-heading"><div><span className="eyebrow">{humanize(selectedTicket.category)} · {humanize(selectedTicket.requesterType)}</span><h2>{selectedTicket.subject}</h2><p>{selectedTicket.requesterId?.name || selectedTicket.requesterId?.email || 'Utilisateur'}{selectedTicket.companyId?.name ? ` · ${selectedTicket.companyId.name}` : ''}</p></div><StatusTag value={selectedTicket.status} /></div>
-          <div className="support-ticket-controls"><label>Statut<select value={selectedTicket.status} disabled={busy} onChange={(event) => { const nextStatus = event.target.value; if (nextStatus === 'closed' && !window.confirm('Clôturer cette demande résolue ?')) return; updateTicket({ status: nextStatus }, 'Statut mis à jour et journalisé.') }}>{[['new', 'Nouveau'], ['open', 'Ouvert'], ['awaiting_support', 'À traiter'], ['awaiting_requester', 'En attente utilisateur'], ['resolved', 'Résolu'], ['closed', 'Clôturé']].map(([value, label]) => <option key={value} value={value} disabled={!canTransitionTo(value)}>{label}</option>)}</select></label><label>Priorité<select value={selectedTicket.priority} disabled={busy} onChange={(event) => updateTicket({ priority: event.target.value }, 'Priorité mise à jour.')}>{[['low', 'Basse'], ['normal', 'Normale'], ['high', 'Haute'], ['urgent', 'Urgente']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button type="button" className="secondary-button" disabled={busy} onClick={() => updateTicket({ assignToMe: true }, 'Ticket assigné à votre compte.')}>Me l’assigner</button></div>
+          <button type="button" className="mobile-detail-back support-detail-back" onClick={() => setMobileDetailOpen(false)}><ChevronLeft size={16} /> Liste des tickets</button>
+          <div className="support-detail-heading"><div className="support-detail-heading-copy"><span className="eyebrow">{SUPPORT_CATEGORY_LABELS[selectedTicket.category] || humanize(selectedTicket.category)} · {SUPPORT_REQUESTER_LABELS[selectedTicket.requesterType] || humanize(selectedTicket.requesterType)}</span><h2>{selectedTicket.subject}</h2><p>{selectedTicket.requesterId?.name || selectedTicket.requesterId?.email || 'Utilisateur'}{selectedTicket.companyId?.name ? ` · ${selectedTicket.companyId.name}` : ''}</p></div><StatusTag value={selectedTicket.status} label={SUPPORT_STATUS_LABELS[selectedTicket.status]} /></div>
+          <div className="support-ticket-controls"><label>Statut<FilterDropdown label="Statut" value={selectedTicket.status} disabled={busy} options={[[ 'new', 'Nouveau' ], [ 'open', 'Ouvert' ], [ 'awaiting_support', 'À traiter' ], [ 'awaiting_requester', 'En attente utilisateur' ], [ 'resolved', 'Résolu' ], [ 'closed', 'Clôturé' ]].map(([value, optionLabel]) => ({ value, label: optionLabel, disabled: !canTransitionTo(value) }))} onChange={(nextStatus) => { if (nextStatus === 'closed' && !window.confirm('Clôturer cette demande résolue ?')) return; updateTicket({ status: nextStatus }, 'Statut mis à jour et journalisé.') }} /></label><label>Priorité<FilterDropdown label="Priorité" value={selectedTicket.priority} disabled={busy} options={[[ 'low', 'Basse' ], [ 'normal', 'Normale' ], [ 'high', 'Haute' ], [ 'urgent', 'Urgente' ]].map(([value, optionLabel]) => ({ value, label: optionLabel }))} onChange={(value) => updateTicket({ priority: value }, 'Priorité mise à jour.')} /></label><button type="button" className="secondary-button" disabled={busy} onClick={() => updateTicket({ assignToMe: true }, 'Ticket assigné à votre compte.')}>Me l’assigner</button></div>
           <div className="support-conversation">{(selectedTicket.messages || []).map((message) => <article className={`support-message ${message.authorType === 'support' ? 'from-support' : ''}`} key={message._id}><div><b>{message.authorType === 'support' ? 'GoOn Support' : message.authorType === 'professional' ? 'Business' : 'Customer'}</b><time>{shortDate(message.createdAt, true)}</time></div><p>{message.body}</p>{message.attachments?.length > 0 && <div className="support-attachments">{message.attachments.map((file) => <button type="button" className="support-attachment" key={file._id} onClick={() => downloadAttachment(message, file)}><FileText size={13} /><span>{file.name}</span><ArrowUpRight size={12} /></button>)}</div>}</article>)}{!selectedTicket.messages?.length && <EmptyState title="No messages yet" text="The conversation will appear here." />}</div>
                   {selectedTicket.status === 'closed' ? <div className="support-readonly"><LockKeyhole size={14} /> Cette demande est clôturée. Rouvrez-la pour poursuivre l’échange.</div> : <form className="support-reply-form" onSubmit={sendReply}><label htmlFor="support-reply">Réponse au demandeur</label><textarea id="support-reply" value={reply} onChange={(event) => setReply(event.target.value)} minLength="1" maxLength="5000" rows="3" placeholder="Rédige une réponse claire et utile…" required /><div className="support-reply-attachments"><label className={`support-file-picker ${busy ? 'disabled' : ''}`} htmlFor="support-reply-files"><Paperclip size={14} /> Joindre des fichiers<input id="support-reply-files" type="file" accept=".pdf,.txt,image/avif,image/gif,image/jpeg,image/png,image/webp" multiple disabled={busy} onChange={(event) => { selectReplyAttachments(event.target.files); event.target.value = '' }} /></label><span>{replyAttachments.length}/5 fichiers · 10 Mo max chacun</span></div>{replyAttachments.length > 0 && <div className="support-selected-files">{replyAttachments.map((file, index) => <span className="support-selected-file" key={`${file.name}-${file.size}-${index}`}><FileText size={12} /><span className="support-selected-file-name">{file.name}</span><button type="button" aria-label={`Retirer ${file.name}`} onClick={() => setReplyAttachments((current) => current.filter((_, fileIndex) => fileIndex !== index))} disabled={busy}><X size={12} /></button></span>)}</div>}<div><span>{reply.length}/5000</span><button className="primary-button" disabled={busy || Boolean(pendingAttachmentUpload) || !reply.trim()}><Send size={14} />{busy ? 'Envoi…' : 'Envoyer la réponse'}</button></div></form>}
         </> : <div className="ticket-empty"><Headset size={28} /><h2>{previewMode ? 'Support preview' : 'Select a ticket'}</h2><p>{previewMode ? 'Connect the admin API to view support requests.' : 'Ticket details and conversation history will appear here.'}</p></div>}
@@ -1293,7 +1862,16 @@ function BusinessesPage({ tokenUser, initialCompanyId = '' }) {
   const openDayCount = BUSINESS_WEEK_DAYS.filter((day) => hoursDraft[day.key]?.open && hoursDraft[day.key]?.close).length
   return <>
     <PageHeading eyebrow="PARTNER NETWORK" title="Businesses" description="Search and manage businesses registered on the platform." action={<button className="secondary-button" onClick={() => { if (!hasUnsavedChanges || window.confirm('Abandonner les modifications non enregistrées ?')) reload() }} disabled={loading}><RefreshCw className={loading ? 'refresh-icon is-refreshing' : 'refresh-icon'} size={15} /> Actualiser</button>} />
-    <section className="panel table-panel"><div className="table-toolbar business-table-toolbar"><div className="table-count"><strong>{loading ? '—' : number(pagination.total)}</strong> businesses</div><div className="business-list-filters"><select value={listBusinessTypeId} onChange={(event) => { setListBusinessTypeId(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} aria-label="Filter by business type"><option value="">All business types</option>{businessTypes.map((type) => <option key={type.key} value={type.key}>{type.labels?.fr || type.labels?.en || type.key}</option>)}</select><select value={setupFilter} onChange={(event) => { setSetupFilter(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} aria-label="Filter by setup status"><option value="">All setup statuses</option><option value="draft">Draft</option><option value="ready">Ready</option><option value="archived">Archived</option></select><select value={verificationFilter} onChange={(event) => { setVerificationFilter(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} aria-label="Filter by verification"><option value="">All verification</option><option value="verified">Verified</option><option value="unverified">Needs review</option></select><form className="search-form" onSubmit={submitSearch}><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search businesses" /><button aria-label="Search"><ArrowUpRight size={15} /></button></form></div></div>
+    <section className="panel table-panel business-admin-panel">
+      <div className="table-toolbar business-table-toolbar">
+        <div className="table-count"><strong>{loading ? '—' : number(pagination.total)}</strong> businesses</div>
+        <div className="business-list-filters">
+          <FilterDropdown label="Filter by business type" value={listBusinessTypeId} options={[{ value: '', label: 'All business types' }, ...businessTypes.map((type) => ({ value: type.key, label: type.labels?.fr || type.labels?.en || type.key }))]} onChange={(value) => { setListBusinessTypeId(value); setPagination((current) => ({ ...current, page: 1 })) }} />
+          <FilterDropdown label="Filter by setup status" value={setupFilter} options={[{ value: '', label: 'All setup statuses' }, { value: 'draft', label: 'Draft' }, { value: 'ready', label: 'Ready' }, { value: 'archived', label: 'Archived' }]} onChange={(value) => { setSetupFilter(value); setPagination((current) => ({ ...current, page: 1 })) }} />
+          <FilterDropdown label="Filter by verification" value={verificationFilter} options={[{ value: '', label: 'All verification' }, { value: 'verified', label: 'Verified' }, { value: 'unverified', label: 'Needs review' }]} onChange={(value) => { setVerificationFilter(value); setPagination((current) => ({ ...current, page: 1 })) }} />
+          <form className="search-form" onSubmit={submitSearch}><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search businesses" /><button aria-label="Search"><ArrowUpRight size={15} /></button></form>
+        </div>
+      </div>
       {error && <ErrorBanner message={error} onRetry={reload} />}
       {notice && <div className="success-notice business-notice" role="status">{notice}</div>}
       <div className="table-scroll"><table><thead><tr><th>BUSINESS</th><th>ACTIVITY</th><th>SETUP</th><th>VERIFICATION</th><th>CREATED</th></tr></thead><tbody>
@@ -1309,10 +1887,7 @@ function BusinessesPage({ tokenUser, initialCompanyId = '' }) {
           {assistanceSession ? <div className={`assistance-banner ${sessionActive ? 'active' : 'expired'}`} role="status"><div><b>{sessionActive ? `Assistance active · ${remainingSessionLabel} restantes` : 'Assistance expirée'}</b><span>{sessionActive ? `Expiration ${shortDate(assistanceSession.expiresAt, true)}` : 'Terminez cette session avant d’en démarrer une autre.'}</span></div><button type="button" className="secondary-button" disabled={sessionBusy || saving} onClick={endAssistance}>Terminer</button></div> : <><div className="business-readonly-note"><LockKeyhole size={14} /><span>Lecture seule. Démarrez une session d’assistance pour modifier cette boutique.</span></div><form className="assistance-start" onSubmit={startAssistance}><label>Motif d’intervention<input value={businessReason} onChange={(event) => setBusinessReason(event.target.value)} minLength="8" maxLength="500" required placeholder="Décris la demande ou le problème traité" /></label><button className="secondary-button" disabled={sessionBusy || businessReason.trim().length < 8}>{sessionBusy ? 'Démarrage…' : 'Démarrer l’assistance'}</button></form></>}
           <div className="business-verification-control"><div><StatusTag value={isVerified ? 'verified' : 'pending'} /><span>{isVerified ? 'Boutique vérifiée par GoOn.' : 'Vérifie la boutique avant de lui attribuer le statut vérifié. Cette action ne la publie pas.'}</span></div><button type="button" className={isVerified ? 'danger-button' : 'secondary-button'} disabled={!sessionActive || saving || isArchived} onClick={async () => { const next = !isVerified; if (!window.confirm(`${next ? 'Marquer' : 'Retirer la vérification de'} « ${selectedCompany.name} » ${next ? 'comme vérifiée' : ''} ?`)) return; setSaving(true); setError(''); setNotice(''); try { const token = await tokenFor(tokenUser); const result = await apiRequest(`/admin/businesses/${selectedCompany._id}/verification`, { token, method: 'PATCH', assistanceSessionId: assistanceSession.id, body: { isVerified: next } }); setSelectedCompany((current) => ({ ...current, ...result.data })); setNotice(result.unchanged ? 'La boutique possède déjà ce statut.' : next ? 'Boutique vérifiée et action journalisée.' : 'Vérification retirée et action journalisée.'); reload() } catch (verificationError) { setError(verificationError.message) } finally { setSaving(false) } }}>{saving ? 'Enregistrement…' : isVerified ? 'Retirer la vérification' : 'Marquer comme vérifiée'}</button></div>
           <form className="business-category-transfer" onSubmit={transferCategory}>
-            <label>Catégorie d’activité<select value={categoryKey} onChange={(event) => setCategoryKey(event.target.value)} disabled={!sessionActive || saving || isArchived || !businessTypes.length} aria-label="Catégorie d’activité">
-              {!businessTypes.some((item) => item.key === categoryKey) && <option value={categoryKey}>{categoryKey || 'Choisir une catégorie'}</option>}
-              {businessTypes.map((item) => <option key={item.key} value={item.key}>{item.labels?.fr || item.labels?.en || item.key}</option>)}
-            </select></label>
+            <label>Catégorie d’activité<FilterDropdown className="business-category-select" label="Catégorie d’activité" value={categoryKey} disabled={!sessionActive || saving || isArchived || !businessTypes.length} options={[...(!businessTypes.some((item) => item.key === categoryKey) ? [{ value: categoryKey, label: categoryKey || 'Choisir une catégorie' }] : []), ...businessTypes.map((item) => ({ value: item.key, label: item.labels?.fr || item.labels?.en || item.key }))]} onChange={setCategoryKey} /></label>
             <button type="submit" className="secondary-button" disabled={!sessionActive || saving || hasUnsavedChanges || isArchived || !categoryKey || categoryKey === (selectedCompany.businessTypeId || selectedCompany.categoryId)}>{saving ? 'Enregistrement…' : 'Transférer la catégorie'}</button>
           </form>
           <form className="business-admin-form" onSubmit={saveBusiness}>
@@ -1329,7 +1904,7 @@ function BusinessesPage({ tokenUser, initialCompanyId = '' }) {
                   const dayOpen = Boolean(hours.open && hours.close)
                   return <div className={`business-hours-day ${dayOpen ? 'open' : ''}`} key={day.key}>
                     <label className="business-hours-day-toggle"><input type="checkbox" checked={dayOpen} onChange={(event) => updateHoursDraft({ ...hoursDraft, [day.key]: event.target.checked ? { open: '09:00', close: '17:00' } : { open: '', close: '' } })} /><b>{day.label}</b></label>
-                    {dayOpen ? <div className="business-day-times"><select aria-label={`Ouverture ${day.label}`} value={hours.open} onChange={(event) => updateHoursDraft({ ...hoursDraft, [day.key]: { ...hours, open: event.target.value } })}>{BUSINESS_TIME_OPTIONS.map((time) => <option key={time} value={time}>{time}</option>)}</select><span>à</span><select aria-label={`Fermeture ${day.label}`} value={hours.close} onChange={(event) => updateHoursDraft({ ...hoursDraft, [day.key]: { ...hours, close: event.target.value } })}>{BUSINESS_TIME_OPTIONS.map((time) => <option key={time} value={time}>{time}</option>)}</select></div> : <span className="business-hours-closed">Fermé</span>}
+                    {dayOpen ? <div className="business-day-times"><FilterDropdown className="business-time-select" label={`Ouverture ${day.label}`} value={hours.open} disabled={!sessionActive || saving || isArchived} options={BUSINESS_TIME_OPTIONS.map((time) => ({ value: time, label: time }))} onChange={(value) => updateHoursDraft({ ...hoursDraft, [day.key]: { ...hours, open: value } })} /><span>à</span><FilterDropdown className="business-time-select" label={`Fermeture ${day.label}`} value={hours.close} disabled={!sessionActive || saving || isArchived} options={BUSINESS_TIME_OPTIONS.map((time) => ({ value: time, label: time }))} onChange={(value) => updateHoursDraft({ ...hoursDraft, [day.key]: { ...hours, close: value } })} /></div> : <span className="business-hours-closed">Fermé</span>}
                   </div>
                 })}</div>
                 <div className={`business-hours-help ${invalidHoursRange ? 'invalid' : ''}`}>{invalidHoursRange ? `Corrige les horaires de ${invalidHoursDays.map((day) => day.label).join(', ')}.` : openDayCount ? `${openDayCount} jour${openDayCount > 1 ? 's' : ''} ouvert${openDayCount > 1 ? 's' : ''} · fermé par défaut les autres jours.` : 'Sélectionne les jours d’ouverture.'}</div>
@@ -1727,9 +2302,13 @@ function BusinessPhonePreview({ company, businessTypes }) {
   </aside>
 }
 
+const ORDER_STATUS_LABELS = { draft: 'Brouillon', confirmed: 'Confirmée', ready: 'Prête', fulfilled: 'Servie', cancelled: 'Annulée' }
+const ORDER_CHANNEL_LABELS = { pro: 'Espace Pro', restaurant_app: 'Restaurant', retail_app: 'Boutique en ligne' }
+
 function OrdersPage({ tokenUser }) {
   const [orders, setOrders] = useState([])
   const [selectedId, setSelectedId] = useState('')
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
   const [status, setStatus] = useState('all')
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
@@ -1850,10 +2429,11 @@ function OrdersPage({ tokenUser }) {
   function chooseOrder(order) {
     if (busy) return
     if (session && String(session.companyId) !== String(order.companyId?._id || order.companyId)) {
-      endSession().then((ended) => { if (ended) { setSelectedId(order._id); setNotice(''); setError('') } })
+      endSession().then((ended) => { if (ended) { setSelectedId(order._id); setMobileDetailOpen(true); setNotice(''); setError('') } })
       return
     }
     setSelectedId(order._id)
+    setMobileDetailOpen(true)
     setNotice('')
     setError('')
   }
@@ -1862,18 +2442,19 @@ function OrdersPage({ tokenUser }) {
     <PageHeading eyebrow="ORDER OPERATIONS" title="Orders" description="Review orders and apply store workflow transitions." action={<button className="secondary-button" onClick={reload} disabled={loading}><RefreshCw className={loading ? 'refresh-icon is-refreshing' : 'refresh-icon'} size={15} /> Actualiser</button>} />
     {error && <ErrorBanner message={error} onRetry={reload} />}
     {notice && <div className="success-notice" role="status">{notice}</div>}
-    <section className="panel orders-workspace">
+    <section className={`panel orders-workspace ${mobileDetailOpen ? 'mobile-detail-open' : 'mobile-list-open'}`}>
       <aside className="orders-list-panel">
         <div className="user-list-heading"><b>Commandes</b><small>{orders.length} affichées</small></div>
         <label className="user-search"><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="N° commande, client ou e-mail" aria-label="Rechercher une commande" /></label>
-        <div className="queue-filter"><select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Filtrer les commandes"><option value="all">Tous les statuts</option><option value="draft">Brouillon</option><option value="confirmed">Confirmée</option><option value="ready">Prête</option><option value="fulfilled">Servie</option><option value="cancelled">Annulée</option></select></div>
+        <div className="queue-filter"><FilterDropdown className="order-status-filter" label="Filtrer les commandes" value={status} options={[{ value: 'all', label: 'Tous les statuts' }, { value: 'draft', label: 'Brouillon' }, { value: 'confirmed', label: 'Confirmée' }, { value: 'ready', label: 'Prête' }, { value: 'fulfilled', label: 'Servie' }, { value: 'cancelled', label: 'Annulée' }]} onChange={setStatus} /></div>
         <div className="orders-list">{orders.map((order) => <button type="button" className={`orders-list-item ${selectedId === order._id ? 'selected' : ''}`} key={order._id} onClick={() => chooseOrder(order)}>
-          <div><b>{order.orderNumber}</b><time>{relativeTime(order.createdAt)}</time></div><strong>{order.companyId?.name || 'Boutique'}</strong><small>{order.customer?.name || order.customerId?.name || 'Client'} · {money(order.totalMinor, order.currency)}</small><StatusTag value={order.status} />
+          <div><b>{order.orderNumber}</b><time>{relativeTime(order.createdAt)}</time></div><strong>{order.companyId?.name || 'Boutique'}</strong><small>{order.customer?.name || order.customerId?.name || 'Client'} · {money(order.totalMinor, order.currency)}</small><StatusTag value={order.status} label={ORDER_STATUS_LABELS[order.status]} />
         </button>)}{loading && <LoadingLine />}{!loading && !orders.length && <EmptyState title="Aucune commande" text="Aucune commande ne correspond à ces filtres." />}</div>
       </aside>
       <div className="order-detail-panel">
+        <button type="button" className="mobile-detail-back" onClick={() => setMobileDetailOpen(false)}><ChevronLeft size={16} /> Liste des commandes</button>
         {selectedOrder ? <>
-          <div className="order-detail-heading"><div><span className="eyebrow">{selectedOrder.channel || 'ORDER'} · {String(selectedOrder._id).slice(-8).toUpperCase()}</span><h2>{selectedOrder.orderNumber}</h2><p>{selectedOrder.companyId?.name || 'Boutique'} · {selectedOrder.customer?.name || selectedOrder.customerId?.name || 'Client'}</p></div><StatusTag value={selectedOrder.status} /></div>
+          <div className="order-detail-heading"><div><span className="eyebrow">{ORDER_CHANNEL_LABELS[selectedOrder.channel] || humanize(selectedOrder.channel || 'Commande')} · {String(selectedOrder._id).slice(-8).toUpperCase()}</span><h2>{selectedOrder.orderNumber}</h2><p>{selectedOrder.companyId?.name || 'Boutique'} · {selectedOrder.customer?.name || selectedOrder.customerId?.name || 'Client'}</p></div><StatusTag value={selectedOrder.status} label={ORDER_STATUS_LABELS[selectedOrder.status]} /></div>
           <div className="order-meta-grid"><div><small>Paiement</small><b>{humanize(selectedOrder.paymentMethod)} · {humanize(selectedOrder.paymentStatus)}</b></div><div><small>Mode</small><b>{humanize(selectedOrder.fulfillmentType)}</b></div><div><small>Total</small><b>{money(selectedOrder.totalMinor, selectedOrder.currency)}</b></div></div>
           <div className="order-lines">{(selectedOrder.lines || []).map((line) => <div className="order-line" key={line._id || `${line.productId}-${line.productName}`}><span><b>{line.quantity} × {line.productName}</b><small>{[line.size, line.color].filter(Boolean).join(' · ') || line.sku}</small></span><b>{money(line.lineTotalMinor, selectedOrder.currency)}</b></div>)}</div>
           {sessionActive ? <div className="assistance-banner"><div><b>Assistance active · {selectedOrder.companyId?.name || 'Boutique'}</b><span>Motif : {session.reason} · jusqu’à {shortDate(session.expiresAt, true)}</span></div><button className="secondary-button" disabled={busy} onClick={endSession}>Terminer</button></div> : <form className="assistance-start" onSubmit={startSession}><label>Motif d’intervention sur la boutique<input value={reason} onChange={(event) => setReason(event.target.value)} minLength={8} maxLength={500} required placeholder="Décris le problème à résoudre" /></label><button className="secondary-button" disabled={busy || reason.trim().length < 8}>{sessionCompanyMatches ? 'Renouveler la session' : 'Démarrer l’assistance'}</button></form>}
@@ -1892,6 +2473,7 @@ function PaymentsPage({ tokenUser }) {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(!previewMode)
   const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
   const [method, setMethod] = useState('')
   const [status, setStatus] = useState('')
   const [dateFrom, setDateFrom] = useState('')
@@ -1900,14 +2482,18 @@ function PaymentsPage({ tokenUser }) {
   const [revision, reload] = useReload()
 
   useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [search])
+  useEffect(() => {
     if (previewMode) return undefined
     let active = true
-    tokenFor(tokenUser).then((token) => apiRequest(`/admin/restaurant-payments${queryString({ page: pagination.page, limit: pagination.limit, search, method, status, dateFrom, dateTo })}`, { token }))
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/restaurant-payments${queryString({ page: pagination.page, limit: pagination.limit, search: query, method, status, dateFrom, dateTo })}`, { token }))
       .then((result) => { if (active) { setItems(result.data || []); setTotals(result.totalsByCurrency || []); setSummary(result.summary || []); setPagination(result.pagination || { page: 1, limit: 50, total: 0, pages: 1 }); setError('') } })
       .catch((loadError) => { if (active) setError(loadError.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [tokenUser, revision, pagination.page, pagination.limit, search, method, status, dateFrom, dateTo])
+  }, [tokenUser, revision, pagination.page, pagination.limit, query, method, status, dateFrom, dateTo])
 
   const captured = summary.filter((entry) => entry.status === 'captured')
   const refunded = summary.filter((entry) => entry.status === 'refunded')
@@ -1972,8 +2558,8 @@ function PaymentsPage({ tokenUser }) {
     <section className="panel payment-workspace">
       <div className="payment-toolbar">
         <label className="payment-search"><Search size={14} /><input value={search} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setSearch(event.target.value) }} placeholder="Commande, boutique, référence ou opérateur" /></label>
-        <select value={method} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setMethod(event.target.value) }} aria-label="Filtrer par méthode"><option value="">Toutes méthodes</option><option value="cash">Espèces</option><option value="bank_transfer">Virement</option><option value="card_manual">Carte</option><option value="mobile_money_manual">Mobile money</option><option value="stripe">Stripe</option><option value="paypal">PayPal</option><option value="other">Autre</option></select>
-        <select value={status} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setStatus(event.target.value) }} aria-label="Filtrer par statut"><option value="">Tous les statuts</option><option value="captured">Capturé</option><option value="refunded">Remboursé</option></select>
+        <FilterDropdown className="payment-method-filter" label="Filtrer par méthode" value={method} options={[{ value: '', label: 'Toutes méthodes' }, { value: 'cash', label: 'Espèces' }, { value: 'bank_transfer', label: 'Virement' }, { value: 'card_manual', label: 'Carte' }, { value: 'mobile_money_manual', label: 'Mobile money' }, { value: 'stripe', label: 'Stripe' }, { value: 'paypal', label: 'PayPal' }, { value: 'other', label: 'Autre' }]} onChange={(value) => { setPagination((current) => ({ ...current, page: 1 })); setMethod(value) }} />
+        <FilterDropdown className="payment-status-filter" label="Filtrer par statut" value={status} options={[{ value: '', label: 'Tous les statuts' }, { value: 'captured', label: 'Capturé' }, { value: 'refunded', label: 'Remboursé' }]} onChange={(value) => { setPagination((current) => ({ ...current, page: 1 })); setStatus(value) }} />
         <label className="payment-date"><span>Du</span><input type="date" value={dateFrom} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setDateFrom(event.target.value) }} /></label>
         <label className="payment-date"><span>Au</span><input type="date" value={dateTo} onChange={(event) => { setPagination((current) => ({ ...current, page: 1 })); setDateTo(event.target.value) }} /></label>
         {(search || method || status || dateFrom || dateTo) && <button className="clear-filter-button" onClick={resetFilters}><X size={13} /> Effacer</button>}
@@ -2049,10 +2635,10 @@ function UnavailablePage({ title, description }) {
 function ErrorBanner({ message, onRetry }) { return <div className="error-banner"><AlertTriangle size={16} /><span>{message}</span>{onRetry && <button onClick={onRetry} title="Réessayer" aria-label="Réessayer"><RefreshCw size={15} /></button>}</div> }
 function LoadingLine() { return <div className="loading-line"><span className="spinner small" />Chargement des données…</div> }
 function EmptyState({ title, text }) { return <div className="empty-state"><span className="empty-mark"><X size={15} /></span><b>{title}</b><p>{text}</p></div> }
-function StatusTag({ value }) {
+function StatusTag({ value, label }) {
   const normalized = String(value || '').toLowerCase()
-  const state = ['active', 'verified', 'complete', 'resolved', 'closed'].includes(normalized) ? 'good' : ['new', 'urgent', 'incomplete', 'pending', 'awaiting_support'].includes(normalized) ? 'attention' : 'neutral'
-  return <span className={`status-tag ${state}`}><i />{humanize(value || 'inconnu')}</span>
+  const state = ['active', 'verified', 'complete', 'completed', 'resolved', 'closed'].includes(normalized) ? 'good' : ['new', 'urgent', 'incomplete', 'pending', 'awaiting_support', 'interrupted', 'expired'].includes(normalized) ? 'attention' : 'neutral'
+  return <span className={`status-tag ${state}`}><i />{label || humanize(value || 'inconnu')}</span>
 }
 function number(value) { return Number(value || 0).toLocaleString('fr-FR') }
 function shortDate(value, withTime = false) {
@@ -2096,8 +2682,7 @@ function describeActivity(item) {
   return `${phrases[verb] || humanize(verb).toLowerCase()} ${entity}`
 }
 function isNotificationUnread(item, readAt) {
-  return item.status === 'new'
-    || (item.action === 'support_ticket.reply' && item.status === 'awaiting_support')
+  return (item.action === 'support_ticket.reply' && item.status === 'awaiting_support')
     || Date.parse(item.createdAt) > readAt
 }
 function money(amountMinor, currency) {
@@ -2265,8 +2850,8 @@ function CommunicationsPage({ tokenUser }) {
         <div className="panel-heading"><div><span className="eyebrow">NOUVELLE CAMPAGNE</span><h2>Composer un message</h2></div><span className="panel-meta">Envoi confirmé manuellement</span></div>
         <form onSubmit={sendCampaign}>
           <div className="communications-fields">
-            <label>Canal<select value={channel} onChange={(event) => { setChannel(event.target.value); setAudienceInfo({ count: null, matches: [] }) }}><option value="email">E-mail</option><option value="push">Notification push + inbox GoOn</option></select></label>
-            <label>Audience<select value={audience} onChange={(event) => changeAudience(event.target.value)}><option value="all">Tous les comptes</option><option value="users">Comptes User uniquement</option><option value="professionals">Comptes Pro (propriétaires et équipes)</option><option value="individual">Un compte précis</option></select></label>
+            <label>Canal<FilterDropdown label="Canal" value={channel} options={[{ value: 'email', label: 'E-mail' }, { value: 'push', label: 'Notification push + inbox GoOn' }]} onChange={(value) => { setChannel(value); setAudienceInfo({ count: null, matches: [] }) }} /></label>
+            <label>Audience<FilterDropdown label="Audience" value={audience} options={[{ value: 'all', label: 'Tous les comptes' }, { value: 'users', label: 'Comptes User uniquement' }, { value: 'professionals', label: 'Comptes Pro (propriétaires et équipes)' }, { value: 'individual', label: 'Un compte précis' }]} onChange={changeAudience} /></label>
           </div>
           {audience === 'individual' ? <div className="communication-recipient-picker">
             <label>Rechercher un compte<input value={search} onChange={(event) => { setSearch(event.target.value); setSelectedRecipient(null) }} placeholder="Nom ou adresse e-mail" autoComplete="off" /></label>
@@ -2275,7 +2860,7 @@ function CommunicationsPage({ tokenUser }) {
           <div className="communication-audience-summary"><Users size={15} /><span>{audienceLabel}</span><b>{countLabel}</b></div>
           <label>{channel === 'email' ? 'Objet de l’e-mail' : 'Titre de la notification'}<input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={160} required placeholder={channel === 'email' ? 'Information importante pour les membres GoOn' : 'Actualité GoOn'} /></label>
           <label>Message<textarea value={message} onChange={(event) => setMessage(event.target.value)} maxLength={5000} rows={6} required placeholder="Rédige l’information à transmettre…" /><small>{message.length}/5000</small></label>
-          <div className="communication-media-field"><label>Visuel de la campagne (facultatif)<input type="file" accept="image/*,video/*" onChange={uploadCampaignMedia} disabled={mediaUploading || sending} /></label>{mediaUploading ? <small>Envoi du média…</small> : null}{media ? <div className="communication-media-preview">{media.mediaType === 'image' ? <img src={resolvePreviewImage(media.url)} alt="Aperçu de la campagne" /> : <video src={resolvePreviewImage(media.url)} controls playsInline />}<span>{media.mediaType === 'video' ? 'Vidéo jointe' : 'Image jointe'}</span><button type="button" onClick={() => setMedia(null)} aria-label="Retirer le média">Retirer</button></div> : null}</div>
+          <div className="communication-media-field"><label>Visuel de la campagne (facultatif)<input type="file" accept="image/*,video/*" onChange={uploadCampaignMedia} disabled={mediaUploading || sending} /></label>{mediaUploading ? <small>Envoi du média…</small> : null}{media ? <div className="communication-media-preview">{media.mediaType === 'image' ? <img src={resolvePreviewImage(media.url)} alt="Média de campagne" /> : <video src={resolvePreviewImage(media.url)} controls playsInline />}<span>{media.mediaType === 'video' ? 'Vidéo jointe' : 'Image jointe'}</span><button type="button" onClick={() => setMedia(null)} aria-label="Retirer le média">Retirer</button></div> : null}</div>
           {channel === 'email' ? <p className="communication-config-note">La livraison e-mail nécessite `RESEND_API_KEY` et `EMAIL_FROM` ; pour un média stocké localement, configure aussi `PUBLIC_API_URL`.</p> : <p className="communication-config-note">Les notifications respectent les préférences générales et l’option digest de chaque compte.</p>}
           <div className="communication-submit"><span>Les adresses des destinataires ne sont jamais visibles entre elles.</span><button className="primary-button" disabled={sending || mediaUploading || audienceLoading || !audienceInfo.count || !title.trim() || !message.trim() || (audience === 'individual' && !selectedRecipient)}><Send size={14} />{sending ? 'Mise en file…' : 'Confirmer l’envoi'}</button></div>
         </form>
@@ -2293,10 +2878,13 @@ function CommunicationsPage({ tokenUser }) {
   </>
 }
 
+const ACCOUNT_STATUS_LABELS = { active: 'Actif', suspended: 'Suspendu' }
+
 function UsersPage({ tokenUser, onOpenBusiness }) {
   const [users, setUsers] = useState([])
   const [pagination, setPagination] = useState({ page: 1, limit: 30, total: 0, pages: 1 })
   const [selectedId, setSelectedId] = useState('')
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
   const [loadedUser, setSelectedUser] = useState(null)
   const selectedUser = loadedUser?._id === selectedId ? loadedUser : null
   const [search, setSearch] = useState('')
@@ -2469,27 +3057,28 @@ function UsersPage({ tokenUser, onOpenBusiness }) {
   return <>
     <PageHeading eyebrow="ACCOUNT MANAGEMENT" title="User accounts" description="Review account access and linked businesses." action={<button className="secondary-button" onClick={() => { setLoading(true); reload() }} disabled={loading} aria-busy={loading}><RefreshCw className={loading ? 'refresh-icon is-refreshing' : 'refresh-icon'} size={15} /> Actualiser</button>} />
     {error && <ErrorBanner message={error} onRetry={() => { setLoading(true); reload() }} />}
-    <section className="panel user-workspace">
+    <section className={`panel user-workspace ${mobileDetailOpen ? 'mobile-detail-open' : 'mobile-list-open'}`}>
       <aside className="user-list-panel">
         <div className="user-list-heading"><b>Accounts</b><small>{number(pagination.total)} au total</small></div>
-        <div className="user-list-filters"><label className="user-search"><Search size={14} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} placeholder="Search name or email" aria-label="Search users" /></label><select value={accessFilter} onChange={(event) => { setAccessFilter(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} aria-label="Filtrer les comptes par accès"><option value="all">Tous les comptes</option><option value="active">Actifs</option><option value="suspended">Suspendus</option></select></div>
+        <div className="user-list-filters"><label className="user-search"><Search size={14} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPagination((current) => ({ ...current, page: 1 })) }} placeholder="Search name or email" aria-label="Search users" /></label><FilterDropdown className="user-access-filter" label="Filtrer les comptes par accès" value={accessFilter} options={[{ value: 'all', label: 'Tous les comptes' }, { value: 'active', label: 'Actifs' }, { value: 'suspended', label: 'Suspendus' }]} onChange={(value) => { setAccessFilter(value); setPagination((current) => ({ ...current, page: 1 })) }} /></div>
         <div className="user-list">
-          {users.map((item) => <button type="button" className={`user-list-item ${selectedId === item._id ? 'selected' : ''}`} key={item._id} onClick={() => { setSelectedId(item._id); setSelectedUser(null); setReason(''); setSelectedStatistic(''); setActivityItems([]); setActivityLoading(false); setActivityError(''); setActivitySearch(''); setActivityFilter('all'); setExpandedActivityId('') }}>
+          {users.map((item) => <button type="button" className={`user-list-item ${selectedId === item._id ? 'selected' : ''}`} key={item._id} onClick={() => { setSelectedId(item._id); setMobileDetailOpen(true); setSelectedUser(null); setReason(''); setSelectedStatistic(''); setActivityItems([]); setActivityLoading(false); setActivityError(''); setActivitySearch(''); setActivityFilter('all'); setExpandedActivityId('') }}>
             <span className="user-list-avatar">{(item.name || item.email || 'U').slice(0, 1).toUpperCase()}</span>
-            <span className="user-list-copy"><b>{item.name || 'Unnamed account'}</b><small>{item.email}</small><small>{item.businessCount} boutiques · vu {relativeTime(item.lastActiveAt)}</small></span>
-            <StatusTag value={item.adminAccessStatus || 'active'} />
+            <span className="user-list-copy"><b>{item.name || 'Compte sans nom'}</b><small>{item.email}</small><small>{item.businessCount} boutiques · vu {relativeTime(item.lastActiveAt)}</small></span>
+            <StatusTag value={item.adminAccessStatus || 'active'} label={ACCOUNT_STATUS_LABELS[item.adminAccessStatus || 'active']} />
           </button>)}
           {loading && <LoadingLine />}
           {!loading && !users.length && <EmptyState title="Aucun compte trouvé" text="Essaie une autre recherche." />}
         </div>
-        <div className="user-pagination"><span>{pagination.total ? `${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} sur ${number(pagination.total)}` : '0 compte'}</span><div><button type="button" className="secondary-button" aria-label="Page précédente" disabled={loading || pagination.page <= 1} onClick={() => setPagination((current) => ({ ...current, page: current.page - 1 }))}><ChevronDown size={13} /></button><small>Page {pagination.page} / {Math.max(1, pagination.pages)}</small><button type="button" className="secondary-button next-page-button" aria-label="Page suivante" disabled={loading || pagination.page >= pagination.pages} onClick={() => setPagination((current) => ({ ...current, page: current.page + 1 }))}><ChevronDown size={13} /></button></div></div>
+        <div className="user-pagination"><span>{pagination.total ? `${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} sur ${number(pagination.total)}` : '0 compte'}</span><div><button type="button" className="secondary-button" aria-label="Page précédente" disabled={loading || pagination.page <= 1} onClick={() => setPagination((current) => ({ ...current, page: current.page - 1 }))}>Précédent</button><span>Page {pagination.page} / {Math.max(1, pagination.pages)}</span><button type="button" className="secondary-button" aria-label="Page suivante" disabled={loading || pagination.page >= pagination.pages} onClick={() => setPagination((current) => ({ ...current, page: current.page + 1 }))}>Suivant</button></div></div>
       </aside>
       <div className="user-detail-panel">
+        <button type="button" className="mobile-detail-back" onClick={() => setMobileDetailOpen(false)}><ChevronLeft size={16} /> Liste des comptes</button>
         {detailLoading ? <LoadingLine /> : selectedUser ? <>
           <div className="user-detail-head">
             <span className="user-detail-avatar">{(selectedUser.name || selectedUser.email || 'U').slice(0, 1).toUpperCase()}</span>
-            <div className="user-detail-copy"><h2>{selectedUser.name || 'Unnamed account'}</h2><p>{selectedUser.email}</p></div>
-            <StatusTag value={selectedUser.adminAccessStatus || 'active'} />
+            <div className="user-detail-copy"><h2>{selectedUser.name || 'Compte sans nom'}</h2><p>{selectedUser.email}</p></div>
+            <StatusTag value={selectedUser.adminAccessStatus || 'active'} label={ACCOUNT_STATUS_LABELS[selectedUser.adminAccessStatus || 'active']} />
           </div>
           <div className="user-detail-tools"><button type="button" className="secondary-button" onClick={copyUserId}><Copy size={14} /> Copier l’ID</button><button type="button" className="secondary-button" onClick={sendUserPasswordReset} disabled={!firebaseConfigured || !selectedUser.email || resetBusy}><KeyRound size={14} />{resetBusy ? 'Envoi…' : 'Réinitialiser le mot de passe'}</button></div>
           {notice && <div className="success-notice user-notice" role="status">{notice}</div>}
@@ -2517,8 +3106,8 @@ function UsersPage({ tokenUser, onOpenBusiness }) {
             </div> : activityLoading ? <LoadingLine /> : activityError ? <p className="user-business-empty">{activityError}</p> : activityItems.length ? <div>
               <div className="user-stat-activity-tools">
                 <label className="user-stat-search"><Search size={13} /><input value={activitySearch} onChange={(event) => setActivitySearch(event.target.value)} placeholder={selectedStatistic === 'notifications' ? 'Filtrer les notifications' : 'Filtrer par boutique'} aria-label="Filtrer les détails de statistique" /></label>
-                {selectedStatistic === 'appointments' && <select value={activityFilter} onChange={(event) => setActivityFilter(event.target.value)} aria-label="Filtrer les rendez-vous"><option value="all">Tous</option><option value="sent">Envoyés</option><option value="received">Reçus</option>{activityStatuses.map((status) => <option value={`status:${status}`} key={status}>{humanize(status)}</option>)}</select>}
-                {selectedStatistic === 'notifications' && <select value={activityFilter} onChange={(event) => setActivityFilter(event.target.value)} aria-label="Filtrer les notifications"><option value="all">Toutes</option><option value="unread">Non lues</option><option value="read">Lues</option></select>}
+                {selectedStatistic === 'appointments' && <FilterDropdown className="activity-filter-select" label="Filtrer les rendez-vous" value={activityFilter} options={[{ value: 'all', label: 'Tous' }, { value: 'sent', label: 'Envoyés' }, { value: 'received', label: 'Reçus' }, ...activityStatuses.map((status) => ({ value: `status:${status}`, label: humanize(status) }))]} onChange={setActivityFilter} />}
+                {selectedStatistic === 'notifications' && <FilterDropdown className="activity-filter-select" label="Filtrer les notifications" value={activityFilter} options={[{ value: 'all', label: 'Toutes' }, { value: 'unread', label: 'Non lues' }, { value: 'read', label: 'Lues' }]} onChange={setActivityFilter} />}
               </div>
               <p className="user-stat-results">{number(visibleActivityItems.length)} sur {number(activityItems.length)} éléments</p>
               {visibleActivityItems.length ? <div className="user-stat-detail-list">
@@ -2657,7 +3246,7 @@ function ModerationPage({ tokenUser }) {
     <section className="panel moderation-workspace">
       <aside className="moderation-list-panel">
         <div className="user-list-heading"><b>Signalements</b><small>{pendingCount} en attente</small></div>
-        <div className="queue-filter"><select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Filtrer les signalements"><option value="pending">En attente</option><option value="reviewed">Traités</option><option value="dismissed">Écartés</option><option value="all">Tous</option></select></div>
+        <div className="queue-filter"><FilterDropdown className="moderation-status-filter" label="Filtrer les signalements" value={status} options={[{ value: 'pending', label: 'En attente' }, { value: 'reviewed', label: 'Traités' }, { value: 'dismissed', label: 'Écartés' }, { value: 'all', label: 'Tous' }]} onChange={setStatus} /></div>
         <div className="moderation-list">
           {reports.map((report) => <button type="button" className={`moderation-item ${selectedId === report._id ? 'selected' : ''}`} key={report._id} onClick={() => { setSelectedId(report._id); setReviewNote('') }}>
             <div className="moderation-item-top"><StatusTag value={report.status} /><time>{relativeTime(report.createdAt)}</time></div>
@@ -2690,6 +3279,7 @@ function AdminsPage({ tokenUser }) {
   const [loading, setLoading] = useState(!previewMode)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [setupLink, setSetupLink] = useState('')
   const [revision, reload] = useReload()
 
@@ -2719,6 +3309,7 @@ function AdminsPage({ tokenUser }) {
     event.preventDefault()
     setSaving(true)
     setError('')
+    setNotice('')
     setSetupLink('')
     try {
       const token = await tokenFor(tokenUser)
@@ -2728,6 +3319,7 @@ function AdminsPage({ tokenUser }) {
         body: { name: name.trim(), email: email.trim(), roleKey, companyIds: selectedCompanyIds },
       })
       setSetupLink(result.setup?.resetLink || '')
+      setNotice(result.setup?.resetLink ? 'Compte créé. Le lien sécurisé permet de définir son mot de passe.' : 'Compte Firebase existant ajouté aux entreprises sélectionnées.')
       setName('')
       setEmail('')
       setSelectedCompanyIds([])
@@ -2741,6 +3333,7 @@ function AdminsPage({ tokenUser }) {
     try {
       const token = await tokenFor(tokenUser)
       await apiRequest(`/admin/delegations/${delegation._id}`, { token, method: 'PATCH', body: patch })
+      setNotice('Accès délégué mis à jour et journalisé.')
       reload()
     } catch (saveError) { setError(saveError.message) } finally { setSaving(false) }
   }
@@ -2748,6 +3341,7 @@ function AdminsPage({ tokenUser }) {
   return <>
     <PageHeading eyebrow="TEAM & ACCESS" title="Admin team" description="Create accounts and grant each person access only to selected businesses." action={<button className="secondary-button" onClick={reload}><RefreshCw size={15} /> Refresh</button>} />
     {error && <ErrorBanner message={error} onRetry={reload} />}
+    {notice && <div className="success-notice" role="status">{notice}</div>}
     {setupLink && <div className="error-banner setup-banner"><LockKeyhole size={16} /><span>Account created. Send this secure link to the new administrator to set a password.</span><a href={setupLink} target="_blank" rel="noreferrer">Open link</a></div>}
 
     <section className="panel catalog-panel">
@@ -2756,7 +3350,7 @@ function AdminsPage({ tokenUser }) {
         <div className="delegation-fields">
           <label>Full name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="First and last name" required /></label>
           <label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="person@company.com" required /></label>
-          <label>Operational role<select value={roleKey} onChange={(event) => setRoleKey(event.target.value)}><option value="manager">Manager — extended access</option><option value="staff">Staff — limited access</option></select></label>
+          <label>Operational role<FilterDropdown className="delegation-role-select" label="Operational role" value={roleKey} options={[{ value: 'manager', label: 'Manager — extended access' }, { value: 'staff', label: 'Staff — limited access' }]} onChange={setRoleKey} /></label>
         </div>
         <div className="company-picker">
           <div className="company-picker-head"><b>Authorized businesses</b><span>{selectedCompanyIds.length} selected</span></div>
@@ -2765,11 +3359,11 @@ function AdminsPage({ tokenUser }) {
             {!loading && !companies.length && <EmptyState title="Aucun type d’activité" text="Les types configurés apparaîtront ici." />}
           </div>
         </div>
-        <div className="delegation-submit"><span>The account receives access only to the selected businesses.</span><button className="primary-button" disabled={saving || !name.trim() || !email.trim() || !selectedCompanyIds.length}><UserCog size={15} /> Create access</button></div>
+        <div className="delegation-submit"><span>{roleKey === 'manager' ? 'Manager: assigned business details and sales orders.' : 'Staff: assigned business details only; no sales orders.'}</span><button className="primary-button" disabled={saving || !name.trim() || !email.trim() || !selectedCompanyIds.length}><UserCog size={15} /> Create access</button></div>
       </form>
     </section>
 
-    <section className="panel table-panel"><div className="table-toolbar"><div className="table-count"><strong>{loading ? '—' : delegations.length}</strong> delegated accounts</div><span className="readonly-label"><ShieldCheck size={13} /> Super Admin access</span></div>
+    <section className="panel table-panel"><div className="table-toolbar"><div className="table-count"><strong>{loading ? '—' : delegations.length}</strong> delegated accounts</div><span className="readonly-label"><ShieldCheck size={13} /> Business-scoped access</span></div>
       <div className="table-scroll"><table><thead><tr><th>ADMINISTRATOR</th><th>ROLE</th><th>AUTHORIZED BUSINESSES</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>
         {delegations.map((delegation) => <tr key={delegation._id}><td><div className="entity-cell"><span className="entity-avatar">{(delegation.name || delegation.email || 'A').slice(0, 1).toUpperCase()}</span><span><b>{delegation.name}</b><small>{delegation.email}</small></span></div></td><td><span className="type-label">{delegation.roleKey === 'staff' ? 'Staff' : 'Manager'}</span></td><td><div className="company-chips">{delegation.companyIds?.length ? delegation.companyIds.map((company) => <span key={company._id}>{company.name}</span>) : <span>Not assigned</span>}</div></td><td><StatusTag value={delegation.status} /></td><td><div className="row-actions">{delegation.status !== 'active' ? <button className="secondary-button" disabled={saving} onClick={() => updateDelegation(delegation, { status: 'active', companyIds: delegation.companyIds.map((company) => company._id) })}>Activate</button> : <button className="secondary-button" disabled={saving} onClick={() => updateDelegation(delegation, { status: 'suspended', companyIds: delegation.companyIds.map((company) => company._id) })}>Suspend</button>}<button className="danger-button" disabled={saving || delegation.status === 'revoked'} onClick={() => updateDelegation(delegation, { status: 'revoked', companyIds: delegation.companyIds.map((company) => company._id) })}>Revoke</button></div></td></tr>)}
         {loading && <tr><td colSpan="5"><LoadingLine /></td></tr>}{!loading && !delegations.length && <tr><td colSpan="5"><EmptyState title="No delegated accounts" text="Create the first account and assign its businesses." /></td></tr>}

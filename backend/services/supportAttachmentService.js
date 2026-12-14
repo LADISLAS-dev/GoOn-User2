@@ -59,7 +59,37 @@ function getSupportAttachmentDownload(publicId, format) {
   return createPrivateDocumentDownloadUrl(publicId, format);
 }
 
+async function downloadSupportAttachment(publicId, format, { fetchImpl = global.fetch, createDownloadUrl = getSupportAttachmentDownload } = {}) {
+  const { url } = createDownloadUrl(publicId, format);
+  let response;
+  try {
+    response = await fetchImpl(url, { signal: AbortSignal.timeout(20000) });
+  } catch (cause) {
+    const error = new Error('Impossible de récupérer la pièce jointe privée.');
+    error.status = 503;
+    error.cause = cause;
+    throw error;
+  }
+  if (!response.ok) {
+    const error = new Error('Le stockage privé n’a pas pu fournir la pièce jointe.');
+    error.status = 503;
+    throw error;
+  }
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > MAX_SUPPORT_ATTACHMENT_SIZE) {
+    const error = new Error('La taille de la pièce jointe est invalide.');
+    error.status = 502;
+    throw error;
+  }
+  return {
+    buffer,
+    contentType: response.headers.get('content-type') || 'application/octet-stream',
+  };
+}
+
 module.exports = {
+  downloadSupportAttachment,
   getSupportAttachmentDownload,
   MAX_SUPPORT_ATTACHMENT_SIZE,
   removePrivateDocument,

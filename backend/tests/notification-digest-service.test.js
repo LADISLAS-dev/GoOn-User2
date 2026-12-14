@@ -115,7 +115,7 @@ test('one user failure does not prevent other users from being processed', async
     { _id: 'first', notificationPreferences: { masterEnabled: true, digestEnabled: true } },
     { _id: 'second', notificationPreferences: { masterEnabled: true, digestEnabled: true } },
   ];
-  context.mock.method(User, 'find', () => ({ select() { return this; }, async lean() { return users; } }));
+  context.mock.method(User, 'find', () => ({ select() { return this; }, sort() { return this; }, limit() { return this; }, async lean() { return users; } }));
   const processed = [];
   context.mock.method(User, 'findOneAndUpdate', (filter) => {
     processed.push(filter._id);

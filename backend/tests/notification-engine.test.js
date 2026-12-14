@@ -182,3 +182,45 @@ test('order status notifications pass their existing data to the engine', async 
   assert.equal(result.data.companyId, 'company-1');
   assert.match(result.notification.message, /out for delivery/);
 });
+
+test('merchant order notifications alert the business owner', async (context) => {
+  const User = require('../models/User');
+  const { notificationEngine } = require('../services/notificationEngine');
+  const { notifyMerchantNewOrder } = require('../services/orderNotificationService');
+  context.mock.method(User, 'findById', async (id) => ({ _id: id, language: 'en' }));
+  const notify = context.mock.method(notificationEngine, 'notify', async (values) => values);
+
+  const result = await notifyMerchantNewOrder({
+    order: { _id: 'order-1', companyId: 'company-1', orderNumber: 'SO-1', totalMinor: 8019, currency: 'USD', status: 'received' },
+    company: { ownerId: 'owner-1' },
+    actorId: 'customer-1',
+  });
+
+  assert.equal(notify.mock.callCount(), 1);
+  assert.equal(result.notification.type, 'order');
+  assert.equal(result.notification.title, 'New order');
+  assert.equal(result.notification.idempotencyKey, 'order:order-1:merchant:created');
+  assert.equal(result.data.targetType, 'ORDER');
+  assert.equal(result.data.orderId, 'order-1');
+  assert.equal(result.data.companyId, 'company-1');
+  assert.match(result.notification.message, /SO-1/);
+  assert.match(result.notification.message, /\$80\.19/);
+});
+
+test('merchant order notifications skip the owner who created the order', async (context) => {
+  const User = require('../models/User');
+  const { notificationEngine } = require('../services/notificationEngine');
+  const { notifyMerchantNewOrder } = require('../services/orderNotificationService');
+  const findById = context.mock.method(User, 'findById', async (id) => ({ _id: id, language: 'fr' }));
+  const notify = context.mock.method(notificationEngine, 'notify', async (values) => values);
+
+  const result = await notifyMerchantNewOrder({
+    order: { _id: 'order-2', companyId: 'company-1', orderNumber: 'SO-2', totalMinor: 500, currency: 'USD' },
+    company: { ownerId: 'owner-1' },
+    actorId: 'owner-1',
+  });
+
+  assert.equal(result, null);
+  assert.equal(notify.mock.callCount(), 0);
+  assert.equal(findById.mock.callCount(), 0);
+});

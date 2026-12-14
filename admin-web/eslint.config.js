@@ -17,5 +17,10 @@ export default defineConfig([
       globals: globals.browser,
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
+    rules: {
+      // The panels set a loading flag synchronously before fetching. The compiler
+      // rule reports this pattern as a cascading render; keep it visible as a warning.
+      'react-hooks/set-state-in-effect': 'warn',
+    },
   },
 ])

@@ -495,13 +495,21 @@ function createBusinessDiscoveryService({
           return company ? { ...company, followerCount: Number(row.followerCount) || 0 } : null;
         })
         .filter(Boolean);
-      if (!ranked.length) {
+      // A thin trending list looks broken: fill it with the newest public companies.
+      if (ranked.length < safeLimit) {
+        const seenIds = new Set(ranked.map((company) => String(company._id)));
         candidates = await companies.find(baseFilter)
           .select(selectFields)
           .sort({ createdAt: -1, _id: -1 })
-          .limit(MAX_TRENDING_CANDIDATES)
+          .limit(Math.min(MAX_TRENDING_CANDIDATES, safeLimit + seenIds.size + 10))
           .lean();
-        ranked = candidates.map((company) => ({ ...company, followerCount: 0 }));
+        for (const company of candidates) {
+          if (ranked.length >= safeLimit) break;
+          const companyId = String(company._id);
+          if (seenIds.has(companyId)) continue;
+          seenIds.add(companyId);
+          ranked.push({ ...company, followerCount: 0 });
+        }
       }
       const offset = Number.isSafeInteger(parsedCursor?.offset) && parsedCursor.offset >= 0 ? parsedCursor.offset : 0;
       const page = ranked.slice(offset, offset + safeLimit + 1);

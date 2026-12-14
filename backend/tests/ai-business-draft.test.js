@@ -5,7 +5,9 @@ const { BUSINESS_TYPES } = require('../services/businessTypeService');
 const { BUSINESS_MODULES } = require('../services/businessModuleService');
 const {
   classifyProviderFailure,
+  detectBriefLanguage,
   extractBusinessDraftRequirements,
+  normalizeBusinessContentDraft,
   normalizeBusinessDraft,
 } = require('../services/aiBusinessDraftService');
 
@@ -128,7 +130,7 @@ test('business draft bounds service suggestions and drops invalid values', () =>
 
 test('AI brief count requirements are parsed and applied to services and categories', () => {
   const requirements = extractBusinessDraftRequirements('Create a chair rental company with 6 services and 3 categories.');
-  assert.deepEqual(requirements, { serviceCount: 6, serviceCategoryCount: 3 });
+  assert.deepEqual(requirements, { serviceCount: 6, serviceCategoryCount: 3, productCount: null });
 
   const draft = normalizeBusinessDraft({
     businessTypeKey: '15',
@@ -147,8 +149,20 @@ test('AI brief count requirements are parsed and applied to services and categor
 test('AI brief count parser supports French number words', () => {
   assert.deepEqual(
     extractBusinessDraftRequirements('Je veux six prestations et trois catégories pour ma location de chaises.'),
-    { serviceCount: 6, serviceCategoryCount: 3 },
+    { serviceCount: 6, serviceCategoryCount: 3, productCount: null },
   );
+});
+
+test('AI brief keeps the products count, the brand name and the brief language', () => {
+  const brief = 'Je veux une agence de location de couture avec 4 couture pour commencer. L’agence s’appelle Ideal Crea Logistic LLC.';
+  assert.equal(extractBusinessDraftRequirements(brief).productCount, 4);
+  assert.equal(detectBriefLanguage(brief), 'fr');
+  assert.equal(detectBriefLanguage('Create a chair rental company with 6 services.'), 'en');
+
+  const draft = normalizeBusinessContentDraft({
+    suggestedProducts: Array.from({ length: 7 }, (_, index) => ({ name: `Robe ${index}` })),
+  }, { productCount: 4 });
+  assert.equal(draft.suggestedProducts.length, 4);
 });
 
 test('provider failures report actionable messages without exposing provider details', () => {
