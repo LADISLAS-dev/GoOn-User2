@@ -9,13 +9,32 @@ function isProduction() {
   return String(process.env.NODE_ENV || '').toLowerCase() === 'production';
 }
 
+function normalizeEncryptionKey(rawValue) {
+  // Dashboards often paste the value with quotes, spaces or a trailing newline.
+  let configured = String(rawValue || '').trim();
+  if (configured.length > 1 && (configured[0] === '"' || configured[0] === "'")) {
+    const quote = configured[0];
+    if (configured[configured.length - 1] === quote) configured = configured.slice(1, -1).trim();
+  }
+  configured = configured.replace(/\s+/g, '');
+  return configured;
+}
+
 function configuredEncryptionKey() {
-  const configured = String(process.env.INTEGRATIONS_ENCRYPTION_KEY || '').trim();
+  const configured = normalizeEncryptionKey(process.env.INTEGRATIONS_ENCRYPTION_KEY);
   if (!configured) return null;
   if (/^[a-f0-9]{64}$/i.test(configured)) return Buffer.from(configured, 'hex');
-  const decoded = Buffer.from(configured, 'base64');
+  // Hex keys pasted without an even length still decode to 32 bytes only when valid.
+  const padded = configured.replace(/-/g, '+').replace(/_/g, '/');
+  const withPadding = padded.length % 4 === 0 ? padded : padded + '='.repeat(4 - (padded.length % 4));
+  const decoded = Buffer.from(withPadding, 'base64');
   if (decoded.length === 32) return decoded;
-  throw new Error('INTEGRATIONS_ENCRYPTION_KEY must be 32 bytes encoded as 64 hex characters or base64.');
+  // Last resort: a 32-character passphrase, used as raw bytes.
+  const raw = Buffer.from(configured, 'utf8');
+  if (raw.length === 32) return raw;
+  throw new Error(
+    `INTEGRATIONS_ENCRYPTION_KEY must be 32 bytes encoded as 64 hex characters or base64. Received ${configured.length} characters.`
+  );
 }
 
 function assertEncryptionConfigured() {
