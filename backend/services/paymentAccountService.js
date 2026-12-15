@@ -254,7 +254,6 @@ async function createStripeOnboarding(company, stripe = null) {
         responsibilities: {
           fees_collector: 'application',
           losses_collector: 'stripe',
-          requirements_collector: 'stripe',
         },
       },
       identity: {
@@ -369,7 +368,9 @@ async function createPaypalOnboarding(company, { shareDataConsent } = {}) {
   if (shareDataConsent !== true) {
     throw Object.assign(new Error('Le consentement PayPal est requis.'), { status: 400 });
   }
-  const returnUrl = process.env.PAYPAL_CONNECT_RETURN_URL;
+  const returnUrl = String(
+    process.env.PAYPAL_CONNECT_RETURN_URL || process.env.ONLINE_PAYMENT_RETURN_URL || ''
+  ).trim();
   if (!returnUrl) throw configurationError('L’URL de retour PayPal doit être configurée.');
   const accessToken = await paypalAccessToken();
   const trackingId = `goon_${company._id}_${crypto.randomBytes(12).toString('hex')}`;

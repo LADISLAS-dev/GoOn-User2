@@ -143,7 +143,9 @@ test('Stripe onboarding creates a V2 account with Stripe as losses collector', a
     assert.equal(calls[0].params.identity.business_details.registered_name, 'Fallback Test');
     assert.equal(Object.hasOwn(calls[0].params, 'contact_phone'), true);
     assert.equal(calls[0].params.contact_phone, undefined);
+    assert.equal(calls[0].params.defaults.responsibilities.fees_collector, 'application');
     assert.equal(calls[0].params.defaults.responsibilities.losses_collector, 'stripe');
+    assert.equal('requirements_collector' in calls[0].params.defaults.responsibilities, false);
     assert.equal(calls[0].params.configuration.merchant.capabilities.card_payments.requested, true);
     assert.equal(calls[0].options.idempotencyKey, 'goon_connect_v2_company-test');
     assert.deepEqual(calls[1], {
@@ -397,6 +399,53 @@ test('PayPal onboarding requires explicit data-sharing consent', async () => {
     createPaypalOnboarding({ _id: 'company-test' }, { shareDataConsent: false }),
     (error) => error.status === 400 && /consentement PayPal/.test(error.message)
   );
+});
+
+test('PayPal onboarding falls back to the online payment return URL', async () => {
+  const keys = [
+    'PAYPAL_CONNECT_RETURN_URL',
+    'ONLINE_PAYMENT_RETURN_URL',
+    'PAYPAL_CLIENT_ID',
+    'PAYPAL_CLIENT_SECRET',
+    'PAYPAL_PARTNER_ID',
+  ];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  delete process.env.PAYPAL_CONNECT_RETURN_URL;
+  Object.assign(process.env, {
+    ONLINE_PAYMENT_RETURN_URL: 'https://app.example.test/payment-result',
+    PAYPAL_CLIENT_ID: 'client-placeholder',
+    PAYPAL_CLIENT_SECRET: 'secret-placeholder',
+    PAYPAL_PARTNER_ID: 'partner-placeholder',
+  });
+
+  const originalFetch = global.fetch;
+  const requests = [];
+  global.fetch = async (url, options = {}) => {
+    requests.push({ url: String(url), options });
+    if (String(url).endsWith('/v1/oauth2/token')) {
+      return { ok: true, json: async () => ({ access_token: 'token-placeholder' }) };
+    }
+    return {
+      ok: true,
+      json: async () => ({ links: [{ rel: 'action_url', href: 'https://paypal.example.test/onboarding' }] }),
+    };
+  };
+  const company = { _id: 'company-paypal', paymentAccounts: { paypal: {} }, async save() {} };
+
+  try {
+    const result = await createPaypalOnboarding(company, { shareDataConsent: true });
+    assert.equal(result.url, 'https://paypal.example.test/onboarding');
+    assert.equal(requests.length, 2);
+    const referralBody = JSON.parse(requests[1].options.body);
+    assert.equal(referralBody.partner_config_override.return_url, 'https://app.example.test/payment-result');
+    assert.equal(company.paymentAccounts.paypal.onboardingStatus, 'pending');
+  } finally {
+    global.fetch = originalFetch;
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
 });
 
 test('public checkout hides online providers until merchant and platform are ready', () => {
