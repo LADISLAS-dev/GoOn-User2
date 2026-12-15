@@ -494,7 +494,7 @@ const STORE_DOWNLOAD_SETUP = {
     vars: [
       { name: 'APP_STORE_ISSUER_ID', hint: 'Issuer ID de la clé API (App Store Connect > Utilisateurs et accès > Intégrations).' },
       { name: 'APP_STORE_KEY_ID', hint: 'Key ID de la clé API.' },
-      { name: 'APP_STORE_PRIVATE_KEY', hint: 'Contenu du fichier .p8, ou utiliser APP_STORE_PRIVATE_KEY_PATH.' },
+      { name: 'APP_STORE_PRIVATE_KEY', hint: 'Contenu du fichier .p8, son base64, ou utiliser APP_STORE_PRIVATE_KEY_PATH en local.' },
       { name: 'APP_STORE_APP_ID', hint: 'ID numérique de l’app. Par défaut : 6783525610.' },
     ],
     steps: [

@@ -86,6 +86,8 @@ test('store configuration reports missing credentials without exposing secrets',
 test('private key normalization accepts escaped newlines, spaces and body-only keys', () => {
   const { privateKey } = appleKeyPair();
   const bodyOnly = privateKey.split('\n').filter((line) => !line.includes('-----')).join('');
+  const base64Pem = Buffer.from(privateKey, 'utf8').toString('base64');
+  const withoutFooter = privateKey.split('\n').filter((line) => !line.includes('-----END')).join('\n');
   const variants = [
     privateKey,
     privateKey.replace(/\n/g, '\\n'),
@@ -95,6 +97,10 @@ test('private key normalization accepts escaped newlines, spaces and body-only k
     bodyOnly,
     `\uFEFF${privateKey}`,
     `Préambule\n${privateKey}\nFin`,
+    base64Pem,
+    base64Pem.replace(/(.{64})/g, '$1\n'),
+    withoutFooter,
+    privateKey.split('\n').map((line) => (line.includes('-----') ? line : line.replace(/(.{4})/g, '$1 '))).join('\n'),
   ];
   for (const variant of variants) {
     const normalized = normalizePrivateKey(variant);

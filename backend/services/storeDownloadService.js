@@ -30,6 +30,11 @@ function readSecret(envName, pathEnvName) {
   }
 }
 
+function wrapPem(label, body) {
+  const lines = body.match(/.{1,64}/g) || [body];
+  return `-----BEGIN ${label}-----\n${lines.join('\n')}\n-----END ${label}-----`;
+}
+
 function normalizePrivateKey(value) {
   let raw = String(value || '').replace(/^\uFEFF/, '').trim();
   if (!raw) return '';
@@ -40,15 +45,23 @@ function normalizePrivateKey(value) {
   const pemMatch = raw.match(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/);
   if (pemMatch) {
     const label = pemMatch[1];
-    const body = pemMatch[2].replace(/\s+/g, '');
+    const body = pemMatch[2].replace(/[^A-Za-z0-9+/=]/g, '');
     if (!body) return raw;
-    const lines = body.match(/.{1,64}/g) || [body];
-    return `-----BEGIN ${label}-----\n${lines.join('\n')}\n-----END ${label}-----`;
+    return wrapPem(label, body);
   }
-  const compact = raw.replace(/\s+/g, '');
-  if (/^[A-Za-z0-9+/=]+$/.test(compact) && compact.length > 100) {
-    const lines = compact.match(/.{1,64}/g) || [compact];
-    return `-----BEGIN PRIVATE KEY-----\n${lines.join('\n')}\n-----END PRIVATE KEY-----`;
+  const beginMatch = raw.match(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*)$/);
+  if (beginMatch) {
+    const label = beginMatch[1];
+    const body = beginMatch[2].split(/-----END/)[0].replace(/[^A-Za-z0-9+/=]/g, '');
+    if (body.length > 40) return wrapPem(label, body);
+  }
+  const compact = raw.replace(/[^A-Za-z0-9+/=]/g, '');
+  if (compact.length > 100 && /^[A-Za-z0-9+/=]+$/.test(raw.replace(/\s+/g, ''))) {
+    try {
+      const decoded = Buffer.from(compact, 'base64').toString('utf8').trim();
+      if (decoded.includes('-----BEGIN')) return normalizePrivateKey(decoded);
+    } catch (_) {}
+    return wrapPem('PRIVATE KEY', compact);
   }
   return raw;
 }
