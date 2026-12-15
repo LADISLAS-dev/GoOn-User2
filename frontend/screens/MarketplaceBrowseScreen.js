@@ -16,6 +16,19 @@ import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
 
 const TYPES = ['property', 'vehicle', 'job', 'service', 'item'];
+const DEMO_START_KEY = '@goon:marketplace-demo-start:v1';
+
+async function resolveDemoStartAt() {
+  try {
+    const stored = Number(await AsyncStorage.getItem(DEMO_START_KEY));
+    if (Number.isFinite(stored) && stored > 0) return stored;
+    const now = Date.now();
+    await AsyncStorage.setItem(DEMO_START_KEY, String(now));
+    return now;
+  } catch (_) {
+    return Date.now();
+  }
+}
 const LISTING_VISUALS = {
   property: { Icon: House, color: '#236E62', background: '#E4F3ED' },
   vehicle: { Icon: Car, color: '#25639B', background: '#E6F1FB' },
@@ -25,21 +38,23 @@ const LISTING_VISUALS = {
   other: { Icon: Tag, color: '#526057', background: '#EDF1EE' },
 };
 
-export default function MarketplaceBrowseScreen({ navigation }) {
+export default function MarketplaceBrowseScreen({ navigation, route }) {
   const { activeLanguage } = useLanguage();
+  const initialSearch = String(route?.params?.search || '').trim();
   const { isGuest, user } = useUser();
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const isFrench = activeLanguage === 'fr';
   const [listings, setListings] = useState([]);
   const [favorites, setFavorites] = useState([]);
-  const [query, setQuery] = useState('');
-  const [submittedQuery, setSubmittedQuery] = useState('');
+  const [query, setQuery] = useState(initialSearch);
+  const [submittedQuery, setSubmittedQuery] = useState(initialSearch);
   const [type, setType] = useState('');
   const [transaction, setTransaction] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [demoFallback, setDemoFallback] = useState(false);
   const [selected, setSelected] = useState(null);
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const [busyFavoriteId, setBusyFavoriteId] = useState('');
@@ -62,8 +77,8 @@ export default function MarketplaceBrowseScreen({ navigation }) {
   const styles = useMemo(() => createStyles(), []);
 
   const copy = isFrench
-    ? { title: 'Petites annonces', search: 'Rechercher une annonce', all: 'Tout', property: 'Immobilier', vehicle: 'Véhicules', job: 'Emploi', service: 'Services', item: 'Objets', empty: 'Aucune annonce trouvée.', noCoordinates: 'Aucune annonce géolocalisée pour le moment.', error: 'Impossible de charger les annonces.', location: 'Localisation', priceOnRequest: 'Sur demande', contact: 'Voir le profil', message: 'Contacter par message', map: 'Ouvrir dans Plans', favorite: 'Enregistrer l’annonce', unfavorite: 'Retirer des annonces enregistrées', close: 'Fermer', listView: 'Liste', mapView: 'Carte', profile: 'Profil', promptTitle: 'À la recherche d’une opportunité ?', promptDetail: 'Parcourez les offres d’emploi et les annonces près de vous.', browseJobs: 'Voir les offres d’emploi', preferences: 'Vos préférences', allCategories: 'Toutes les catégories', listTitle: 'Annonces pour vous', recent: 'Nouveau', viewListing: 'Voir l’annonce', unknownCompany: 'Annonce GoOn', demo: 'TEST', demoNotice: 'Annonce fictive de démonstration; aucun contact réel n’est envoyé.' }
-    : { title: 'Classifieds', search: 'Search listings', all: 'All', property: 'Property', vehicle: 'Vehicles', job: 'Jobs', service: 'Services', item: 'Items', empty: 'No listings found.', noCoordinates: 'No located listings yet.', error: 'Unable to load listings.', location: 'Location', priceOnRequest: 'On request', contact: 'View profile', message: 'Message seller', map: 'Open in maps', favorite: 'Save listing', unfavorite: 'Remove saved listing', close: 'Close', listView: 'List', mapView: 'Map', profile: 'Profile', promptTitle: 'Looking for your next opportunity?', promptDetail: 'Explore job openings and local listings.', browseJobs: 'Browse job listings', preferences: 'Your preferences', allCategories: 'All categories', listTitle: 'Listings for you', recent: 'New', viewListing: 'View listing', unknownCompany: 'GoOn listing', demo: 'TEST', demoNotice: 'Fictional demo listing; no real contact is sent.' };
+    ? { title: 'Petites annonces', search: 'Rechercher une annonce', all: 'Tout', property: 'Immobilier', vehicle: 'Véhicules', job: 'Emploi', service: 'Services', item: 'Objets', empty: 'Aucune annonce trouvée.', noCoordinates: 'Aucune annonce géolocalisée pour le moment.', error: 'Impossible de charger les annonces.', location: 'Localisation', priceOnRequest: 'Sur demande', contact: 'Voir le profil', message: 'Contacter par message', map: 'Ouvrir dans Plans', favorite: 'Enregistrer l’annonce', unfavorite: 'Retirer des annonces enregistrées', close: 'Fermer', listView: 'Liste', mapView: 'Carte', profile: 'Profil', promptTitle: 'À la recherche d’une opportunité ?', promptDetail: 'Parcourez les offres d’emploi et les annonces près de vous.', browseJobs: 'Voir les offres d’emploi', preferences: 'Vos préférences', allCategories: 'Toutes les catégories', listTitle: 'Annonces pour vous', recent: 'Nouveau', viewListing: 'Voir l’annonce', unknownCompany: 'Annonce GoOn', demo: 'TEST', demoNotice: 'Annonce fictive de démonstration; aucun contact réel n’est envoyé.', demoFallbackNotice: 'Serveur momentanément indisponible : annonces de démonstration affichées.' }
+    : { title: 'Classifieds', search: 'Search listings', all: 'All', property: 'Property', vehicle: 'Vehicles', job: 'Jobs', service: 'Services', item: 'Items', empty: 'No listings found.', noCoordinates: 'No located listings yet.', error: 'Unable to load listings.', location: 'Location', priceOnRequest: 'On request', contact: 'View profile', message: 'Message seller', map: 'Open in maps', favorite: 'Save listing', unfavorite: 'Remove saved listing', close: 'Close', listView: 'List', mapView: 'Map', profile: 'Profile', promptTitle: 'Looking for your next opportunity?', promptDetail: 'Explore job openings and local listings.', browseJobs: 'Browse job listings', preferences: 'Your preferences', allCategories: 'All categories', listTitle: 'Listings for you', recent: 'New', viewListing: 'View listing', unknownCompany: 'GoOn listing', demo: 'TEST', demoNotice: 'Fictional demo listing; no real contact is sent.', demoFallbackNotice: 'Server temporarily unavailable: demo listings shown.' };
 
   const load = useCallback(async (silent = false, overrides = {}) => {
     if (silent) setRefreshing(true);
@@ -76,8 +91,9 @@ export default function MarketplaceBrowseScreen({ navigation }) {
         transaction: ['property', 'vehicle'].includes(overrides.type ?? type) ? transaction : '',
       });
       const apiListings = result?.data || [];
+      const demoStartedAt = __DEV__ ? await resolveDemoStartAt() : null;
       const currentListings = __DEV__
-        ? [...apiListings, ...getDemoMarketplaceListings({ listingType: overrides.type ?? type, transaction, query: overrides.q ?? submittedQuery, isFrench })]
+        ? [...apiListings, ...getDemoMarketplaceListings({ listingType: overrides.type ?? type, transaction, query: overrides.q ?? submittedQuery, isFrench, startedAt: demoStartedAt })]
         : apiListings;
       setListings(currentListings);
       try {
@@ -97,9 +113,21 @@ export default function MarketplaceBrowseScreen({ navigation }) {
         console.warn('marketplace seen listings could not be saved:', storageError?.message || storageError);
       }
       setError('');
+      setDemoFallback(false);
     } catch (loadError) {
-      setListings(__DEV__ ? getDemoMarketplaceListings({ listingType: overrides.type ?? type, transaction, query: overrides.q ?? submittedQuery, isFrench }) : []);
-      setError(loadError?.response?.data?.error || copy.error);
+      const demoStartedAt = __DEV__ ? await resolveDemoStartAt() : null;
+      const demoListings = __DEV__
+        ? getDemoMarketplaceListings({ listingType: overrides.type ?? type, transaction, query: overrides.q ?? submittedQuery, isFrench, startedAt: demoStartedAt })
+        : [];
+      setListings(demoListings);
+      if (demoListings.length) {
+        // Demo cards stay visible, so show a discreet notice instead of a red error.
+        setDemoFallback(true);
+        setError('');
+      } else {
+        setDemoFallback(false);
+        setError(loadError?.response?.data?.error || copy.error);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -384,6 +412,7 @@ export default function MarketplaceBrowseScreen({ navigation }) {
           </TouchableOpacity>
         ))}
       </View>
+      {demoFallback ? <Text style={styles.demoNotice}>{copy.demoFallbackNotice}</Text> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {loading ? <ActivityIndicator color="#8B2FC9" style={styles.loader} /> : (
         viewMode === 'list' ? (
@@ -609,6 +638,7 @@ function createStyles() {
     viewListingButton: { alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, backgroundColor: '#8B2FC9' },
     viewListingText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
     error: { color: '#A83232', paddingHorizontal: 14, paddingVertical: 5, fontSize: 12 },
+    demoNotice: { color: '#8A5A12', backgroundColor: '#FFF4DC', marginHorizontal: 14, marginTop: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, fontSize: 12 },
     empty: { color: '#6B6478', textAlign: 'center', marginTop: 42, fontSize: 14 },
     modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.42)' },
     modalSheet: { maxHeight: '90%', padding: 18, paddingBottom: Platform.OS === 'ios' ? 34 : 18, borderTopLeftRadius: 18, borderTopRightRadius: 18, backgroundColor: '#FFFFFF' },

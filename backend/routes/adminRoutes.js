@@ -2,6 +2,11 @@ const express = require('express');
 const fs = require('fs').promises;
 const AuditLog = require('../models/AuditLog');
 const Banner = require('../models/Banner');
+const HeaderDecoration = require('../models/HeaderDecoration');
+const {
+  normalizeHeaderDecorationPayload,
+  serializeHeaderDecoration,
+} = require('../services/headerDecorationService');
 const PublicationView = require('../models/PublicationView');
 const SupportTicket = require('../models/SupportTicket');
 const AdminAssistanceSession = require('../models/AdminAssistanceSession');
@@ -284,7 +289,12 @@ router.patch('/delegations/:delegationId', async (req, res) => {
   }
 });
 
-const bannerFields = ['title', 'subtitle', 'description', 'price', 'ctaLabel', 'ctaUrl', 'mediaUrl', 'mediaType', 'bg', 'isActive', 'sortOrder', 'displayOptions'];
+const bannerFields = ['title', 'subtitle', 'description', 'price', 'ctaLabel', 'ctaUrl', 'mediaUrl', 'mediaType', 'durationDays', 'bg', 'isActive', 'sortOrder', 'displayOptions'];
+const BANNER_DAY_MS = 24 * 60 * 60 * 1000;
+const sanitizeBannerDurationDays = (value) => {
+  const days = Number(value);
+  return Number.isFinite(days) ? Math.min(90, Math.max(1, Math.round(days))) : 7;
+};
 
 async function saveAdminBanner(req, res) {
   try {
@@ -294,8 +304,20 @@ async function saveAdminBanner(req, res) {
     if (editing && !mongoose.Types.ObjectId.isValid(req.params.bannerId)) return res.status(400).json({ error: 'Identifiant de publicité invalide.' });
     const banner = editing ? await Banner.findById(req.params.bannerId) : new Banner({ ownerId: actorId });
     if (!banner) return res.status(404).json({ error: 'Publicité introuvable.' });
+    const previousDurationDays = editing ? Number(banner.durationDays) : null;
+    const hadExpiry = editing ? Boolean(banner.expiresAt) : false;
     const changedFields = bannerFields.filter((field) => Object.prototype.hasOwnProperty.call(req.body || {}, field));
     for (const field of changedFields) banner[field] = req.body[field];
+    if (changedFields.includes('durationDays')) {
+      const days = sanitizeBannerDurationDays(banner.durationDays);
+      banner.durationDays = days;
+      if (!editing || days !== previousDurationDays || !hadExpiry) {
+        banner.expiresAt = new Date(Date.now() + days * BANNER_DAY_MS);
+      }
+    } else if (!editing) {
+      banner.durationDays = 7;
+      banner.expiresAt = new Date(Date.now() + 7 * BANNER_DAY_MS);
+    }
     if (!Array.isArray(banner.bg) || banner.bg.length !== 2 || !banner.bg.every((color) => /^#[0-9a-f]{6}$/i.test(color))) return res.status(400).json({ error: 'Les couleurs doivent être au format hexadécimal.' });
     for (const field of ['ctaUrl', 'mediaUrl']) {
       const value = String(banner[field] || '').trim();
@@ -337,6 +359,107 @@ router.delete('/banners/:bannerId', async (req, res) => {
     return res.json({ success: true });
   } catch (error) {
     return res.status(500).json({ error: 'Impossible de supprimer la publicité.' });
+  }
+});
+
+router.post('/header-decorations/media', (req, res) => {
+  mediaUpload.single('media')(req, res, async (uploadError) => {
+    if (uploadError) return res.status(uploadError.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: uploadError.message || 'Média invalide.' });
+    if (!req.file) return res.status(400).json({ error: 'Choisissez une image ou un GIF.' });
+    try {
+      const { fileTypeFromBuffer } = await import('file-type');
+      const buffer = await fs.readFile(req.file.path);
+      const detectedType = await fileTypeFromBuffer(buffer);
+      const allowed = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+      if (!detectedType || !allowed.has(detectedType.mime)) {
+        await fs.unlink(req.file.path).catch(() => {});
+        return res.status(400).json({ error: 'Le fichier doit être une image PNG, JPG, WEBP ou un GIF.' });
+      }
+      const url = await storeUploadedFile(req.file, { folder: 'goon/header-decorations', localPrefix: '/uploads/' });
+      return res.json({
+        success: true,
+        data: { url, mediaType: detectedType.mime === 'image/gif' ? 'gif' : 'image', mime: detectedType.mime },
+      });
+    } catch (error) {
+      await fs.unlink(req.file.path).catch(() => {});
+      return res.status(500).json({ error: error.message || 'Impossible de stocker ce média.' });
+    }
+  });
+});
+
+router.get('/header-decorations', async (_req, res) => {
+  try {
+    const decorations = await HeaderDecoration.find({}).sort({ sortOrder: 1, updatedAt: -1, _id: -1 }).lean();
+    return res.json({ success: true, data: decorations.map(serializeHeaderDecoration) });
+  } catch (_) {
+    return res.status(500).json({ error: 'Impossible de charger les décorations d’en-tête.' });
+  }
+});
+
+async function saveHeaderDecoration(req, res) {
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    const editing = Boolean(req.params.decorationId);
+    let decoration = null;
+    if (editing) {
+      if (!mongoose.Types.ObjectId.isValid(req.params.decorationId)) return res.status(400).json({ error: 'Identifiant de décoration invalide.' });
+      decoration = await HeaderDecoration.findById(req.params.decorationId);
+      if (!decoration) return res.status(404).json({ error: 'Décoration introuvable.' });
+    }
+    const payload = normalizeHeaderDecorationPayload(req.body || {}, editing ? decoration.toObject() : null);
+    if (editing) {
+      const changedFields = [];
+      const previousValues = {};
+      for (const [field, value] of Object.entries(payload)) {
+        const previous = decoration[field];
+        const previousTime = previous instanceof Date || field === 'startAt' || field === 'endAt' ? (previous ? new Date(previous).getTime() : null) : previous;
+        const nextTime = value instanceof Date || field === 'startAt' || field === 'endAt' ? (value ? new Date(value).getTime() : null) : value;
+        if (String(previousTime ?? '') !== String(nextTime ?? '') || (typeof previousTime !== typeof nextTime && previousTime !== null && nextTime !== null && previousTime !== nextTime)) {
+          previousValues[field] = previous ?? null;
+          decoration[field] = value;
+          changedFields.push(field);
+        }
+      }
+      if (!changedFields.length) return res.json({ success: true, data: serializeHeaderDecoration(decoration) });
+      decoration.updatedBy = actorId;
+      const auditEvent = { scope: 'platform', actorId, action: 'header_decoration.update', entityType: 'header_decoration', entityId: String(decoration._id), changedFields };
+      if (!await logAuditEvent(req, { ...auditEvent, action: 'header_decoration.update_attempt' })) return res.status(503).json({ error: 'Journal d’audit indisponible; aucun changement n’a été appliqué.' });
+      await decoration.save();
+      await logAuditEvent(req, auditEvent);
+      return res.json({ success: true, data: serializeHeaderDecoration(decoration) });
+    }
+    const created = await HeaderDecoration.create({ ...payload, createdBy: actorId, updatedBy: actorId });
+    const auditEvent = { scope: 'platform', actorId, action: 'header_decoration.create', entityType: 'header_decoration', entityId: String(created._id), changedFields: Object.keys(payload) };
+    if (!await logAuditEvent(req, { ...auditEvent, action: 'header_decoration.create_attempt' })) {
+      await HeaderDecoration.deleteOne({ _id: created._id }).catch(() => {});
+      return res.status(503).json({ error: 'Journal d’audit indisponible; la décoration n’a pas été créée.' });
+    }
+    await logAuditEvent(req, auditEvent);
+    return res.status(201).json({ success: true, data: serializeHeaderDecoration(created) });
+  } catch (error) {
+    if (error?.status === 400) return res.status(400).json({ error: error.message });
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') return res.status(400).json({ error: 'Données de décoration invalides.' });
+    return res.status(500).json({ error: 'Impossible d’enregistrer la décoration.' });
+  }
+}
+
+router.post('/header-decorations', saveHeaderDecoration);
+router.patch('/header-decorations/:decorationId', saveHeaderDecoration);
+router.delete('/header-decorations/:decorationId', async (req, res) => {
+  try {
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+    if (!mongoose.Types.ObjectId.isValid(req.params.decorationId)) return res.status(400).json({ error: 'Identifiant de décoration invalide.' });
+    const decoration = await HeaderDecoration.findById(req.params.decorationId);
+    if (!decoration) return res.status(404).json({ error: 'Décoration introuvable.' });
+    const auditEvent = { scope: 'platform', actorId, action: 'header_decoration.delete', entityType: 'header_decoration', entityId: String(decoration._id) };
+    if (!await logAuditEvent(req, { ...auditEvent, action: 'header_decoration.delete_attempt' })) return res.status(503).json({ error: 'Journal d’audit indisponible; aucune suppression n’a été appliquée.' });
+    await HeaderDecoration.deleteOne({ _id: decoration._id });
+    await logAuditEvent(req, auditEvent);
+    return res.json({ success: true });
+  } catch (_) {
+    return res.status(500).json({ error: 'Impossible de supprimer la décoration.' });
   }
 });
 

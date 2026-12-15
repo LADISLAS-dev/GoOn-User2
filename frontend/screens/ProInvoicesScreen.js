@@ -392,7 +392,7 @@ export default function ProInvoicesScreen({ companyId }) {
           <Text style={styles.title}>{copy.title}</Text>
           <Text style={styles.subtitle}>{copy.subtitle}</Text>
         </View>
-        {capabilities.canCreate && <TouchableOpacity style={styles.addButton} onPress={() => { setEditingInvoiceId(null); setCreateVisible(true); }}><Text style={styles.addButtonText}>＋</Text></TouchableOpacity>}
+        {capabilities.canCreate && <TouchableOpacity style={styles.addButton} onPress={() => { setEditingInvoiceId(null); setError(''); setCreateVisible(true); }}><Text style={styles.addButtonText}>＋</Text></TouchableOpacity>}
       </View>
 
       {!!notice && <Text style={styles.notice}>{notice}</Text>}
@@ -456,6 +456,7 @@ export default function ProInvoicesScreen({ companyId }) {
             ))}
             <TouchableOpacity style={styles.secondaryButton} onPress={() => setLines((current) => [...current, { ...INITIAL_LINE }])}><Text style={styles.secondaryButtonText}>＋ {copy.addLine}</Text></TouchableOpacity>
             <TextInput style={[styles.input, styles.notesInput]} placeholder={copy.notes} value={notes} onChangeText={setNotes} multiline maxLength={1500} />
+            {!!error && <Text accessibilityRole="alert" style={styles.modalError}>{error}</Text>}
             <TouchableOpacity style={styles.primaryButton} onPress={createDraft} disabled={isSaving}><Text style={styles.primaryButtonText}>{isSaving ? '…' : copy.saveDraft}</Text></TouchableOpacity>
           </ScrollView>
         </View></View>
@@ -587,6 +588,7 @@ const styles = StyleSheet.create({
   taxInput: { width: 67 },
   removeLine: { color: COLORS.danger, fontSize: 11, fontWeight: '700', marginBottom: 7 },
   notesInput: { minHeight: 60, paddingTop: 9, marginTop: 8 },
+  modalError: { color: COLORS.danger, fontSize: 12, lineHeight: 17, marginTop: 6 },
   primaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 9, borderRadius: 8, backgroundColor: COLORS.accent },
   secondaryButton: { minHeight: 42, alignItems: 'center', justifyContent: 'center', marginTop: 8, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
   secondaryButtonText: { color: COLORS.textSoft, fontSize: 11, fontWeight: '800' },

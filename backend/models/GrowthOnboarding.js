@@ -11,6 +11,7 @@ const growthOnboardingSchema = new mongoose.Schema({
   version: { type: Number, default: 1 },
   interests: { type: [String], default: [] },
   favoriteCategories: { type: [String], default: [] },
+  hiddenCategories: { type: [String], default: [] },
   locationPermission: { type: String, enum: ['unknown', 'granted', 'denied', 'skipped'], default: 'unknown' },
   notificationsPermission: { type: String, enum: ['unknown', 'granted', 'denied', 'skipped'], default: 'unknown' },
   profileImported: { type: Boolean, default: false },

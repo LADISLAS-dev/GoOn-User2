@@ -16,6 +16,8 @@ const bannerSchema = new mongoose.Schema(
     ctaUrl: { type: String, trim: true, maxlength: 500, default: '' },
     mediaUrl: { type: String, trim: true, default: '' },
     mediaType: { type: String, enum: ['image', 'video', 'none'], default: 'none' },
+    durationDays: { type: Number, min: 1, max: 90, default: 7 },
+    expiresAt: { type: Date, default: null, index: true },
     displayOptions: {
       title: { type: Boolean, default: true },
       subtitle: { type: Boolean, default: true },

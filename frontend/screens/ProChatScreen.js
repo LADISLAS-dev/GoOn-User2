@@ -14,7 +14,7 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Check, Image as ImageIcon, Paperclip, Send } from 'lucide-react-native';
+import { Ban, Check, ChevronLeft, Image as ImageIcon, Lock, Paperclip, Send, Video } from 'lucide-react-native';
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useUser } from "../context/UserContext";
@@ -37,6 +37,8 @@ import { useNotifications } from "../context/NotificationContext";
 import { useLanguage } from "../context/LanguageContext";
 import { Image } from "react-native";
 import { API_URL } from "../env";
+import { navigate as navigateRoot } from "../navigation/navigationRef";
+import { createCallRoomUrl } from "../utils/videoMeetingUrl";
 
 const PURPLE = "#7C3AED";
 
@@ -156,7 +158,7 @@ export default function ChatScreen(props) {
     markMessageNotificationsBySender,
     setActiveMessageConversation,
   } = useNotifications();
-  const { t } = useLanguage();
+  const { t, activeLanguage } = useLanguage();
 
   const [company, setCompany]   = useState(null);
   const [text, setText]         = useState("");
@@ -168,6 +170,7 @@ export default function ChatScreen(props) {
   const [sending, setSending]   = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [startingCall, setStartingCall] = useState(false);
   const [activeOwnMessageId, setActiveOwnMessageId] = useState(null);
   const [editingMessageId, setEditingMessageId] = useState(null);
 
@@ -600,6 +603,49 @@ export default function ChatScreen(props) {
     }
   };
 
+  const joinVideoCall = useCallback((callUrl) => {
+    if (!callUrl) return;
+    navigateRoot('VideoCall', {
+      meetingUrl: callUrl,
+      roomLabel: selectedUser?.name || t('videoCallTitle'),
+    });
+  }, [selectedUser?.name, t]);
+
+  const startVideoCall = async () => {
+    if (!companyId || !selectedUser?._id || startingCall || sending || !user?._id) return;
+    setStartingCall(true);
+    setAttachMenuOpen(false);
+    setActiveOwnMessageId(null);
+    const callUrl = createCallRoomUrl(companyId);
+    const tempMsg = {
+      _id: `temp_call_${Date.now()}`,
+      text: '',
+      callUrl,
+      senderId: user._id,
+      receiverId: selectedUser._id,
+      createdAt: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, tempMsg]);
+    try {
+      const created = await sendMessageApi({
+        companyId,
+        receiverId: selectedUser._id,
+        text: '',
+        callUrl,
+        language: activeLanguage,
+      });
+      setMessages((prev) => prev.map((m) => (m._id === tempMsg._id ? created : m)));
+      stopTyping();
+      joinVideoCall(callUrl);
+    } catch (err) {
+      console.warn('Start video call failed:', err);
+      setMessages((prev) => prev.filter((m) => m._id !== tempMsg._id));
+      Alert.alert(t('videoCallFailedTitle'), err?.response?.data?.error || t('videoCallFailedBody'));
+    } finally {
+      setStartingCall(false);
+    }
+  };
+
   const openAttachment = async (url) => {
     const target = fileUrl(url);
     if (!target) return;
@@ -715,8 +761,13 @@ export default function ChatScreen(props) {
             </Text>
           </View>
         ) : (
-          <TouchableOpacity onPress={() => setSelectedUser(null)} style={styles.backBtn}>
-            <Text style={styles.backBtnText}>{t('back')}</Text>
+          <TouchableOpacity
+            onPress={() => setSelectedUser(null)}
+            style={styles.backBtn}
+            accessibilityRole="button"
+            accessibilityLabel={t('back')}
+          >
+            <ChevronLeft size={21} color="#FFFFFF" />
           </TouchableOpacity>
         )}
         <View style={{ flex: 1 }}>
@@ -734,6 +785,21 @@ export default function ChatScreen(props) {
           )}
         </View>
         {selectedUser ? (
+          <TouchableOpacity
+            style={[styles.callHeaderBtn, (startingCall || sending) && styles.callHeaderBtnDisabled]}
+            onPress={startVideoCall}
+            disabled={startingCall || sending}
+            activeOpacity={0.82}
+            accessibilityRole="button"
+            accessibilityLabel={t('videoCallAction')}
+          >
+            {startingCall
+              ? <ActivityIndicator size="small" color="#FFFFFF" />
+              : <Video size={19} color="#FFFFFF" strokeWidth={2.4} />
+            }
+          </TouchableOpacity>
+        ) : null}
+        {selectedUser ? (
           <Avatar
             src={resolveUserAvatar(selectedUser)}
             name={selectedUser.name}
@@ -742,8 +808,14 @@ export default function ChatScreen(props) {
           />
         ) : null}
         {selectedUser ? (
-          <TouchableOpacity style={styles.blockBtn} onPress={handleBlockUser} activeOpacity={0.7}>
-            <Text style={styles.blockBtnText}>🚫</Text>
+          <TouchableOpacity
+            style={styles.blockBtn}
+            onPress={handleBlockUser}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={t('blockUserTitle')}
+          >
+            <Ban size={17} color="#FFFFFF" strokeWidth={2.3} />
           </TouchableOpacity>
         ) : null}
 
@@ -840,6 +912,46 @@ export default function ChatScreen(props) {
                     />
                   ) : null}
                   <View style={[styles.bubbleWrap, isMe && styles.bubbleWrapMe]}>
+                    {item.callUrl ? (
+                      <TouchableOpacity
+                        activeOpacity={0.92}
+                        delayLongPress={180}
+                        onLongPress={() => {
+                          if (isMe) setActiveOwnMessageId(item._id);
+                        }}
+                        onPress={() => {
+                          setActiveOwnMessageId(null);
+                          joinVideoCall(item.callUrl);
+                        }}
+                        style={styles.callCard}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('videoCallJoin')}
+                      >
+                        <View pointerEvents="none" style={styles.callCardGlowOne} />
+                        <View pointerEvents="none" style={styles.callCardGlowTwo} />
+                        <View style={styles.callCardTop}>
+                          <View style={styles.callCardIconRing}>
+                            <View style={styles.callCardIconWrap}>
+                              <Video size={18} color="#FFFFFF" strokeWidth={2.4} />
+                            </View>
+                          </View>
+                          <View style={styles.callCardCopy}>
+                            <Text style={styles.callCardTitle}>{t('videoCallTitle')}</Text>
+                            <Text style={styles.callCardSubtitle} numberOfLines={2}>
+                              {isMe ? t('videoCallSent') : t('videoCallReceived')}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.callCardSecureRow}>
+                          <Lock size={12} color="#F7B38E" strokeWidth={2.4} />
+                          <Text style={styles.callCardSecureText}>{t('videoCallPrivateRoom')}</Text>
+                        </View>
+                        <View style={styles.callCardBtn}>
+                          <Video size={16} color="#FFFFFF" strokeWidth={2.5} />
+                          <Text style={styles.callCardBtnText}>{t('videoCallJoin')}</Text>
+                        </View>
+                      </TouchableOpacity>
+                    ) : (
                     <TouchableOpacity
                       activeOpacity={0.9}
                       delayLongPress={180}
@@ -886,6 +998,7 @@ export default function ChatScreen(props) {
                         </Text>
                       )}
                     </TouchableOpacity>
+                    )}
 
                     {isMe && activeOwnMessageId === item._id ? (
                       <View style={[styles.messageActions, styles.messageActionsMe]}>
@@ -1022,23 +1135,42 @@ const styles = StyleSheet.create({
   headerUserAvatarText: {
     fontSize: 10,
   },
-  blockBtn: {
-    marginLeft: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: "rgba(255,255,255,0.15)",
+  callHeaderBtn: {
+    width: 40,
+    height: 38,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F47732",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.24)",
+    shadowColor: "#3B1060",
+    shadowOpacity: 0.24,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
   },
-  blockBtnText: {
-    fontSize: 16,
+  callHeaderBtnDisabled: {
+    opacity: 0.6,
+  },
+  blockBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.16)",
   },
   backBtn: {
-    backgroundColor: "#F3F4F6",
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.18)",
   },
-  backBtnText: { color: "#444", fontWeight: "700", fontSize: 12 },
 
   userItem: {
     backgroundColor: "#fff",
@@ -1139,6 +1271,111 @@ const styles = StyleSheet.create({
   },
   bubbleMe:     { backgroundColor: PURPLE, borderBottomRightRadius: 4 },
   bubbleThem:   { backgroundColor: "#fff", borderBottomLeftRadius: 4 },
+  callCard: {
+    width: 252,
+    borderRadius: 22,
+    padding: 16,
+    gap: 12,
+    backgroundColor: "#26123D",
+    borderWidth: 1,
+    borderColor: "rgba(244,119,50,0.28)",
+    overflow: "hidden",
+    shadowColor: "#1B1029",
+    shadowOpacity: 0.24,
+    shadowOffset: { width: 0, height: 8 },
+    shadowRadius: 16,
+    elevation: 6,
+  },
+  callCardGlowOne: {
+    position: "absolute",
+    top: -46,
+    right: -40,
+    width: 132,
+    height: 132,
+    borderRadius: 66,
+    backgroundColor: "rgba(139,47,201,0.38)",
+  },
+  callCardGlowTwo: {
+    position: "absolute",
+    bottom: -44,
+    left: -36,
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    backgroundColor: "rgba(244,119,50,0.16)",
+  },
+  callCardTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  callCardIconRing: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(244,119,50,0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(244,119,50,0.38)",
+  },
+  callCardIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F47732",
+  },
+  callCardCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  callCardTitle: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "800",
+    letterSpacing: -0.2,
+  },
+  callCardSubtitle: {
+    color: "#D4C2E8",
+    fontSize: 11.5,
+    fontWeight: "600",
+    marginTop: 3,
+    lineHeight: 16,
+  },
+  callCardSecureRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 2,
+  },
+  callCardSecureText: {
+    color: "#F7B38E",
+    fontSize: 10.5,
+    fontWeight: "700",
+    letterSpacing: 0.2,
+  },
+  callCardBtn: {
+    minHeight: 42,
+    borderRadius: 13,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#F47732",
+    shadowColor: "#F47732",
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+  },
+  callCardBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.1,
+  },
   bubbleText:   { fontSize: 15, color: "#333" },
   bubbleTextMe: { color: "#fff" },
   imageWrap: {

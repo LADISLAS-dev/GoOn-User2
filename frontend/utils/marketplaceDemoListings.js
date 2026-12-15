@@ -1,4 +1,7 @@
-const publishedAt = new Date().toISOString();
+// Test listings stay visible for a limited time, then disappear like real ads.
+export const DEMO_LISTINGS_TTL_DAYS = 14;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_PUBLISHED_AT = new Date().toISOString();
 
 const DEMO_LISTINGS = [
   {
@@ -12,8 +15,8 @@ const DEMO_LISTINGS = [
     currency: 'XOF',
     location: 'Dakar, Sénégal',
     companyId: { _id: 'demo-company-novatech', name: 'NovaTech (TEST)' },
-    publishedAt,
-    createdAt: publishedAt,
+    publishedAt: DEFAULT_PUBLISHED_AT,
+    createdAt: DEFAULT_PUBLISHED_AT,
     testOnly: true,
   },
   {
@@ -27,8 +30,8 @@ const DEMO_LISTINGS = [
     currency: 'XOF',
     location: 'Abidjan, Côte d’Ivoire',
     companyId: { _id: 'demo-company-horizon', name: 'Cabinet Horizon (TEST)' },
-    publishedAt,
-    createdAt: publishedAt,
+    publishedAt: DEFAULT_PUBLISHED_AT,
+    createdAt: DEFAULT_PUBLISHED_AT,
     testOnly: true,
   },
   {
@@ -42,8 +45,8 @@ const DEMO_LISTINGS = [
     currency: 'XOF',
     location: 'Douala, Cameroun',
     companyId: { _id: 'demo-company-goon', name: 'GoOn Services (TEST)' },
-    publishedAt,
-    createdAt: publishedAt,
+    publishedAt: DEFAULT_PUBLISHED_AT,
+    createdAt: DEFAULT_PUBLISHED_AT,
     testOnly: true,
   },
   {
@@ -62,8 +65,8 @@ const DEMO_LISTINGS = [
     location: 'Dakar, Sénégal',
     coordinates: { latitude: 14.7167, longitude: -17.4677 },
     companyId: { _id: 'demo-company-property', name: 'Horizon Immobilier (TEST)' },
-    publishedAt,
-    createdAt: publishedAt,
+    publishedAt: DEFAULT_PUBLISHED_AT,
+    createdAt: DEFAULT_PUBLISHED_AT,
     testOnly: true,
   },
   {
@@ -81,8 +84,8 @@ const DEMO_LISTINGS = [
     location: 'Dakar, Sénégal',
     coordinates: { latitude: 14.7167, longitude: -17.4677 },
     companyId: { _id: 'demo-company-property', name: 'Horizon Immobilier (TEST)' },
-    publishedAt,
-    createdAt: publishedAt,
+    publishedAt: DEFAULT_PUBLISHED_AT,
+    createdAt: DEFAULT_PUBLISHED_AT,
     testOnly: true,
   },
   {
@@ -100,8 +103,8 @@ const DEMO_LISTINGS = [
     location: 'Abidjan, Côte d’Ivoire',
     coordinates: { latitude: 5.36, longitude: -4.0083 },
     companyId: { _id: 'demo-company-auto', name: 'Auto Horizon (TEST)' },
-    publishedAt,
-    createdAt: publishedAt,
+    publishedAt: DEFAULT_PUBLISHED_AT,
+    createdAt: DEFAULT_PUBLISHED_AT,
     testOnly: true,
   },
   {
@@ -120,8 +123,8 @@ const DEMO_LISTINGS = [
     location: 'Abidjan, Côte d’Ivoire',
     coordinates: { latitude: 5.36, longitude: -4.0083 },
     companyId: { _id: 'demo-company-auto', name: 'Auto Horizon (TEST)' },
-    publishedAt,
-    createdAt: publishedAt,
+    publishedAt: DEFAULT_PUBLISHED_AT,
+    createdAt: DEFAULT_PUBLISHED_AT,
     testOnly: true,
   },
   {
@@ -138,8 +141,8 @@ const DEMO_LISTINGS = [
     location: 'Douala, Cameroun',
     coordinates: { latitude: 4.0511, longitude: 9.7679 },
     companyId: { _id: 'demo-company-cleaning', name: 'Maison Claire (TEST)' },
-    publishedAt,
-    createdAt: publishedAt,
+    publishedAt: DEFAULT_PUBLISHED_AT,
+    createdAt: DEFAULT_PUBLISHED_AT,
     testOnly: true,
   },
   {
@@ -156,15 +159,27 @@ const DEMO_LISTINGS = [
     location: 'Dakar, Sénégal',
     coordinates: { latitude: 14.7167, longitude: -17.4677 },
     companyId: { _id: 'demo-company-items', name: 'Atelier Local (TEST)' },
-    publishedAt,
-    createdAt: publishedAt,
+    publishedAt: DEFAULT_PUBLISHED_AT,
+    createdAt: DEFAULT_PUBLISHED_AT,
     testOnly: true,
   },
 ];
 
-export function getDemoMarketplaceListings({ listingType = '', transaction = '', query = '', limit = 30, isFrench = true } = {}) {
+export function getDemoMarketplaceListings({
+  listingType = '',
+  transaction = '',
+  query = '',
+  limit = 30,
+  isFrench = true,
+  now = Date.now(),
+  startedAt = null,
+} = {}) {
   const normalizedType = String(listingType || '').trim().toLowerCase();
   const normalizedQuery = String(query || '').trim().toLowerCase();
+  const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const startMs = Number(startedAt) > 0 ? Number(startedAt) : null;
+  if (startMs && nowMs - startMs >= DEMO_LISTINGS_TTL_DAYS * DAY_MS) return [];
+  const publishedAt = new Date(startMs || nowMs).toISOString();
   return DEMO_LISTINGS
     .filter((listing) => (!normalizedType || listing.listingType === normalizedType)
       && (!transaction || !['property', 'vehicle'].includes(normalizedType) || (normalizedType === 'property' ? listing.propertyTransaction : listing.vehicleTransaction) === transaction)
@@ -181,6 +196,8 @@ export function getDemoMarketplaceListings({ listingType = '', transaction = '',
     .slice(0, Math.max(0, Number(limit) || 30))
     .map((listing) => ({
       ...listing,
+      publishedAt,
+      createdAt: publishedAt,
       title: isFrench ? listing.title : listing.titleEn || listing.title,
       category: isFrench ? listing.category : listing.categoryEn || listing.category,
       description: isFrench ? listing.descriptionFr : listing.descriptionEn,

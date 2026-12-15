@@ -4,6 +4,7 @@ import {
   Alert,
   Linking,
   Platform,
+  Share,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -11,13 +12,27 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
+import { X } from 'lucide-react-native';
+import * as Device from 'expo-device';
 import { useLanguage } from '../context/LanguageContext';
 import { normalizeMeetingUrl, isAllowedMeetingNavigation } from '../utils/videoMeetingUrl';
 
+const TEXT_SELECTION_SCRIPT = `
+(function () {
+  var style = document.createElement('style');
+  style.textContent = '* { -webkit-user-select: text !important; user-select: text !important; -webkit-touch-callout: default !important; }';
+  if (document.head) document.head.appendChild(style);
+})();
+true;
+`;
+
 export default function VideoCallScreen({ route, navigation }) {
-  const { t } = useLanguage();
+  const { t, activeLanguage } = useLanguage();
+  const isFrench = activeLanguage === 'fr';
+  const isSimulator = Device.isDevice === false;
   const meetingUrl = route?.params?.meetingUrl || '';
   const roomLabel = route?.params?.roomLabel || t('videoRoomLabel');
+  const [linkCopied, setLinkCopied] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [webviewKey, setWebviewKey] = useState(0);
   const [showStuckHelp, setShowStuckHelp] = useState(false);
@@ -74,20 +89,56 @@ export default function VideoCallScreen({ route, navigation }) {
     }
   };
 
+  const copyMeetingLink = async () => {
+    if (!finalUrl) return;
+    try {
+      const clipboard = await import('expo-clipboard').catch(() => null);
+      if (clipboard?.setStringAsync) {
+        await clipboard.setStringAsync(finalUrl);
+        setLinkCopied(true);
+      } else {
+        await Share.share({ message: finalUrl });
+      }
+    } catch (_) {
+      setLinkCopied(false);
+    }
+  };
+
+  const simulatorTitle = isFrench ? 'Visio indisponible sur le simulateur' : 'Video call unavailable on the simulator';
+  const simulatorBody = isFrench
+    ? 'Le simulateur iPhone ferme l’application quand la visio active le micro. Copie le lien de la salle ou ouvre GoOn sur un vrai iPhone pour lancer l’appel.'
+    : 'The iPhone simulator closes the app when the call turns on the microphone. Copy the room link or open GoOn on a real iPhone to start the call.';
+  const copyLinkLabel = isFrench ? 'Copier le lien' : 'Copy link';
+  const copiedLabel = isFrench ? 'Lien copié' : 'Link copied';
+
+  const header = (
+    <View style={styles.header}>
+      <TouchableOpacity onPress={() => navigation.goBack()} activeOpacity={0.8} style={styles.headerPill}>
+        <X size={15} color="#FFFFFF" />
+        <Text style={styles.headerBtn}>{t('videoClose')}</Text>
+      </TouchableOpacity>
+
+      <Text selectable style={styles.headerTitle} numberOfLines={1}>{roomLabel}</Text>
+
+      {finalUrl && !isSimulator ? (
+        <TouchableOpacity onPress={handleOpenExternally} activeOpacity={0.8} style={styles.headerPillPrimary}>
+          <Text style={styles.headerBtnPrimary}>{t('videoExternal')}</Text>
+        </TouchableOpacity>
+      ) : (
+        <View style={styles.headerSpacer} />
+      )}
+    </View>
+  );
+
   if (!finalUrl) {
     return (
       <SafeAreaView style={styles.safe}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => navigation.goBack()} activeOpacity={0.8}>
-            <Text style={styles.headerBtn}>{t('videoClose')}</Text>
-          </TouchableOpacity>
-          <Text style={styles.headerTitle} numberOfLines={1}>{roomLabel}</Text>
-          <View style={styles.headerSpacer} />
-        </View>
-
+        {header}
         <View style={styles.centered}>
-          <Text style={styles.errorTitle}>{t('videoMissingLinkTitle')}</Text>
-          <Text style={styles.errorSub}>{t('videoMissingLinkBody')}</Text>
+          <View style={styles.errorCard}>
+            <Text style={styles.errorTitle}>{t('videoMissingLinkTitle')}</Text>
+            <Text selectable style={styles.errorSub}>{t('videoMissingLinkBody')}</Text>
+          </View>
         </View>
       </SafeAreaView>
     );
@@ -95,25 +146,30 @@ export default function VideoCallScreen({ route, navigation }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} activeOpacity={0.8}>
-          <Text style={styles.headerBtn}>{t('videoClose')}</Text>
-        </TouchableOpacity>
+      {header}
 
-        <Text style={styles.headerTitle} numberOfLines={1}>{roomLabel}</Text>
-
-        <TouchableOpacity onPress={handleOpenExternally} activeOpacity={0.8}>
-          <Text style={styles.headerBtn}>{t('videoExternal')}</Text>
-        </TouchableOpacity>
-      </View>
-
-      {loadError ? (
+      {isSimulator ? (
         <View style={styles.centered}>
-          <Text style={styles.errorTitle}>{t('videoConnectionFailedTitle')}</Text>
-          <Text style={styles.errorSub}>{t('videoConnectionFailedBody')}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={handleOpenExternally} activeOpacity={0.85}>
-            <Text style={styles.retryText}>{t('videoOpenBrowser')}</Text>
-          </TouchableOpacity>
+          <View style={styles.errorCard}>
+            <Text style={styles.errorTitle}>{simulatorTitle}</Text>
+            <Text selectable style={styles.errorSub}>{simulatorBody}</Text>
+            <View style={styles.linkBox}>
+              <Text selectable style={styles.linkText}>{finalUrl}</Text>
+            </View>
+            <TouchableOpacity style={styles.retryBtn} onPress={copyMeetingLink} activeOpacity={0.85}>
+              <Text style={styles.retryText}>{linkCopied ? copiedLabel : copyLinkLabel}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : loadError ? (
+        <View style={styles.centered}>
+          <View style={styles.errorCard}>
+            <Text style={styles.errorTitle}>{t('videoConnectionFailedTitle')}</Text>
+            <Text selectable style={styles.errorSub}>{t('videoConnectionFailedBody')}</Text>
+            <TouchableOpacity style={styles.retryBtn} onPress={handleOpenExternally} activeOpacity={0.85}>
+              <Text style={styles.retryText}>{t('videoOpenBrowser')}</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       ) : (
         <WebView
@@ -122,6 +178,7 @@ export default function VideoCallScreen({ route, navigation }) {
           style={styles.webview}
           javaScriptEnabled
           domStorageEnabled
+          injectedJavaScript={TEXT_SELECTION_SCRIPT}
           allowsInlineMediaPlayback
           mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
           mediaPlaybackRequiresUserAction={false}
@@ -130,7 +187,9 @@ export default function VideoCallScreen({ route, navigation }) {
           startInLoadingState
           renderLoading={() => (
             <View style={styles.loadingWrap}>
-              <ActivityIndicator size="large" color="#0F766E" />
+              <View style={styles.loadingBadge}>
+                <ActivityIndicator size="large" color="#F47732" />
+              </View>
               <Text style={styles.loadingText}>{t('videoLoading')}</Text>
             </View>
           )}
@@ -170,8 +229,9 @@ export default function VideoCallScreen({ route, navigation }) {
 
       {!loadError && showStuckHelp ? (
         <View style={styles.stuckCard}>
+          <View style={styles.stuckHandle} />
           <Text style={styles.stuckTitle}>{t('videoSlowDetectedTitle')}</Text>
-          <Text style={styles.stuckText}>{t('videoSlowDetectedBody')}</Text>
+          <Text selectable style={styles.stuckText}>{t('videoSlowDetectedBody')}</Text>
           <View style={styles.stuckActions}>
             <TouchableOpacity style={styles.stuckBtnGhost} onPress={retryInApp} activeOpacity={0.85}>
               <Text style={styles.stuckBtnGhostText}>{t('videoRetry')}</Text>
@@ -189,102 +249,181 @@ export default function VideoCallScreen({ route, navigation }) {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    // Same colour as the header: no empty strip under the status bar.
-    backgroundColor: '#082333',
+    backgroundColor: '#120F18',
   },
   header: {
-    minHeight: 52,
-    paddingHorizontal: 14,
+    minHeight: 58,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#163040',
-    backgroundColor: '#082333',
+    borderBottomColor: '#2A2433',
+    backgroundColor: '#120F18',
+  },
+  headerPill: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
   },
   headerBtn: {
-    color: '#93C5FD',
+    color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 13,
+  },
+  headerPillPrimary: {
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: '#8B2FC9',
+  },
+  headerBtnPrimary: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 12,
   },
   headerTitle: {
     flex: 1,
-    marginHorizontal: 10,
-    color: '#E2E8F0',
+    color: '#FFFFFF',
     textAlign: 'center',
-    fontWeight: '700',
-    fontSize: 14,
+    fontWeight: '800',
+    fontSize: 15,
+    letterSpacing: -0.2,
   },
   headerSpacer: {
-    width: 56,
+    width: 68,
   },
   webview: {
     flex: 1,
-    backgroundColor: '#000',
+    backgroundColor: '#000000',
   },
   loadingWrap: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#04141B',
-    gap: 10,
+    backgroundColor: '#120F18',
+    gap: 14,
+  },
+  loadingBadge: {
+    width: 72,
+    height: 72,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(139,47,201,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(139,47,201,0.45)',
   },
   loadingText: {
-    color: '#CBD5E1',
+    color: '#D8D2E0',
     fontSize: 14,
+    fontWeight: '600',
   },
   centered: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
+    backgroundColor: '#120F18',
+  },
+  errorCard: {
+    width: '100%',
+    maxWidth: 420,
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 24,
+    borderRadius: 20,
+    backgroundColor: '#1D1824',
+    borderWidth: 1,
+    borderColor: '#302B35',
+    gap: 8,
   },
   errorTitle: {
-    color: '#E2E8F0',
-    fontWeight: '700',
+    color: '#FFFFFF',
+    fontWeight: '800',
     fontSize: 18,
-    marginBottom: 8,
     textAlign: 'center',
   },
   errorSub: {
-    color: '#94A3B8',
+    color: '#B6AEC4',
     fontSize: 14,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 21,
   },
   retryBtn: {
-    marginTop: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: '#0F766E',
+    marginTop: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: '#8B2FC9',
   },
   retryText: {
-    color: '#FFF',
-    fontWeight: '700',
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 13,
+  },
+  linkBox: {
+    width: '100%',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#120F18',
+    borderWidth: 1,
+    borderColor: '#302B35',
+  },
+  linkText: {
+    color: '#E3D2F5',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   stuckCard: {
     position: 'absolute',
     bottom: 18,
     left: 14,
     right: 14,
-    backgroundColor: '#0B2634',
+    backgroundColor: '#1D1824',
     borderWidth: 1,
-    borderColor: '#1E3A4A',
-    borderRadius: 12,
-    padding: 12,
+    borderColor: '#302B35',
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 16,
+    shadowColor: '#000000',
+    shadowOpacity: 0.35,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 8,
+  },
+  stuckHandle: {
+    alignSelf: 'center',
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#4A4353',
+    marginBottom: 10,
   },
   stuckTitle: {
-    color: '#E2E8F0',
-    fontWeight: '700',
-    fontSize: 14,
-    marginBottom: 4,
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 15,
+    marginBottom: 5,
   },
   stuckText: {
-    color: '#93A8B5',
+    color: '#B6AEC4',
     fontSize: 12,
-    lineHeight: 16,
-    marginBottom: 10,
+    lineHeight: 17,
+    marginBottom: 12,
   },
   stuckActions: {
     flexDirection: 'row',
@@ -292,27 +431,32 @@ const styles = StyleSheet.create({
   },
   stuckBtnGhost: {
     flex: 1,
-    borderRadius: 10,
+    minHeight: 42,
+    justifyContent: 'center',
+    borderRadius: 13,
     borderWidth: 1,
-    borderColor: '#35566A',
-    paddingVertical: 8,
+    borderColor: 'rgba(139,47,201,0.45)',
+    backgroundColor: 'rgba(139,47,201,0.12)',
+    paddingVertical: 9,
     alignItems: 'center',
   },
   stuckBtnGhostText: {
-    color: '#C7D3DB',
-    fontWeight: '700',
+    color: '#E3D2F5',
+    fontWeight: '800',
     fontSize: 12,
   },
   stuckBtnPrimary: {
     flex: 1,
-    borderRadius: 10,
-    backgroundColor: '#0F766E',
-    paddingVertical: 8,
+    minHeight: 42,
+    justifyContent: 'center',
+    borderRadius: 13,
+    backgroundColor: '#8B2FC9',
+    paddingVertical: 9,
     alignItems: 'center',
   },
   stuckBtnPrimaryText: {
-    color: '#FFF',
-    fontWeight: '700',
+    color: '#FFFFFF',
+    fontWeight: '800',
     fontSize: 12,
   },
 });

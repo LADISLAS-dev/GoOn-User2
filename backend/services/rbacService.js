@@ -168,7 +168,7 @@ async function ensureCompanyDefaultRoles(companyId) {
   );
 }
 
-async function resolveCompanyAccess({ firebaseUid, companyId, permission }) {
+async function resolveCompanyAccess({ firebaseUid, companyId, permission, anyEmployee = false }) {
   const user = await User.findOne({ firebaseUid }).select('_id name email');
   if (!user) return { error: { status: 401, message: 'Utilisateur authentifié introuvable.' } };
 
@@ -187,7 +187,7 @@ async function resolveCompanyAccess({ firebaseUid, companyId, permission }) {
   }).populate('roleId', 'key name permissions');
   const role = employee?.roleId || null;
 
-  if (!employee || !canAccessCompany({ role, permission })) {
+  if (!employee || (!anyEmployee && !canAccessCompany({ role, permission }))) {
     return { error: { status: 403, message: 'Permission insuffisante pour cette entreprise.' } };
   }
 

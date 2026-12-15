@@ -18,6 +18,21 @@ const sanitizeBg = (bg) => {
   return clean.length >= 2 ? clean : undefined;
 };
 
+const MIN_BANNER_DURATION_DAYS = 1;
+const MAX_BANNER_DURATION_DAYS = 90;
+const DEFAULT_BANNER_DURATION_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const sanitizeDurationDays = (value) => {
+  if (value !== undefined && value !== null && String(value).trim() !== '') {
+    const days = Number(value);
+    if (Number.isFinite(days)) {
+      return Math.min(MAX_BANNER_DURATION_DAYS, Math.max(MIN_BANNER_DURATION_DAYS, Math.round(days)));
+    }
+  }
+  return DEFAULT_BANNER_DURATION_DAYS;
+};
+const computeExpiresAt = (durationDays) => new Date(Date.now() + sanitizeDurationDays(durationDays) * DAY_MS);
+
 const normalizeBanner = (banner) => ({
   _id: String(banner._id),
   ownerId: banner.ownerId,
@@ -29,6 +44,8 @@ const normalizeBanner = (banner) => ({
   ctaUrl: banner.ctaUrl || '',
   mediaUrl: banner.mediaUrl || '',
   mediaType: banner.mediaType || 'none',
+  durationDays: Number(banner.durationDays) > 0 ? Math.round(Number(banner.durationDays)) : null,
+  expiresAt: banner.expiresAt || null,
   displayOptions: Object.fromEntries(['title', 'subtitle', 'price', 'button', 'media'].map((field) => [field, banner.displayOptions?.[field] !== false])),
   bg: Array.isArray(banner.bg) && banner.bg.length >= 2 ? banner.bg : ['#2D1B69', '#7B2FBE'],
   isActive: banner.isActive !== false,
@@ -106,8 +123,9 @@ router.post('/upload-media', authMiddleware, mediaUpload.single('media'), async 
 
 router.get('/', async (req, res) => {
   try {
+    const now = new Date();
     const data = await Banner.aggregate([
-      { $match: { isActive: true } },
+      { $match: { isActive: true, $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }] } },
       { $addFields: { sortOrder: { $ifNull: ['$sortOrder', 0] } } },
       { $sort: { sortOrder: 1, createdAt: -1, _id: -1 } },
       { $limit: 50 },
@@ -132,6 +150,7 @@ router.post('/', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'title is required' });
     }
 
+    const durationDays = sanitizeDurationDays(req.body?.durationDays);
     const payload = {
       ownerId: currentUser._id,
       title,
@@ -142,6 +161,8 @@ router.post('/', authMiddleware, async (req, res) => {
       ctaUrl: String(req.body?.ctaUrl || '').trim(),
       mediaUrl: String(req.body?.mediaUrl || '').trim(),
       mediaType: String(req.body?.mediaType || '').trim() || 'none',
+      durationDays,
+      expiresAt: computeExpiresAt(durationDays),
       isActive: req.body?.isActive !== false,
     };
 
@@ -188,6 +209,14 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       const nextMediaType = String(req.body.mediaType || '').trim();
       if (['image', 'video', 'none'].includes(nextMediaType)) {
         banner.mediaType = nextMediaType;
+      }
+    }
+    if (req.body?.durationDays !== undefined) {
+      const nextDurationDays = sanitizeDurationDays(req.body.durationDays);
+      const currentDurationDays = Number(banner.durationDays);
+      if (nextDurationDays !== currentDurationDays || !banner.expiresAt) {
+        banner.durationDays = nextDurationDays;
+        banner.expiresAt = computeExpiresAt(nextDurationDays);
       }
     }
     if (req.body?.isActive !== undefined) banner.isActive = req.body.isActive !== false;

@@ -24,6 +24,10 @@ const messageSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    callUrl: {
+      type: String,
+      default: null,
+    },
     attachmentUrl: {
       type: String,
       default: null,
@@ -51,9 +55,10 @@ const messageSchema = new mongoose.Schema(
 messageSchema.pre('validate', function ensureMessageContent(next) {
   const hasText = typeof this.text === 'string' && this.text.trim().length > 0;
   const hasAttachment = typeof this.attachmentUrl === 'string' && this.attachmentUrl.trim().length > 0;
+  const hasCall = typeof this.callUrl === 'string' && this.callUrl.trim().length > 0;
 
-  if (!hasText && !hasAttachment) {
-    return next(new Error('Message must include text or an attachment'));
+  if (!hasText && !hasAttachment && !hasCall) {
+    return next(new Error('Message must include text, an attachment or a video call'));
   }
 
   return next();

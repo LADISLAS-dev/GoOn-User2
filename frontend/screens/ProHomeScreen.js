@@ -41,6 +41,7 @@ import {
   getAllCompanies,
   getSuperAdminAccess,
   getBanners,
+  getActiveHeaderDecoration,
   getMyBannerViewCounts,
   recordBannerView,
   getMyCompany,
@@ -51,6 +52,7 @@ import {
 import { resolveAvatarUri } from '../utils/profileUtils';
 import { getCategoryLabel } from '../utils/categoryLabels';
 import { useBusinessTypes } from '../hooks/useBusinessTypes';
+import { visibleHomeCategories } from '../utils/userPreferences';
 import { detectNotificationLanguage, localizeNotificationContent, localizeNotificationTag } from '../utils/notificationI18n';
 import { useSmartRefresh } from '../hooks/useSmartRefresh';
 import AuthPromptModal from '../components/AuthPromptModal';
@@ -62,6 +64,7 @@ import {
 } from '../utils/bannerMediaCache';
 import BannerStoryViewer from '../components/BannerStoryViewer';
 import ScreenStatusBar from '../components/ScreenStatusBar';
+import HeaderDecorationLayer from '../components/HeaderDecorationLayer';
 
 
 
@@ -895,6 +898,7 @@ export default function HomeScreen() {
   const [deletingDraftId, setDeletingDraftId] = useState('');
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [bannerAds, setBannerAds] = useState([]);
+  const [headerDecoration, setHeaderDecoration] = useState(null);
   const [bannerViewCounts, setBannerViewCounts] = useState(null);
   const [bannerDetails, setBannerDetails] = useState(null);
   const [bannerStoryIndex, setBannerStoryIndex] = useState(null);
@@ -914,6 +918,7 @@ export default function HomeScreen() {
     mediaType: 'none',
     bg1: '#2D1B69',
     bg2: '#7B2FBE',
+    durationDays: 7,
   });
   const bannerListRef = useRef(null);
   const bannerScrollX = useRef(new Animated.Value(0)).current;
@@ -989,6 +994,11 @@ export default function HomeScreen() {
         label: category.label || getCategoryLabel(category.id, activeLanguage),
       })),
     [businessTypes, activeLanguage]
+  );
+  // Show only categories that have at least one company.
+  const homeCategories = useMemo(
+    () => visibleHomeCategories(localizedCategories),
+    [localizedCategories]
   );
 
   const [bannerMediaVersion, setBannerMediaVersion] = useState(0);
@@ -1352,12 +1362,22 @@ export default function HomeScreen() {
     }
   }, []);
 
+  const loadHeaderDecoration = useCallback(async () => {
+    try {
+      const decoration = await getActiveHeaderDecoration();
+      setHeaderDecoration(decoration || null);
+    } catch (err) {
+      console.warn('load header decoration error:', err?.message || err);
+    }
+  }, []);
+
   const refreshHomeData = useCallback(async ({ force = false } = {}) => {
     await Promise.all([
       loadFeaturedCompanies({ force }),
       loadBanners({ force }),
+      loadHeaderDecoration(),
     ]);
-  }, [loadFeaturedCompanies, loadBanners]);
+  }, [loadFeaturedCompanies, loadBanners, loadHeaderDecoration]);
 
   const { runRefresh: runHomeRefresh } = useSmartRefresh({
     refreshFn: refreshHomeData,
@@ -1491,6 +1511,7 @@ export default function HomeScreen() {
       ctaUrl: '',
       mediaUrl: '',
       mediaType: 'none',
+      durationDays: 7,
       bg1: '#2D1B69',
       bg2: '#7B2FBE',
     });
@@ -1507,6 +1528,7 @@ export default function HomeScreen() {
       ctaUrl: String(item?.ctaUrl || ''),
       mediaUrl: String(item?.mediaUrl || ''),
       mediaType: String(item?.mediaType || 'none'),
+      durationDays: Number(item?.durationDays) > 0 ? Math.min(90, Math.max(1, Math.round(Number(item.durationDays)))) : 7,
       bg1: String(item?.bg?.[0] || '#2D1B69'),
       bg2: String(item?.bg?.[1] || '#7B2FBE'),
     });
@@ -1529,6 +1551,7 @@ export default function HomeScreen() {
       ctaUrl: String(bannerForm.ctaUrl || '').trim(),
       mediaUrl: String(bannerForm.mediaUrl || '').trim(),
       mediaType: String(bannerForm.mediaType || 'none').trim() || 'none',
+      durationDays: Math.min(90, Math.max(1, Math.round(Number(bannerForm.durationDays) || 7))),
       bg: [
         String(bannerForm.bg1 || '#2D1B69').trim() || '#2D1B69',
         String(bannerForm.bg2 || '#7B2FBE').trim() || '#7B2FBE',
@@ -1724,7 +1747,7 @@ export default function HomeScreen() {
   };
 
   const drawerMainItems = [
-    { key: 'home', icon: '🏠', label: t('drawerHome'), active: true, onPress: () => openScreenFromDrawer('ProHome') },
+    { key: 'search', icon: '🔍', label: activeLanguage === 'fr' ? 'Recherche' : 'Search', onPress: () => openScreenFromDrawer('GlobalSearch', { mode: 'pro', companyId: defaultCompanyIdFromContext || '' }) },
     { key: 'support-center', icon: '🛟', label: activeLanguage === 'fr' ? 'Centre d’aide' : 'Help center', onPress: guardGuest(() => openScreenFromDrawer('SupportCenter', { audience: 'professional' })) },
     { key: 'my-company', icon: '🏢', label: t('drawerMyCompany'), onPress: guardGuest(openMyCompany) },
     { key: 'accept-team-invitation', icon: '✉️', label: activeLanguage === 'fr' ? 'Accepter une invitation' : 'Accept invitation', onPress: guardGuest(() => openScreenFromDrawer('AcceptTeamInvitation')) },
@@ -2151,6 +2174,32 @@ export default function HomeScreen() {
                     {tr('mediaAddedPrefix', 'Média')}: {bannerForm.mediaType === 'video' ? tr('videoLabel', 'vidéo') : tr('imageLabel', 'image')} {tr('addedLabel', 'ajouté')}
                   </Text>
                 )}
+                <Text style={styles.bannerFieldHint}>{tr('adDurationLabel', 'Durée de publication')}</Text>
+                <View style={styles.bannerDurationRow}>
+                  {[2, 3, 7, 14, 30].map((days) => {
+                    const active = Number(bannerForm.durationDays) === days;
+                    const label = days === 2
+                      ? tr('adDuration2Days', '2 jours')
+                      : days === 3
+                        ? tr('adDuration3Days', '3 jours')
+                        : days === 7
+                          ? tr('adDuration1Week', '1 semaine')
+                          : days === 14
+                            ? tr('adDuration2Weeks', '2 semaines')
+                            : tr('adDuration30Days', '30 jours');
+                    return (
+                      <TouchableOpacity
+                        key={days}
+                        style={[styles.bannerDurationChip, active && styles.bannerDurationChipActive]}
+                        onPress={() => setBannerForm((p) => ({ ...p, durationDays: days }))}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={[styles.bannerDurationChipText, active && styles.bannerDurationChipTextActive]}>{label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <Text style={styles.bannerFieldHint}>{tr('adDurationHint', 'La pub reste visible pendant cette durée, puis elle disparaît automatiquement.')}</Text>
                 <TextInput style={styles.bannerInput} placeholder={tr('bgColor1', 'Couleur fond 1 (hex)')} value={bannerForm.bg1} onChangeText={(v) => setBannerForm((p) => ({ ...p, bg1: v }))} />
                 <TextInput style={styles.bannerInput} placeholder={tr('bgColor2', 'Couleur fond 2 (hex)')} value={bannerForm.bg2} onChangeText={(v) => setBannerForm((p) => ({ ...p, bg2: v }))} />
                 <TextInput
@@ -2248,6 +2297,7 @@ export default function HomeScreen() {
 
       {/* ── Header ── */}
       <SafeAreaView style={styles.header}>
+        <HeaderDecorationLayer decoration={headerDecoration} />
         <View style={styles.headerInner}>
           <View style={styles.headerLeft}>
             <TouchableOpacity
@@ -2519,7 +2569,7 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </View>
         <View style={styles.categoryGrid}>
-          {localizedCategories.map((cat) => (
+          {homeCategories.map((cat) => (
             <CategoryCard
               key={cat.id}
               item={cat}
@@ -2631,11 +2681,13 @@ const styles = StyleSheet.create({
   },
 
   // Header
-  header:      { backgroundColor: C.purple, borderBottomLeftRadius: 24, borderBottomRightRadius: 24, overflow: 'hidden' },
+  header:      { backgroundColor: C.purple, borderBottomLeftRadius: 24, borderBottomRightRadius: 24, overflow: 'hidden', position: 'relative' },
   headerInner: { flexDirection: 'row', 
     alignItems: 'center', 
     justifyContent: 'space-between', 
     paddingHorizontal: 20, 
+    position: 'relative',
+    zIndex: 1,
     // paddingVertical: 14 
   },
     
@@ -3396,6 +3448,33 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     marginBottom: 8,
     marginTop: -2,
+  },
+  bannerDurationRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  bannerDurationChip: {
+    flexGrow: 1,
+    flexBasis: '30%',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  bannerDurationChipActive: {
+    borderColor: '#8B2FC9',
+    backgroundColor: '#F3E8FF',
+  },
+  bannerDurationChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#374151',
+  },
+  bannerDurationChipTextActive: {
+    color: '#8B2FC9',
   },
   bannerMediaPickRow: {
     flexDirection: 'row',

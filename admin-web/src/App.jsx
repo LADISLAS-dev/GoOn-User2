@@ -14,6 +14,7 @@ import AIPanel from './AIPanel'
 import GrowthPanel from './GrowthPanel'
 import EnterprisePanel from './EnterprisePanel'
 import IntegrationsPanel from './IntegrationsPanel'
+import HeaderDecorationPanel from './HeaderDecorationPanel'
 import { auth, firebaseConfigured } from './firebase'
 import { BUSINESS_EXPERIENCE_SECTION_LABELS } from '../../frontend/utils/businessExperienceLayouts.js'
 import { getCompanyCategoryVisual } from '../../frontend/utils/companyCategoryVisual.js'
@@ -41,6 +42,7 @@ const navigation = [
   { id: 'enterprise', label: 'Enterprise Intelligence', icon: Activity, available: true },
   { id: 'integrations', label: 'Integrations', icon: Layers, available: true },
   { id: 'banners', label: 'Home banners', icon: Image, available: true },
+  { id: 'decorations', label: 'Header decor', icon: Sparkles, available: true },
   { id: 'support', label: 'Support', icon: Headset, available: true },
   { id: 'audit', label: 'Audit log', icon: FileText, available: true },
   { id: 'users', label: 'User accounts', icon: Users, available: true },
@@ -270,6 +272,7 @@ function App() {
           {section === 'payments' && <PaymentsPage tokenUser={user} />}
           {section === 'catalog' && <CatalogPage tokenUser={user} />}
           {section === 'banners' && <BannersPage tokenUser={user} />}
+          {section === 'decorations' && <HeaderDecorationPanel tokenUser={user} />}
           {section === 'support' && <SupportPage key={supportTicketNavigation} tokenUser={user} initialTicketId={supportTicketId} initialPriority={supportPriorityNavigation} />}
           {section === 'audit' && <AuditPage tokenUser={user} />}
           {section === 'users' && <UsersPage tokenUser={user} onOpenBusiness={(companyId) => { setBusinessNavigationId(companyId); setSection('businesses') }} />}
@@ -1066,7 +1069,7 @@ function BannersPage({ tokenUser }) {
   function editBanner(item) {
     setError('')
     setNotice('')
-    setDraft({ _id: item?._id || '', title: item?.title || '', subtitle: item?.subtitle || '', description: item?.description || '', price: item?.price || '', ctaLabel: item?.ctaLabel || 'Découvrir', ctaUrl: item?.ctaUrl || '', mediaUrl: item?.mediaUrl || '', mediaType: item?.mediaType || 'none', bg: item?.bg?.length >= 2 ? item.bg.slice(0, 2) : ['#2d1b69', '#7b2fbe'], isActive: item?.isActive !== false, sortOrder: item?.sortOrder ?? 0, displayOptions: Object.fromEntries(['title', 'subtitle', 'price', 'button', 'media'].map((field) => [field, item?.displayOptions?.[field] !== false])) })
+    setDraft({ _id: item?._id || '', title: item?.title || '', subtitle: item?.subtitle || '', description: item?.description || '', price: item?.price || '', ctaLabel: item?.ctaLabel || 'Découvrir', ctaUrl: item?.ctaUrl || '', mediaUrl: item?.mediaUrl || '', mediaType: item?.mediaType || 'none', durationDays: item?.durationDays ?? 7, bg: item?.bg?.length >= 2 ? item.bg.slice(0, 2) : ['#2d1b69', '#7b2fbe'], isActive: item?.isActive !== false, sortOrder: item?.sortOrder ?? 0, displayOptions: Object.fromEntries(['title', 'subtitle', 'price', 'button', 'media'].map((field) => [field, item?.displayOptions?.[field] !== false])) })
   }
 
   async function uploadMedia(event) {
@@ -1124,6 +1127,7 @@ function BannersPage({ tokenUser }) {
         <label>Sous-titre<input maxLength={180} value={draft.subtitle} onChange={(event) => setDraft({ ...draft, subtitle: event.target.value })} /></label>
         <label>Prix<input maxLength={80} value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} /></label>
         <label>Ordre d’affichage<input type="number" min="0" max="10000" step="1" required value={draft.sortOrder} onChange={(event) => setDraft({ ...draft, sortOrder: event.target.value })} /></label>
+        <label>Durée de publication (jours)<input type="number" min="1" max="90" step="1" required value={draft.durationDays} onChange={(event) => setDraft({ ...draft, durationDays: event.target.value })} /></label>
         <label>Texte du bouton<input maxLength={40} value={draft.ctaLabel} onChange={(event) => setDraft({ ...draft, ctaLabel: event.target.value })} /></label>
         <label>Lien du détail<input type="url" maxLength={500} value={draft.ctaUrl} onChange={(event) => setDraft({ ...draft, ctaUrl: event.target.value })} /></label>
         <label>Image ou vidéo<input type="file" accept="image/*,video/*" disabled={busy} onChange={uploadMedia} /></label>
@@ -1152,8 +1156,8 @@ function BannersPage({ tokenUser }) {
       </div>
       <div className="catalog-editor-actions"><label className="catalog-active-toggle"><input type="checkbox" checked={draft.isActive} onChange={(event) => setDraft({ ...draft, isActive: event.target.checked })} /> Visible dans l’accueil</label><span /><button type="button" className="secondary-button" disabled={busy} onClick={() => setDraft(null)}>Annuler</button><button className="primary-button" disabled={busy}><Save size={15} /> {busy ? 'En cours…' : 'Enregistrer'}</button></div>
     </form>}
-    <section className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>PUBLICITÉ</th><th>MÉDIA</th><th>STATUT</th><th>ORDRE</th><th>PROPRIÉTAIRE</th><th>ACTIONS</th></tr></thead><tbody>
-      {banners.map((item) => <tr key={item._id}><td><div className="module-primary-cell"><b>{item.title}</b><small>{item.subtitle || '—'}</small></div></td><td>{item.mediaType === 'none' ? 'Aucun' : item.mediaType === 'video' ? 'Vidéo' : 'Image'}</td><td><StatusTag value={item.isActive ? 'active' : 'inactive'} /></td><td>{item.sortOrder ?? 0}</td><td>{item.ownerId?.name || item.ownerId?.email || '—'}</td><td><div className="catalog-row-actions"><button type="button" className="icon-button" title="Modifier" aria-label={`Modifier ${item.title}`} disabled={busy} onClick={() => editBanner(item)}><Pencil size={15} /></button><button type="button" className="icon-button" title="Supprimer" aria-label={`Supprimer ${item.title}`} disabled={busy} onClick={() => deleteBanner(item)}><Trash2 size={15} /></button></div></td></tr>)}
+    <section className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>PUBLICITÉ</th><th>MÉDIA</th><th>STATUT</th><th>ORDRE</th><th>EXPIRATION</th><th>PROPRIÉTAIRE</th><th>ACTIONS</th></tr></thead><tbody>
+      {banners.map((item) => <tr key={item._id}><td><div className="module-primary-cell"><b>{item.title}</b><small>{item.subtitle || '—'}</small></div></td><td>{item.mediaType === 'none' ? 'Aucun' : item.mediaType === 'video' ? 'Vidéo' : 'Image'}</td><td><StatusTag value={item.isActive ? 'active' : 'inactive'} /></td><td>{item.sortOrder ?? 0}</td><td>{item.expiresAt ? new Date(item.expiresAt).toLocaleDateString('fr-FR') : '—'}</td><td>{item.ownerId?.name || item.ownerId?.email || '—'}</td><td><div className="catalog-row-actions"><button type="button" className="icon-button" title="Modifier" aria-label={`Modifier ${item.title}`} disabled={busy} onClick={() => editBanner(item)}><Pencil size={15} /></button><button type="button" className="icon-button" title="Supprimer" aria-label={`Supprimer ${item.title}`} disabled={busy} onClick={() => deleteBanner(item)}><Trash2 size={15} /></button></div></td></tr>)}
       {loading && <tr><td colSpan="6"><LoadingLine /></td></tr>}
       {!loading && !banners.length && <tr><td colSpan="6">Aucune publicité.</td></tr>}
     </tbody></table></div></section>

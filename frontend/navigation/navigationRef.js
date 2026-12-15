@@ -63,8 +63,11 @@ export function navigateToAppointmentDetails(appointmentId) {
 }
 
 export function navigateToMyOrders(params = {}) {
+  // A press handler can call this with the React Native press event: keep only plain order params.
+  const isPressEvent = Boolean(params && typeof params === 'object' && ('nativeEvent' in params || 'currentTarget' in params));
+  const safeParams = params && typeof params === 'object' && !isPressEvent ? { ...params } : {};
   runOrQueue(() => {
-    navigationRef.navigate('MyOrders', params);
+    navigationRef.navigate('MyOrders', safeParams);
   });
 }
 

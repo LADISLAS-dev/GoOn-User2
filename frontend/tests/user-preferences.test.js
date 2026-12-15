@@ -22,6 +22,7 @@ const {
   orderCategoriesByPreference,
   orderRecommendationsByPreference,
   orderedCategoryIds,
+  visibleHomeCategories,
 } = moduleUnderTest.exports;
 
 test('orderedCategoryIds keeps favorite categories first and maps words to ids', () => {
@@ -42,6 +43,17 @@ test('orderCategoriesByPreference moves favorites to the front without losing ca
   assert.equal(ordered.map((category) => category.id).join(','), '3,1,2,4');
   assert.equal(orderCategoriesByPreference(categories, []).map((category) => category.id).join(','), '1,2,3,4');
   assert.equal(orderCategoriesByPreference(categories, ['99']).length, 4);
+});
+
+test('visibleHomeCategories keeps only categories with at least one company', () => {
+  const categories = [
+    { id: '1', companyCount: 2 },
+    { id: '2', companyCount: 0 },
+    { id: '3' },
+    { id: '4', companyCount: 1 },
+  ];
+  assert.equal(visibleHomeCategories(categories).map((category) => category.id).join(','), '1,3,4');
+  assert.equal(visibleHomeCategories(categories, ['4']).map((category) => category.id).join(','), '1,3');
 });
 
 test('orderRecommendationsByPreference keeps promotions first then favorite categories', () => {

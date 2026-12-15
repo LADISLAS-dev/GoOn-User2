@@ -70,6 +70,7 @@ export function mergeBusinessTypes(types, fallbackCategories, language) {
       ...fallback,
       id,
       icon: type.icon || fallback.icon || '🏢',
+      companyCount: typeof type.companyCount === 'number' ? type.companyCount : fallback.companyCount,
       moduleKeys: Array.isArray(type.moduleKeys) ? type.moduleKeys : [],
       label: type.labels?.[language]
         || (localLabel !== id ? localLabel : fallback.label || type.labels?.en || id),

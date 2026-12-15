@@ -6,6 +6,8 @@ const NOTIFICATION_METADATA_FIELDS = new Set([
   'categoryLabel', 'distanceMeters', 'reasonCode', 'eventType', 'publicEventId', 'eventTitle', 'eventVenue', 'eventStartsAt', 'eventEndsAt', 'productCount',
   'businessCount', 'orderNumber', 'listingId', 'supportTicketId', 'requesterType',
   'mediaUrl', 'mediaType', 'campaignId',
+  // Team video call: room link and label for the notification card.
+  'meetingUrl', 'roomCode', 'roomLabel',
   // GoOn Rewards centre: category, kind and linked ids.
   'category', 'kind', 'claimId', 'redemptionId', 'offerId', 'sourceType', 'sourceId', 'points', 'status',
 ]);

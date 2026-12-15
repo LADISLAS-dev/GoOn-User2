@@ -8,7 +8,7 @@ import * as Location from 'expo-location';
 import { useLanguage } from '../context/LanguageContext';
 import CurrencyPickerModal from '../components/CurrencyPickerModal';
 import { GOON_DESIGN_TOKENS } from '../constants/designTokens';
-import { archiveMarketplaceListing, createMarketplaceListing, getMarketplaceApplicationResume, getMarketplaceApplications, getMarketplaceListings, getMarketplaceViewings, updateAppointmentStatus, updateMarketplaceApplication, updateMarketplaceListing, uploadMarketplaceImage } from '../services/api';
+import { archiveMarketplaceListing, createMarketplaceListing, getMarketplaceApplicationResume, getMarketplaceApplications, getMarketplaceListings, getMarketplaceViewings, renewMarketplaceListing, updateAppointmentStatus, updateMarketplaceApplication, updateMarketplaceListing, uploadMarketplaceImage } from '../services/api';
 import { formatMarketplaceLocation, updateMarketplaceLocation, validateMarketplaceListingForm } from '../utils/marketplaceListingForm';
 import { resolveAvatarUri } from '../utils/profileUtils';
 import { API_URL } from '../env';
@@ -32,6 +32,7 @@ export default function ProMarketplaceListingsScreen({ companyId, navigation, in
   const [uploadingImage, setUploadingImage] = useState(false);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState('');
+  const [busyRenewId, setBusyRenewId] = useState('');
   const [editorVisible, setEditorVisible] = useState(false);
   const [editingId, setEditingId] = useState('');
   const [form, setForm] = useState(EMPTY_FORM);
@@ -54,8 +55,8 @@ export default function ProMarketplaceListingsScreen({ companyId, navigation, in
   const [busyViewing, setBusyViewing] = useState('');
 
   const copy = isFrench
-    ? { title: 'Annonces Marketplace', subtitle: 'Publiez des offres et annonces pour vos clients.', add: 'Nouvelle annonce', empty: 'Aucune annonce pour le moment.', draft: 'Brouillon', active: 'Publiée', archived: 'Archivée', publish: 'Publier', saveDraft: 'Enregistrer brouillon', edit: 'Modifier', archive: 'Archiver', titleField: 'Titre', description: 'Description', category: 'Catégorie', type: 'Type', price: 'Prix', currency: 'Devise', location: 'Lieu', latitude: 'Latitude', longitude: 'Longitude', image: 'Image (URL)', save: 'Enregistrer', cancel: 'Annuler', property: 'Immobilier', vehicle: 'Véhicule', job: 'Emploi', service: 'Service', item: 'Objet', other: 'Autre', error: 'Impossible de charger les annonces.' }
-    : { title: 'Marketplace listings', subtitle: 'Publish offers and listings for your customers.', add: 'New listing', empty: 'No listings yet.', draft: 'Draft', active: 'Published', archived: 'Archived', publish: 'Publish', saveDraft: 'Save draft', edit: 'Edit', archive: 'Archive', titleField: 'Title', description: 'Description', category: 'Category', type: 'Type', price: 'Price', currency: 'Currency', location: 'Location', latitude: 'Latitude', longitude: 'Longitude', image: 'Image (URL)', save: 'Save', cancel: 'Cancel', property: 'Property', vehicle: 'Vehicle', job: 'Job', service: 'Service', item: 'Item', other: 'Other', error: 'Unable to load listings.' };
+    ? { title: 'Annonces Marketplace', subtitle: 'Publiez des offres et annonces pour vos clients.', add: 'Nouvelle annonce', empty: 'Aucune annonce pour le moment.', draft: 'Brouillon', active: 'Publiée', archived: 'Archivée', expired: 'Expirée', publish: 'Publier', saveDraft: 'Enregistrer brouillon', edit: 'Modifier', archive: 'Archiver', renew: 'Renouveler', expiresOn: 'Expire le', titleField: 'Titre', description: 'Description', category: 'Catégorie', type: 'Type', price: 'Prix', currency: 'Devise', location: 'Lieu', latitude: 'Latitude', longitude: 'Longitude', image: 'Image (URL)', save: 'Enregistrer', cancel: 'Annuler', property: 'Immobilier', vehicle: 'Véhicule', job: 'Emploi', service: 'Service', item: 'Objet', other: 'Autre', error: 'Impossible de charger les annonces.' }
+    : { title: 'Marketplace listings', subtitle: 'Publish offers and listings for your customers.', add: 'New listing', empty: 'No listings yet.', draft: 'Draft', active: 'Published', archived: 'Archived', expired: 'Expired', publish: 'Publish', saveDraft: 'Save draft', edit: 'Edit', archive: 'Archive', renew: 'Renew', expiresOn: 'Expires on', titleField: 'Title', description: 'Description', category: 'Category', type: 'Type', price: 'Price', currency: 'Currency', location: 'Location', latitude: 'Latitude', longitude: 'Longitude', image: 'Image (URL)', save: 'Save', cancel: 'Cancel', property: 'Property', vehicle: 'Vehicle', job: 'Job', service: 'Service', item: 'Item', other: 'Other', error: 'Unable to load listings.' };
   const styles = useMemo(() => createStyles(), []);
   const listingImages = Array.isArray(form.images) ? form.images : [];
   const listingTypes = canPublishOtherTypes ? ['job', 'property', 'vehicle', 'service', 'item', 'other'] : ['job'];
@@ -246,6 +247,22 @@ export default function ProMarketplaceListingsScreen({ companyId, navigation, in
     ],
   );
 
+  const renew = async (listing) => {
+    if (!listing?._id || busyRenewId) return;
+    setBusyRenewId(String(listing._id));
+    setError('');
+    try {
+      await renewMarketplaceListing(listing._id);
+      await load(true);
+    } catch (renewError) {
+      setError(renewError?.response?.data?.error || renewError?.message || copy.error);
+    } finally {
+      setBusyRenewId('');
+    }
+  };
+
+  const isExpiredListing = (item) => Boolean(item?.status === 'active' && item?.expiresAt && new Date(item.expiresAt).getTime() <= Date.now());
+  const formatExpiryDate = (value) => new Date(value).toLocaleDateString(isFrench ? 'fr-FR' : 'en-US', { day: '2-digit', month: 'short', year: 'numeric' });
   const statusLabel = (status) => copy[status] || status;
   const applicationStatuses = isFrench
     ? { received: 'Reçue', reviewing: 'En cours', accepted: 'Retenue', declined: 'Non retenue' }
@@ -358,26 +375,31 @@ export default function ProMarketplaceListingsScreen({ companyId, navigation, in
     }
   };
 
-  const renderListing = ({ item }) => (
+  const renderListing = ({ item }) => {
+    const expired = isExpiredListing(item);
+    return (
     <View style={styles.listing}>
       <View style={styles.listingTop}>
         <View style={styles.flex}>
           <Text style={styles.listingTitle} numberOfLines={2}>{item.title}</Text>
           <Text style={styles.meta}>{item.category} · {copy[item.listingType] || item.listingType}</Text>
         </View>
-        <Text style={[styles.status, item.status === 'active' && styles.statusActive]}>{statusLabel(item.status)}</Text>
+        <Text style={[styles.status, item.status === 'active' && !expired && styles.statusActive, expired && styles.statusExpired]}>{expired ? copy.expired : statusLabel(item.status)}</Text>
       </View>
+      {item.expiresAt ? <Text style={[styles.meta, expired && styles.statusExpired]}>{copy.expiresOn} {formatExpiryDate(item.expiresAt)}</Text> : null}
       {item.location ? <View style={styles.location}><MapPin size={14} color="#567167" /><Text style={styles.meta}>{item.location}</Text></View> : null}
       {item.priceMinor != null ? <Text style={styles.price}>{(item.priceMinor / 100).toLocaleString(isFrench ? 'fr-FR' : 'en-US', { style: 'currency', currency: item.currency || 'USD' })}</Text> : null}
       {typeof item.viewCount === 'number' ? <View style={styles.viewCountRow}><Eye size={14} color="#68636F" /><Text style={styles.viewCountText}>{item.viewCount} {isFrench ? 'visiteurs uniques connectés' : 'unique signed-in visitors'}</Text></View> : null}
       <View style={styles.actions}>
         {canManage && item.listingType === 'job' ? <TouchableOpacity style={styles.secondaryButton} onPress={() => openApplications(item)}><Text style={styles.secondaryText}>{isFrench ? 'Candidatures' : 'Applications'}</Text></TouchableOpacity> : null}
         {item.listingType === 'property' ? <TouchableOpacity style={styles.secondaryButton} onPress={() => loadViewings(item)} accessibilityRole="button"><Text style={styles.secondaryText}>{isFrench ? 'Demandes de visite' : 'Viewing requests'}</Text></TouchableOpacity> : null}
+        {canManage && item.status === 'active' ? <TouchableOpacity style={[styles.secondaryButton, Boolean(busyRenewId) && { opacity: 0.5 }]} disabled={Boolean(busyRenewId)} onPress={() => renew(item)} accessibilityRole="button" accessibilityLabel={copy.renew}><Text style={styles.secondaryText}>{copy.renew}</Text></TouchableOpacity> : null}
         {canManage ? <TouchableOpacity style={styles.secondaryButton} onPress={() => openEdit(item)}><Text style={styles.secondaryText}>{copy.edit}</Text></TouchableOpacity> : null}
         {canManage ? <TouchableOpacity style={styles.iconButton} onPress={() => archive(item)} accessibilityRole="button" accessibilityLabel={copy.archive}><Archive size={16} color="#9A3D45" /></TouchableOpacity> : null}
       </View>
     </View>
-  );
+    );
+  };
 
   return (
     <SafeAreaView style={styles.root} edges={['bottom']}>
@@ -568,6 +590,7 @@ function createStyles() {
     meta: { color: '#68756B', fontSize: 12, marginTop: 5 },
     status: { color: '#68756B', fontSize: 11, fontWeight: '700' },
     statusActive: { color: '#176B55' },
+    statusExpired: { color: '#9A3D45' },
     location: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8 },
     price: { color: '#176B55', fontSize: 15, fontWeight: '800', marginTop: 8 },
     viewCountRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 9 },

@@ -1,4 +1,5 @@
 const BusinessType = require('../models/BusinessType');
+const Company = require('../models/company');
 
 const APPOINTMENT_TYPE_KEYS = new Set(['1', '2', '3', '4', '5', '8', '9', '11', '16', '17', '18', '23', '26', '28', '29', '30', '31', '32', '33', '34', '35', '37', '38', '39', '40']);
 const INVENTORY_TYPE_KEYS = new Set(['2', '3', '12', '13', '15', '19', '25', '26', '27', '32', '33', '36']);
@@ -174,6 +175,31 @@ async function getActiveBusinessTypes() {
   return types.length ? types : BUSINESS_TYPES;
 }
 
+/** Number of public companies for each category id. */
+async function getCompanyCountsByCategory() {
+  const rows = await Company.aggregate([
+    { $match: { $or: [{ setupStatus: 'ready' }, { profileValidatedAt: { $ne: null } }] } },
+    {
+      $project: {
+        ids: {
+          $setUnion: [
+            { $cond: [{ $ne: [{ $ifNull: ['$categoryId', ''] }, ''] }, ['$categoryId'], []] },
+            { $ifNull: ['$categoryIds', []] },
+          ],
+        },
+      },
+    },
+    { $unwind: '$ids' },
+    { $group: { _id: { $toString: '$ids' }, count: { $sum: 1 } } },
+  ]);
+  const counts = new Map();
+  rows.forEach((row) => {
+    const key = String(row._id || '').trim();
+    if (key) counts.set(key, Number(row.count) || 0);
+  });
+  return counts;
+}
+
 async function getBusinessTypeModuleKeys(typeKeys) {
   const keys = normalizeBusinessTypeKeys(typeKeys);
   if (!keys.length) return null;
@@ -191,6 +217,7 @@ module.exports = {
   BUSINESS_TYPES,
   collectBusinessTypeModuleKeys,
   getActiveBusinessTypes,
+  getCompanyCountsByCategory,
   getBusinessTypeModuleKeys,
   normalizeBusinessTypeKey,
   normalizeBusinessTypePayload,

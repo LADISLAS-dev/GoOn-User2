@@ -30,6 +30,12 @@ async function dropStaleUserIndexes() {
   }
 }
 
+let closingIntentionally = false;
+
+function markDatabaseClosing() {
+  closingIntentionally = true;
+}
+
 const connectDB = async () => {
   const uri = process.env.MONGODB_URI;
   const directUri = process.env.MONGODB_URI_DIRECT;
@@ -46,7 +52,7 @@ const connectDB = async () => {
     await dropStaleUserIndexes();
 
     mongoose.connection.on('disconnected', () => {
-      logger.warn('⚠️  MongoDB disconnected. Attempting to reconnect...');
+      if (!closingIntentionally) logger.warn('⚠️  MongoDB disconnected. Attempting to reconnect...');
     });
 
     mongoose.connection.on('reconnected', () => {
@@ -69,7 +75,7 @@ const connectDB = async () => {
         await dropStaleUserIndexes();
 
         mongoose.connection.on('disconnected', () => {
-          logger.warn('⚠️  MongoDB disconnected. Attempting to reconnect...');
+          if (!closingIntentionally) logger.warn('⚠️  MongoDB disconnected. Attempting to reconnect...');
         });
 
         mongoose.connection.on('reconnected', () => {
@@ -90,5 +96,7 @@ const connectDB = async () => {
     process.exit(1);
   }
 };
+
+connectDB.markDatabaseClosing = markDatabaseClosing;
 
 module.exports = connectDB;

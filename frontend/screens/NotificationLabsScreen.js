@@ -14,6 +14,7 @@ import {
 import GoonSwitch from '../components/GoonSwitch';
 import * as Notifications from 'expo-notifications';
 import * as Location from 'expo-location';
+import * as Device from 'expo-device';
 import { syncNearbyBusinessGeofences, stopNearbyBusinessGeofences } from '../services/backgroundGeofencing';
 
 import { useLanguage } from '../context/LanguageContext';
@@ -202,6 +203,13 @@ export default function NotificationLabsScreen() {
       return;
     }
     if (Platform.OS === 'web') return;
+    if (!Device.isDevice) {
+      Alert.alert(
+        language?.startsWith('fr') ? 'Simulateur' : 'Simulator',
+        language?.startsWith('fr') ? 'Les alertes en arrière-plan sont désactivées sur le simulateur.' : 'Background alerts are disabled on the simulator.',
+      );
+      return;
+    }
     if (!prefs.nearbyBusinessNotifications || !prefs.masterEnabled || !prefs.allowGeneral) {
       Alert.alert(
         language?.startsWith('fr') ? 'Alertes de proximite requises' : 'Nearby alerts required',

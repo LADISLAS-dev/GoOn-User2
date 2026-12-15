@@ -54,6 +54,19 @@ export function orderCategoriesByPreference(categories, preferredIds) {
     .map((entry) => entry.category);
 }
 
+/** Home categories: only categories with at least one company, without the hidden ones. */
+export function visibleHomeCategories(categories, hiddenIds = []) {
+  if (!Array.isArray(categories)) return [];
+  const hidden = new Set((Array.isArray(hiddenIds) ? hiddenIds : []).map(toId));
+  return categories.filter((category) => {
+    const id = toId(category?.id);
+    if (!id || hidden.has(id)) return false;
+    // Unknown count (offline fallback list): keep the category visible.
+    if (typeof category?.companyCount === 'number') return category.companyCount > 0;
+    return true;
+  });
+}
+
 const itemCategoryIds = (item) => {
   const meta = item?.metadata || {};
   const values = [

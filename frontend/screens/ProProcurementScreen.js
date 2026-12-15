@@ -20,14 +20,30 @@ import {
   getPurchaseOrders,
   getSuppliers,
   receivePurchaseOrder,
+  updateSupplier,
 } from '../services/api';
 
 const COLORS = {
-  background: '#F7F5F1', surface: '#FFFFFF', border: '#E8E1D7', text: '#17161D',
-  textSoft: '#6F6A63', accent: '#7C3AED', danger: '#A83232', success: '#18794E', warning: '#9A5B00',
+  background: '#F6F5F7',
+  surface: '#FFFFFF',
+  surfaceRaised: '#F0EEF2',
+  border: '#E3E0E7',
+  text: '#19171D',
+  textSoft: '#68636F',
+  textMuted: '#8A8590',
+  accent: '#8B2FC9',
+  accentSoft: '#F1E7FB',
+  orange: '#F47732',
+  orangeSoft: '#FFF1E8',
+  success: '#157347',
+  successSoft: '#E7F6EE',
+  danger: '#B42318',
+  dangerSoft: '#FCE9E7',
+  warning: '#9A5B00',
 };
 
 const EMPTY_SUPPLIER = { name: '', email: '', phone: '', currency: 'XOF', address: '' };
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function currencyScale(currency) {
   try {
@@ -46,6 +62,25 @@ function formatMoney(minor, currency, locale) {
   }
 }
 
+function formatDate(value, locale) {
+  try {
+    return new Intl.DateTimeFormat(locale, { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(value));
+  } catch (_) {
+    return String(value || '').slice(0, 10);
+  }
+}
+
+function orderTotals(order) {
+  const lines = order?.lines || [];
+  return lines.reduce((sum, line) => {
+    const quantity = Number(line.quantity || 0);
+    sum.ordered += quantity;
+    sum.received += Number(line.receivedQuantity || 0);
+    sum.totalMinor += quantity * Number(line.unitCostMinor || 0);
+    return sum;
+  }, { ordered: 0, received: 0, totalMinor: 0 });
+}
+
 export default function ProProcurementScreen({ companyId }) {
   const { activeLanguage } = useLanguage();
   const isFrench = activeLanguage === 'fr';
@@ -54,12 +89,14 @@ export default function ProProcurementScreen({ companyId }) {
   const [suppliers, setSuppliers] = useState([]);
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
-  const [capabilities, setCapabilities] = useState({ canManage: false });
+  const [capabilities, setCapabilities] = useState({ canManage: false, canCreate: false, canReceive: false });
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [supplierModalVisible, setSupplierModalVisible] = useState(false);
+  const [editingSupplierId, setEditingSupplierId] = useState('');
   const [supplierForm, setSupplierForm] = useState(EMPTY_SUPPLIER);
   const [orderModalVisible, setOrderModalVisible] = useState(false);
   const [selectedSupplierId, setSelectedSupplierId] = useState('');
@@ -68,6 +105,7 @@ export default function ProProcurementScreen({ companyId }) {
   const [lineCost, setLineCost] = useState('');
   const [orderLines, setOrderLines] = useState([]);
   const [orderNotes, setOrderNotes] = useState('');
+  const [expectedAt, setExpectedAt] = useState('');
   const [receivingOrder, setReceivingOrder] = useState(null);
   const [receiptIdempotencyKey, setReceiptIdempotencyKey] = useState('');
   const [receivedQuantities, setReceivedQuantities] = useState({});
@@ -75,63 +113,86 @@ export default function ProProcurementScreen({ companyId }) {
   const copy = isFrench
     ? {
         title: 'Fournisseurs et achats', subtitle: 'Commandes fournisseurs et réceptions de stock.',
-        orders: 'Commandes', suppliers: 'Fournisseurs', addSupplier: 'Nouveau fournisseur',
-        createOrder: 'Nouvelle commande', noSuppliers: 'Aucun fournisseur.', noOrders: 'Aucune commande fournisseur.',
-        supplierName: 'Nom fournisseur *', email: 'E-mail', phone: 'Téléphone', currency: 'Devise ISO', address: 'Adresse',
-        add: 'Ajouter', save: 'Enregistrer', cancel: 'Annuler', supplier: 'Fournisseur',
-        selectSupplier: 'Choisissez un fournisseur', selectProduct: 'Choisissez un produit',
-        quantity: 'Quantité', unitCost: 'Coût unitaire', addLine: 'Ajouter la ligne',
-        lines: 'Lignes de commande', notes: 'Notes', submitOrder: 'Créer la commande',
-        receive: 'Réceptionner', receiveTitle: 'Réception partielle', receiveQuantity: 'À recevoir',
-        confirmReceipt: 'Confirmer réception', ordered: 'Commandée', partially_received: 'Partiellement reçue',
-        received: 'Reçue', cancelled: 'Annulée', loadingError: 'Impossible de charger les achats.',
-        saved: 'Modifications enregistrées.', orderCreated: 'Commande créée.', receiptSaved: 'Réception enregistrée.',
-        supplierError: 'Impossible de créer le fournisseur.', orderError: 'Impossible de créer la commande.',
-        receiveError: 'Impossible d’enregistrer la réception.', status: 'Statut', expectedAt: 'Prévue',
+        orders: 'Commandes', suppliers: 'Fournisseurs', addSupplier: 'Nouveau fournisseur', editSupplier: 'Modifier le fournisseur',
+        createOrder: 'Nouvelle commande', noSuppliers: 'Aucun fournisseur', noOrders: 'Aucune commande fournisseur',
+        supplierNeeded: 'Ajoute un fournisseur avant de créer une commande.',
+        ordersEmptyHint: 'Crée une commande pour réapprovisionner tes produits.',
+        suppliersEmptyHint: 'Enregistre tes fournisseurs pour commander et recevoir du stock.',
+        newSupplierCta: 'Ajouter un fournisseur', newOrderCta: 'Créer une commande',
+        supplierName: 'Nom du fournisseur *', supplierNameError: 'Le nom du fournisseur est obligatoire.',
+        email: 'E-mail', phone: 'Téléphone', currency: 'Devise (ex. XOF)', address: 'Adresse',
+        save: 'Enregistrer', cancel: 'Annuler', supplier: 'Fournisseur',
+        selectProduct: 'Produits', quantity: 'Quantité', unitCost: 'Coût unitaire', addLine: 'Ajouter la ligne',
+        lines: 'Lignes de commande', notes: 'Notes', submitOrder: 'Créer la commande', total: 'Total',
+        expectedAtPlaceholder: 'Date prévue (AAAA-MM-JJ)', invalidDate: 'Utilise le format AAAA-MM-JJ pour la date prévue.',
+        invalidLine: 'Choisis un produit, une quantité et un coût valides.',
+        duplicateProduct: 'Ce produit est déjà dans la commande.',
+        lineUnit: 'lignes', remove: 'Retirer', expectedAt: 'Prévue',
+        receive: 'Réceptionner', receiveTitle: 'Réception de la commande', receiveQuantity: 'À recevoir maintenant',
+        confirmReceipt: 'Confirmer la réception', receiveAll: 'Max', remainingLabel: 'restant',
+        alreadyReceived: 'Reçu', invalidReceipt: 'Saisis une quantité valide à recevoir.',
+        ordered: 'Commandée', partially_received: 'Partiellement reçue', received: 'Reçue', cancelled: 'Annulée',
+        loadingError: 'Impossible de charger les achats.', retry: 'Réessayer',
+        saved: 'Fournisseur enregistré.', supplierSaved: 'Fournisseur modifié.', orderCreated: 'Commande créée.',
+        receiptSaved: 'Réception enregistrée.', supplierError: 'Impossible de créer le fournisseur.',
+        orderError: 'Impossible de créer la commande.', receiveError: 'Impossible d’enregistrer la réception.',
         emptyProducts: 'Aucun produit actif pour créer une commande.',
       }
     : {
         title: 'Suppliers & purchasing', subtitle: 'Supplier orders and stock receipts.',
-        orders: 'Orders', suppliers: 'Suppliers', addSupplier: 'New supplier',
-        createOrder: 'New purchase order', noSuppliers: 'No suppliers yet.', noOrders: 'No purchase orders yet.',
-        supplierName: 'Supplier name *', email: 'Email', phone: 'Phone', currency: 'ISO currency', address: 'Address',
-        add: 'Add', save: 'Save', cancel: 'Cancel', supplier: 'Supplier',
-        selectSupplier: 'Choose a supplier', selectProduct: 'Choose a product',
-        quantity: 'Quantity', unitCost: 'Unit cost', addLine: 'Add line',
-        lines: 'Order lines', notes: 'Notes', submitOrder: 'Create order',
-        receive: 'Receive', receiveTitle: 'Partial receipt', receiveQuantity: 'Receive now',
-        confirmReceipt: 'Confirm receipt', ordered: 'Ordered', partially_received: 'Partially received',
-        received: 'Received', cancelled: 'Cancelled', loadingError: 'Unable to load purchasing data.',
-        saved: 'Changes saved.', orderCreated: 'Purchase order created.', receiptSaved: 'Receipt recorded.',
-        supplierError: 'Unable to create supplier.', orderError: 'Unable to create order.',
-        receiveError: 'Unable to record receipt.', status: 'Status', expectedAt: 'Expected',
+        orders: 'Orders', suppliers: 'Suppliers', addSupplier: 'New supplier', editSupplier: 'Edit supplier',
+        createOrder: 'New purchase order', noSuppliers: 'No suppliers yet', noOrders: 'No purchase orders yet',
+        supplierNeeded: 'Add a supplier before you create a purchase order.',
+        ordersEmptyHint: 'Create an order to restock your products.',
+        suppliersEmptyHint: 'Save your suppliers to order and receive stock.',
+        newSupplierCta: 'Add a supplier', newOrderCta: 'Create an order',
+        supplierName: 'Supplier name *', supplierNameError: 'Supplier name is required.',
+        email: 'Email', phone: 'Phone', currency: 'Currency (e.g. XOF)', address: 'Address',
+        save: 'Save', cancel: 'Cancel', supplier: 'Supplier',
+        selectProduct: 'Products', quantity: 'Quantity', unitCost: 'Unit cost', addLine: 'Add line',
+        lines: 'Order lines', notes: 'Notes', submitOrder: 'Create order', total: 'Total',
+        expectedAtPlaceholder: 'Expected date (YYYY-MM-DD)', invalidDate: 'Use the YYYY-MM-DD format for the expected date.',
+        invalidLine: 'Choose a product, a quantity and a valid cost.',
+        duplicateProduct: 'This product is already in the order.',
+        lineUnit: 'lines', remove: 'Remove', expectedAt: 'Expected',
+        receive: 'Receive', receiveTitle: 'Receive order', receiveQuantity: 'Receive now',
+        confirmReceipt: 'Confirm receipt', receiveAll: 'Max', remainingLabel: 'left',
+        alreadyReceived: 'Received', invalidReceipt: 'Enter a valid quantity to receive.',
+        ordered: 'Ordered', partially_received: 'Partially received', received: 'Received', cancelled: 'Cancelled',
+        loadingError: 'Unable to load purchasing data.', retry: 'Retry',
+        saved: 'Supplier saved.', supplierSaved: 'Supplier updated.', orderCreated: 'Purchase order created.',
+        receiptSaved: 'Receipt recorded.', supplierError: 'Unable to create supplier.',
+        orderError: 'Unable to create order.', receiveError: 'Unable to record receipt.',
         emptyProducts: 'No active products are available for purchase orders.',
       };
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async ({ silent = false } = {}) => {
     if (!companyId) {
       setError(copy.loadingError);
       setIsLoading(false);
       return;
     }
-    setIsLoading(true);
+    if (!silent) setIsLoading(true);
     setError('');
     try {
-      const [supplierResponse, productResponse, orderResponse] = await Promise.all([
+      // Load each source alone: one failing request must not hide the other data.
+      const [supplierResult, productResult, orderResult] = await Promise.allSettled([
         getSuppliers(companyId, { page: 1, limit: 100 }),
         getProducts(companyId, { page: 1, limit: 100, status: 'active' }),
         getPurchaseOrders(companyId, { page: 1, limit: 50 }),
       ]);
-      setSuppliers(supplierResponse.data || []);
-      setProducts(productResponse.data || []);
-      setOrders(orderResponse.data || []);
+      setSuppliers(supplierResult.status === 'fulfilled' ? (supplierResult.value.data || []) : []);
+      setProducts(productResult.status === 'fulfilled' ? (productResult.value.data || []) : []);
+      setOrders(orderResult.status === 'fulfilled' ? (orderResult.value.data || []) : []);
       setCapabilities({
-        canManage: Boolean(supplierResponse.canManage),
-        canCreate: Boolean(orderResponse.canCreate),
-        canReceive: Boolean(orderResponse.canReceive),
+        canManage: supplierResult.status === 'fulfilled' && Boolean(supplierResult.value.canManage),
+        canCreate: orderResult.status === 'fulfilled' && Boolean(orderResult.value.canCreate),
+        canReceive: orderResult.status === 'fulfilled' && Boolean(orderResult.value.canReceive),
       });
-    } catch (loadError) {
-      setError(loadError?.response?.data?.error || loadError?.message || copy.loadingError);
+      const failure = [orderResult, supplierResult, productResult].find((result) => result.status === 'rejected');
+      if (failure) {
+        setError(failure.reason?.response?.data?.error || failure.reason?.message || copy.loadingError);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -141,15 +202,50 @@ export default function ProProcurementScreen({ companyId }) {
     loadData();
   }, [loadData]));
 
+  const refresh = async () => {
+    setIsRefreshing(true);
+    await loadData({ silent: true });
+    setIsRefreshing(false);
+  };
+
+  const openSupplierModal = (supplier) => {
+    setEditingSupplierId(supplier ? String(supplier._id) : '');
+    setSupplierForm(supplier
+      ? {
+        name: supplier.name || '',
+        email: supplier.email || '',
+        phone: supplier.phone || '',
+        currency: supplier.currency || 'XOF',
+        address: supplier.address || '',
+      }
+      : EMPTY_SUPPLIER);
+    setError('');
+    setSupplierModalVisible(true);
+  };
+
+  const closeSupplierModal = () => {
+    setSupplierModalVisible(false);
+    setEditingSupplierId('');
+    setError('');
+  };
+
   const saveSupplier = async () => {
-    if (!supplierForm.name.trim() || isSaving) return;
+    if (isSaving) return;
+    if (!supplierForm.name.trim()) {
+      setError(copy.supplierNameError);
+      return;
+    }
     setIsSaving(true);
     setError('');
+    const editing = Boolean(editingSupplierId);
     try {
-      await createSupplier(companyId, supplierForm);
+      if (editing) await updateSupplier(editingSupplierId, supplierForm);
+      else await createSupplier(companyId, supplierForm);
       setSupplierForm(EMPTY_SUPPLIER);
+      setEditingSupplierId('');
       setSupplierModalVisible(false);
-      setNotice(copy.saved);
+      setNotice(editing ? copy.supplierSaved : copy.saved);
+      setActiveTab('suppliers');
       await loadData();
     } catch (saveError) {
       setError(saveError?.response?.data?.error || saveError?.message || copy.supplierError);
@@ -158,23 +254,47 @@ export default function ProProcurementScreen({ companyId }) {
     }
   };
 
+  const openOrderModal = () => {
+    setSelectedSupplierId('');
+    setSelectedProductId('');
+    setLineQuantity('1');
+    setLineCost('');
+    setOrderLines([]);
+    setOrderNotes('');
+    setExpectedAt('');
+    setError('');
+    setOrderModalVisible(true);
+  };
+
+  const closeOrderModal = () => {
+    setOrderModalVisible(false);
+    setError('');
+  };
+
   const addOrderLine = () => {
     const product = products.find((item) => String(item._id) === String(selectedProductId));
     const supplier = suppliers.find((item) => String(item._id) === String(selectedSupplierId));
     const quantity = Number(lineQuantity);
-    const unitCost = Number(String(lineCost).replace(',', '.'));
-    if (!product || !supplier || !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
-      setError(copy.orderError);
+    const costText = String(lineCost).trim().replace(',', '.');
+    const unitCost = Number(costText);
+    if (!product || !supplier || !Number.isSafeInteger(quantity) || quantity <= 0 || !costText || !Number.isFinite(unitCost) || unitCost < 0) {
+      setError(copy.invalidLine);
+      return;
+    }
+    if (orderLines.some((line) => String(line.productId) === String(product._id))) {
+      setError(copy.duplicateProduct);
       return;
     }
     const scale = currencyScale(supplier.currency);
-    setOrderLines((current) => {
-      if (current.some((line) => line.productId === product._id)) {
-        setError(isFrench ? 'Ce produit figure déjà dans la commande.' : 'This product is already in the order.');
-        return current;
-      }
-      return [...current, { productId: product._id, name: product.name, quantity, unitCostMinor: Math.round(unitCost * scale) }];
-    });
+    setOrderLines((current) => [
+      ...current,
+      {
+        productId: product._id,
+        name: product.name,
+        quantity,
+        unitCostMinor: Math.round(unitCost * scale),
+      },
+    ]);
     setSelectedProductId('');
     setLineQuantity('1');
     setLineCost('');
@@ -182,8 +302,17 @@ export default function ProProcurementScreen({ companyId }) {
   };
 
   const submitOrder = async () => {
+    if (isSaving) return;
     const supplier = suppliers.find((item) => String(item._id) === String(selectedSupplierId));
-    if (!supplier || !orderLines.length || isSaving) return;
+    if (!supplier || !orderLines.length) {
+      setError(copy.orderError);
+      return;
+    }
+    const expectedValue = expectedAt.trim();
+    if (expectedValue && !DATE_PATTERN.test(expectedValue)) {
+      setError(copy.invalidDate);
+      return;
+    }
     setIsSaving(true);
     setError('');
     try {
@@ -191,12 +320,15 @@ export default function ProProcurementScreen({ companyId }) {
         supplierId: supplier._id,
         currency: supplier.currency,
         notes: orderNotes,
+        expectedAt: expectedValue || undefined,
         lines: orderLines.map(({ productId, quantity, unitCostMinor }) => ({ productId, quantity, unitCostMinor })),
       });
       setOrderModalVisible(false);
       setOrderLines([]);
       setOrderNotes('');
+      setExpectedAt('');
       setNotice(copy.orderCreated);
+      setActiveTab('orders');
       await loadData();
     } catch (orderError) {
       setError(orderError?.response?.data?.error || orderError?.message || copy.orderError);
@@ -209,18 +341,37 @@ export default function ProProcurementScreen({ companyId }) {
     setReceivingOrder(order);
     setReceiptIdempotencyKey(`receipt_${order._id}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`);
     setReceivedQuantities(Object.fromEntries(
-      order.lines
+      (order.lines || [])
         .filter((line) => line.receivedQuantity < line.quantity)
         .map((line) => [String(line._id), ''])
     ));
+    setError('');
+  };
+
+  const closeReceiveModal = () => {
+    setReceivingOrder(null);
+    setReceiptIdempotencyKey('');
+    setError('');
   };
 
   const submitReceipt = async () => {
     if (!receivingOrder || isSaving) return;
-    const lines = Object.entries(receivedQuantities)
-      .filter(([, quantity]) => String(quantity).trim() !== '')
-      .map(([lineId, quantity]) => ({ lineId, quantity: Number(quantity) }));
-    if (!lines.length) return setError(copy.receiveError);
+    const lines = [];
+    for (const [lineId, rawQuantity] of Object.entries(receivedQuantities)) {
+      if (String(rawQuantity).trim() === '') continue;
+      const orderLine = (receivingOrder.lines || []).find((line) => String(line._id) === lineId);
+      const remaining = orderLine ? orderLine.quantity - orderLine.receivedQuantity : 0;
+      const quantity = Number(rawQuantity);
+      if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > remaining) {
+        setError(copy.invalidReceipt);
+        return;
+      }
+      lines.push({ lineId, quantity });
+    }
+    if (!lines.length) {
+      setError(copy.invalidReceipt);
+      return;
+    }
 
     setIsSaving(true);
     setError('');
@@ -237,41 +388,132 @@ export default function ProProcurementScreen({ companyId }) {
     }
   };
 
+  const openPrimaryCreate = () => {
+    setNotice('');
+    setError('');
+    if (activeTab === 'suppliers') {
+      if (!capabilities.canManage) return;
+      openSupplierModal(null);
+      return;
+    }
+    if (!suppliers.length) {
+      if (!capabilities.canManage) {
+        setError(copy.supplierNeeded);
+        return;
+      }
+      openSupplierModal(null);
+      return;
+    }
+    if (!capabilities.canCreate) return;
+    openOrderModal();
+  };
+
+  const canAdd = activeTab === 'suppliers' ? capabilities.canManage : (capabilities.canCreate || (capabilities.canManage && !suppliers.length));
+  const selectedSupplier = suppliers.find((item) => String(item._id) === String(selectedSupplierId));
+  const supplierCurrency = selectedSupplier?.currency || 'XOF';
+  const orderTotalMinor = orderLines.reduce((sum, line) => sum + line.quantity * line.unitCostMinor, 0);
+  const pendingReceiveLines = (receivingOrder?.lines || []).filter((line) => line.receivedQuantity < line.quantity);
+
   const renderSupplier = ({ item }) => (
-    <View style={styles.listRow}>
-      <View style={styles.rowIcon}><Text style={styles.rowIconText}>🏭</Text></View>
-      <View style={styles.rowContent}>
-        <Text style={styles.rowTitle}>{item.name}</Text>
-        {!!item.email && <Text style={styles.rowMeta}>{item.email}</Text>}
-        {!!item.phone && <Text style={styles.rowMeta}>{item.phone}</Text>}
+    <TouchableOpacity
+      style={styles.card}
+      onPress={() => openSupplierModal(item)}
+      disabled={!capabilities.canManage}
+      activeOpacity={0.85}
+      accessibilityRole={capabilities.canManage ? 'button' : undefined}
+    >
+      <View style={styles.supplierRow}>
+        <View style={styles.avatar}>
+          <Text style={styles.avatarText}>{String(item.name || '?').trim().charAt(0).toUpperCase()}</Text>
+        </View>
+        <View style={styles.rowContent}>
+          <Text style={styles.cardTitle} numberOfLines={1}>{item.name}</Text>
+          {!!item.email && <Text style={styles.cardMeta} numberOfLines={1}>{item.email}</Text>}
+          {!!item.phone && <Text style={styles.cardMeta}>{item.phone}</Text>}
+          {!!item.address && <Text style={styles.cardMeta} numberOfLines={1}>{item.address}</Text>}
+        </View>
+        <View style={styles.currencyPill}><Text style={styles.currencyText}>{item.currency}</Text></View>
+        {capabilities.canManage && <Text style={styles.chevron}>›</Text>}
       </View>
-      <Text style={styles.currency}>{item.currency}</Text>
-    </View>
+    </TouchableOpacity>
   );
 
-  const renderOrder = ({ item }) => (
-    <View style={styles.orderRow}>
-      <View style={styles.orderTop}>
-        <View style={styles.rowIcon}><Text style={styles.rowIconText}>🧾</Text></View>
-        <View style={styles.rowContent}>
-          <Text style={styles.rowTitle}>{item.orderNumber}</Text>
-          <Text style={styles.rowMeta}>{item.supplierId?.name || copy.supplier}</Text>
+  const renderOrder = ({ item }) => {
+    const totals = orderTotals(item);
+    const progress = totals.ordered > 0 ? Math.min(1, totals.received / totals.ordered) : 0;
+    const statusStyle = styles[`status_${item.status}`] || styles.status_ordered;
+    const statusTextStyle = styles[`statusText_${item.status}`] || styles.statusText_ordered;
+    const showReceive = capabilities.canReceive && !['received', 'cancelled'].includes(item.status);
+    return (
+      <View style={styles.card}>
+        <View style={styles.orderTop}>
+          <View style={styles.iconBubble}><Text style={styles.iconBubbleText}>🧾</Text></View>
+          <View style={styles.rowContent}>
+            <Text style={styles.cardTitle} numberOfLines={1}>{item.orderNumber}</Text>
+            <Text style={styles.cardMeta} numberOfLines={1}>{item.supplierId?.name || copy.supplier}</Text>
+          </View>
+          <View style={[styles.statusPill, statusStyle]}>
+            <Text style={[styles.statusText, statusTextStyle]}>{copy[item.status] || item.status}</Text>
+          </View>
         </View>
-        <Text style={[styles.orderStatus, item.status === 'received' ? styles.statusDone : styles.statusPending]}>
-          {copy[item.status] || item.status}
-        </Text>
+
+        <View style={styles.orderTotalsRow}>
+          <View style={styles.orderMetaCol}>
+            <Text style={styles.cardMeta}>{item.lines?.length || 0} {copy.lineUnit}</Text>
+            {!!item.expectedAt && (
+              <Text style={styles.expectedText}>{copy.expectedAt}: {formatDate(item.expectedAt, locale)}</Text>
+            )}
+          </View>
+          <Text style={styles.orderTotal}>{formatMoney(totals.totalMinor, item.currency, locale)}</Text>
+        </View>
+
+        {item.status === 'partially_received' && (
+          <View style={styles.progressWrap}>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
+            </View>
+            <Text style={styles.progressLabel}>{totals.received} / {totals.ordered}</Text>
+          </View>
+        )}
+
+        {showReceive && (
+          <TouchableOpacity style={styles.receiveButton} onPress={() => openReceiveModal(item)} accessibilityRole="button" activeOpacity={0.85}>
+            <Text style={styles.receiveButtonText}>{copy.receive}</Text>
+          </TouchableOpacity>
+        )}
       </View>
-      <View style={styles.orderSummary}>
-        <Text style={styles.rowMeta}>{item.lines?.length || 0} {isFrench ? 'lignes' : 'lines'}</Text>
-        <Text style={styles.rowMeta}>{formatMoney((item.lines || []).reduce((sum, line) => sum + line.quantity * line.unitCostMinor, 0), item.currency, locale)}</Text>
+    );
+  };
+
+  const renderEmpty = () => {
+    if (error) return null;
+    const isSuppliersTab = activeTab === 'suppliers';
+    let cta = null;
+    if (isSuppliersTab && capabilities.canManage) {
+      cta = { label: copy.newSupplierCta, onPress: () => openSupplierModal(null) };
+    } else if (!isSuppliersTab) {
+      if (!suppliers.length && capabilities.canManage) {
+        cta = { label: copy.newSupplierCta, onPress: () => openSupplierModal(null) };
+      } else if (suppliers.length && capabilities.canCreate) {
+        cta = { label: copy.newOrderCta, onPress: openOrderModal };
+      }
+    }
+    const hint = isSuppliersTab
+      ? copy.suppliersEmptyHint
+      : (suppliers.length ? copy.ordersEmptyHint : copy.supplierNeeded);
+    return (
+      <View style={styles.emptyState}>
+        <View style={styles.emptyIcon}><Text style={styles.emptyIconText}>{isSuppliersTab ? '🏭' : '🧾'}</Text></View>
+        <Text style={styles.emptyTitle}>{isSuppliersTab ? copy.noSuppliers : copy.noOrders}</Text>
+        <Text style={styles.emptyHint}>{hint}</Text>
+        {cta && (
+          <TouchableOpacity style={styles.emptyCta} onPress={cta.onPress} accessibilityRole="button" activeOpacity={0.85}>
+            <Text style={styles.emptyCtaText}>{cta.label}</Text>
+          </TouchableOpacity>
+        )}
       </View>
-      {capabilities.canReceive && !['received', 'cancelled'].includes(item.status) && (
-        <TouchableOpacity style={styles.receiveButton} onPress={() => openReceiveModal(item)}>
-          <Text style={styles.receiveButtonText}>{copy.receive}</Text>
-        </TouchableOpacity>
-      )}
-    </View>
-  );
+    );
+  };
 
   const data = activeTab === 'suppliers' ? suppliers : orders;
 
@@ -280,29 +522,44 @@ export default function ProProcurementScreen({ companyId }) {
       <View style={styles.header}>
         <View style={styles.headerText}>
           <Text style={styles.eyebrow}>{isFrench ? 'ESPACE PROFESSIONNEL' : 'BUSINESS WORKSPACE'}</Text>
-          <Text style={styles.title}>{copy.title}</Text>
+          <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{copy.title}</Text>
           <Text style={styles.subtitle}>{copy.subtitle}</Text>
         </View>
-        {capabilities.canManage && activeTab === 'suppliers' && (
-          <TouchableOpacity style={styles.addButton} onPress={() => setSupplierModalVisible(true)}><Text style={styles.addButtonText}>＋</Text></TouchableOpacity>
-        )}
-        {capabilities.canCreate && activeTab === 'orders' && (
-          <TouchableOpacity style={styles.addButton} onPress={() => {
-            setSelectedSupplierId(''); setSelectedProductId(''); setOrderLines([]); setOrderModalVisible(true);
-          }}><Text style={styles.addButtonText}>＋</Text></TouchableOpacity>
+        {canAdd && (
+          <TouchableOpacity style={styles.addButton} onPress={openPrimaryCreate} accessibilityRole="button" accessibilityLabel={copy.createOrder} activeOpacity={0.85}>
+            <Text style={styles.addButtonText}>＋</Text>
+          </TouchableOpacity>
         )}
       </View>
 
       <View style={styles.tabs}>
-        {['orders', 'suppliers'].map((tab) => (
-          <TouchableOpacity key={tab} style={[styles.tab, activeTab === tab && styles.tabActive]} onPress={() => setActiveTab(tab)}>
-            <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>{copy[tab]}</Text>
-          </TouchableOpacity>
-        ))}
+        {['orders', 'suppliers'].map((tab) => {
+          const active = activeTab === tab;
+          const count = tab === 'suppliers' ? suppliers.length : orders.length;
+          return (
+            <TouchableOpacity
+              key={tab}
+              style={[styles.tab, active && styles.tabActive]}
+              onPress={() => { setActiveTab(tab); setError(''); }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.tabText, active && styles.tabTextActive]}>
+                {copy[tab]}{count ? ` · ${count}` : ''}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
-      {!!notice && <Text style={styles.notice}>{notice}</Text>}
-      {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+      {!!notice && <View style={styles.noticeBox}><Text style={styles.noticeText}>{notice}</Text></View>}
+      {!!error && !supplierModalVisible && !orderModalVisible && !receivingOrder && (
+        <View style={styles.errorRow}>
+          <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+          <TouchableOpacity onPress={() => loadData()} accessibilityRole="button"><Text style={styles.retry}>{copy.retry}</Text></TouchableOpacity>
+        </View>
+      )}
 
       {isLoading ? (
         <ActivityIndicator size="large" color={COLORS.accent} style={styles.loader} />
@@ -312,90 +569,303 @@ export default function ProProcurementScreen({ companyId }) {
           data={data}
           keyExtractor={(item) => String(item._id)}
           renderItem={activeTab === 'suppliers' ? renderSupplier : renderOrder}
-          contentContainerStyle={styles.listContent}
-          ItemSeparatorComponent={() => <View style={styles.separator} />}
-          ListEmptyComponent={error ? null : <Text style={styles.empty}>{activeTab === 'suppliers' ? copy.noSuppliers : copy.noOrders}</Text>}
+          contentContainerStyle={data.length ? styles.listContent : styles.emptyList}
+          ListEmptyComponent={renderEmpty}
+          refreshing={isRefreshing}
+          onRefresh={refresh}
+          showsVerticalScrollIndicator={false}
         />
       )}
 
-      <Modal visible={supplierModalVisible} transparent animationType="slide" onRequestClose={() => setSupplierModalVisible(false)}>
-        <View style={styles.modalBackdrop}><View style={styles.modalSheet}>
-          <View style={styles.modalHeader}><Text style={styles.modalTitle}>{copy.addSupplier}</Text><TouchableOpacity onPress={() => setSupplierModalVisible(false)}><Text style={styles.closeText}>×</Text></TouchableOpacity></View>
-          <TextInput style={styles.input} placeholder={copy.supplierName} value={supplierForm.name} onChangeText={(name) => setSupplierForm((current) => ({ ...current, name }))} />
-          <TextInput style={styles.input} placeholder={copy.email} value={supplierForm.email} onChangeText={(email) => setSupplierForm((current) => ({ ...current, email }))} autoCapitalize="none" keyboardType="email-address" />
-          <TextInput style={styles.input} placeholder={copy.phone} value={supplierForm.phone} onChangeText={(phone) => setSupplierForm((current) => ({ ...current, phone }))} keyboardType="phone-pad" />
-          <TextInput style={styles.input} placeholder={copy.currency} value={supplierForm.currency} onChangeText={(currency) => setSupplierForm((current) => ({ ...current, currency: currency.toUpperCase() }))} maxLength={3} />
-          <TextInput style={styles.input} placeholder={copy.address} value={supplierForm.address} onChangeText={(address) => setSupplierForm((current) => ({ ...current, address }))} />
-          <TouchableOpacity style={styles.primaryButton} onPress={saveSupplier} disabled={isSaving}><Text style={styles.primaryButtonText}>{isSaving ? '…' : copy.save}</Text></TouchableOpacity>
-        </View></View>
-      </Modal>
-
-      <Modal visible={orderModalVisible} transparent animationType="slide" onRequestClose={() => setOrderModalVisible(false)}>
-        <View style={styles.modalBackdrop}><View style={[styles.modalSheet, styles.largeModal]}>
-          <View style={styles.modalHeader}><Text style={styles.modalTitle}>{copy.createOrder}</Text><TouchableOpacity onPress={() => setOrderModalVisible(false)}><Text style={styles.closeText}>×</Text></TouchableOpacity></View>
-          <ScrollView keyboardShouldPersistTaps="handled">
-            <Text style={styles.sectionLabel}>{copy.supplier}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>
-              {suppliers.map((supplier) => (
-                <TouchableOpacity key={supplier._id} style={[styles.choiceChip, selectedSupplierId === supplier._id && styles.choiceChipActive]} onPress={() => { setSelectedSupplierId(supplier._id); setOrderLines([]); }}>
-                  <Text style={[styles.choiceText, selectedSupplierId === supplier._id && styles.choiceTextActive]}>{supplier.name}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-            {!products.length && <Text style={styles.rowMeta}>{copy.emptyProducts}</Text>}
-            <Text style={styles.sectionLabel}>{copy.selectProduct}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>
-              {products.map((product) => (
-                <TouchableOpacity key={product._id} style={[styles.choiceChip, selectedProductId === product._id && styles.choiceChipActive]} onPress={() => setSelectedProductId(product._id)}>
-                  <Text style={[styles.choiceText, selectedProductId === product._id && styles.choiceTextActive]}>{product.name}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-            <View style={styles.inlineInputs}>
-              <TextInput style={[styles.input, styles.qtyInput]} placeholder={copy.quantity} value={lineQuantity} onChangeText={setLineQuantity} keyboardType="number-pad" />
-              <TextInput style={[styles.input, styles.costInput]} placeholder={copy.unitCost} value={lineCost} onChangeText={setLineCost} keyboardType="decimal-pad" />
-              <TouchableOpacity style={styles.smallPrimary} onPress={addOrderLine}><Text style={styles.primaryButtonText}>＋</Text></TouchableOpacity>
+      <Modal visible={supplierModalVisible} transparent animationType="slide" onRequestClose={closeSupplierModal}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{editingSupplierId ? copy.editSupplier : copy.addSupplier}</Text>
+              <TouchableOpacity onPress={closeSupplierModal} accessibilityRole="button" accessibilityLabel={copy.cancel} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Text style={styles.closeText}>×</Text>
+              </TouchableOpacity>
             </View>
-            <Text style={styles.sectionLabel}>{copy.lines} · {orderLines.length}</Text>
-            {orderLines.map((line) => (
-              <View key={line.productId} style={styles.orderLine}>
-                <Text style={styles.orderLineName} numberOfLines={1}>{line.name}</Text>
-                <Text style={styles.rowMeta}>{line.quantity} × {formatMoney(line.unitCostMinor, suppliers.find((supplier) => supplier._id === selectedSupplierId)?.currency, locale)}</Text>
-                <TouchableOpacity onPress={() => setOrderLines((current) => current.filter((entry) => entry.productId !== line.productId))}><Text style={styles.removeLine}>×</Text></TouchableOpacity>
-              </View>
-            ))}
-            <TextInput style={[styles.input, styles.notesInput]} placeholder={copy.notes} value={orderNotes} onChangeText={setOrderNotes} multiline maxLength={1000} />
-            <TouchableOpacity style={styles.primaryButton} onPress={submitOrder} disabled={isSaving || !selectedSupplierId || !orderLines.length}>
-              <Text style={styles.primaryButtonText}>{isSaving ? '…' : copy.submitOrder}</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </View></View>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              {!editingSupplierId && !suppliers.length && (
+                <View style={styles.hintBox}><Text style={styles.hintText}>{copy.supplierNeeded}</Text></View>
+              )}
+              <TextInput
+                style={styles.input}
+                placeholder={copy.supplierName}
+                placeholderTextColor={COLORS.textMuted}
+                value={supplierForm.name}
+                onChangeText={(name) => setSupplierForm((current) => ({ ...current, name }))}
+                maxLength={120}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={copy.email}
+                placeholderTextColor={COLORS.textMuted}
+                value={supplierForm.email}
+                onChangeText={(email) => setSupplierForm((current) => ({ ...current, email }))}
+                autoCapitalize="none"
+                keyboardType="email-address"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={copy.phone}
+                placeholderTextColor={COLORS.textMuted}
+                value={supplierForm.phone}
+                onChangeText={(phone) => setSupplierForm((current) => ({ ...current, phone }))}
+                keyboardType="phone-pad"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={copy.currency}
+                placeholderTextColor={COLORS.textMuted}
+                value={supplierForm.currency}
+                onChangeText={(currency) => setSupplierForm((current) => ({ ...current, currency: currency.toUpperCase() }))}
+                autoCapitalize="characters"
+                maxLength={3}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={copy.address}
+                placeholderTextColor={COLORS.textMuted}
+                value={supplierForm.address}
+                onChangeText={(address) => setSupplierForm((current) => ({ ...current, address }))}
+                maxLength={300}
+              />
+              {!!error && <Text accessibilityRole="alert" style={styles.formError}>{error}</Text>}
+              <TouchableOpacity style={[styles.primaryButton, isSaving && styles.buttonDisabled]} onPress={saveSupplier} disabled={isSaving} activeOpacity={0.85}>
+                <Text style={styles.primaryButtonText}>{isSaving ? '…' : copy.save}</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
       </Modal>
 
-      <Modal visible={!!receivingOrder} transparent animationType="slide" onRequestClose={() => setReceivingOrder(null)}>
-        <View style={styles.modalBackdrop}><View style={[styles.modalSheet, styles.largeModal]}>
-          <View style={styles.modalHeader}><Text style={styles.modalTitle}>{copy.receive}: {receivingOrder?.orderNumber}</Text><TouchableOpacity onPress={() => setReceivingOrder(null)}><Text style={styles.closeText}>×</Text></TouchableOpacity></View>
-          <ScrollView keyboardShouldPersistTaps="handled">
-            {(receivingOrder?.lines || []).filter((line) => line.receivedQuantity < line.quantity).map((line) => (
-              <View key={line._id} style={styles.receiveLine}>
-                <View style={styles.receiveLineCopy}>
-                  <Text style={styles.orderLineName}>{line.productName}</Text>
-                  <Text style={styles.rowMeta}>{line.receivedQuantity}/{line.quantity}</Text>
+      <Modal visible={orderModalVisible} transparent animationType="slide" onRequestClose={closeOrderModal}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, styles.largeModal]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{copy.createOrder}</Text>
+              <TouchableOpacity onPress={closeOrderModal} accessibilityRole="button" accessibilityLabel={copy.cancel} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Text style={styles.closeText}>×</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <Text style={styles.sectionLabel}>{copy.supplier}</Text>
+              {suppliers.length ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>
+                  {suppliers.map((supplier) => {
+                    const selected = String(selectedSupplierId) === String(supplier._id);
+                    return (
+                      <TouchableOpacity
+                        key={String(supplier._id)}
+                        style={[styles.choiceChip, selected && styles.choiceChipActive]}
+                        onPress={() => {
+                          if (String(selectedSupplierId) !== String(supplier._id)) {
+                            setSelectedSupplierId(String(supplier._id));
+                            setOrderLines([]);
+                          }
+                        }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={[styles.choiceText, selected && styles.choiceTextActive]}>{supplier.name}</Text>
+                        <Text style={[styles.choiceMeta, selected && styles.choiceTextActive]}>{supplier.currency}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              ) : (
+                <View style={styles.hintBox}>
+                  <Text style={styles.hintText}>{copy.supplierNeeded}</Text>
+                  {capabilities.canManage && (
+                    <TouchableOpacity
+                      style={styles.linkButton}
+                      onPress={() => { setOrderModalVisible(false); openSupplierModal(null); }}
+                      accessibilityRole="button"
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.linkButtonText}>{copy.newSupplierCta}</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
+              )}
+
+              <Text style={styles.sectionLabel}>{copy.selectProduct}</Text>
+              {products.length ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>
+                  {products.map((product) => {
+                    const selected = String(selectedProductId) === String(product._id);
+                    return (
+                      <TouchableOpacity
+                        key={String(product._id)}
+                        style={[styles.choiceChip, selected && styles.choiceChipActive]}
+                        onPress={() => { setSelectedProductId(String(product._id)); setError(''); }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={[styles.choiceText, selected && styles.choiceTextActive]} numberOfLines={1}>{product.name}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              ) : (
+                <Text style={styles.cardMeta}>{copy.emptyProducts}</Text>
+              )}
+
+              <View style={styles.inlineInputs}>
                 <TextInput
-                  style={styles.receiveQty}
-                  placeholder={copy.receiveQty}
-                  value={receivedQuantities[String(line._id)] || ''}
-                  onChangeText={(value) => setReceivedQuantities((current) => ({ ...current, [String(line._id)]: value }))}
+                  style={[styles.input, styles.qtyInput]}
+                  placeholder={copy.quantity}
+                  placeholderTextColor={COLORS.textMuted}
+                  value={lineQuantity}
+                  onChangeText={setLineQuantity}
                   keyboardType="number-pad"
                 />
+                <TextInput
+                  style={[styles.input, styles.costInput]}
+                  placeholder={`${copy.unitCost} (${supplierCurrency})`}
+                  placeholderTextColor={COLORS.textMuted}
+                  value={lineCost}
+                  onChangeText={setLineCost}
+                  keyboardType="decimal-pad"
+                />
+                <TouchableOpacity
+                  style={[styles.smallPrimary, !selectedProductId && styles.buttonDisabled]}
+                  onPress={addOrderLine}
+                  disabled={!selectedProductId}
+                  accessibilityRole="button"
+                  accessibilityLabel={copy.addLine}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.smallPrimaryText}>＋</Text>
+                </TouchableOpacity>
               </View>
-            ))}
-            <TouchableOpacity style={styles.primaryButton} onPress={submitReceipt} disabled={isSaving}>
-              <Text style={styles.primaryButtonText}>{isSaving ? '…' : copy.confirmReceipt}</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </View></View>
+
+              <Text style={styles.sectionLabel}>{copy.lines} · {orderLines.length}</Text>
+              {orderLines.map((line) => (
+                <View key={String(line.productId)} style={styles.draftLine}>
+                  <View style={styles.rowContent}>
+                    <Text style={styles.draftLineName} numberOfLines={1}>{line.name}</Text>
+                    <Text style={styles.cardMeta}>{line.quantity} × {formatMoney(line.unitCostMinor, supplierCurrency, locale)}</Text>
+                  </View>
+                  <Text style={styles.draftLineTotal}>{formatMoney(line.quantity * line.unitCostMinor, supplierCurrency, locale)}</Text>
+                  <TouchableOpacity
+                    style={styles.removeButton}
+                    onPress={() => setOrderLines((current) => current.filter((entry) => String(entry.productId) !== String(line.productId)))}
+                    accessibilityRole="button"
+                    accessibilityLabel={copy.remove}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Text style={styles.removeButtonText}>×</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+              {!!orderLines.length && (
+                <View style={styles.totalRow}>
+                  <Text style={styles.totalLabel}>{copy.total}</Text>
+                  <Text style={styles.totalValue}>{formatMoney(orderTotalMinor, supplierCurrency, locale)}</Text>
+                </View>
+              )}
+
+              <TextInput
+                style={styles.input}
+                placeholder={copy.expectedAtPlaceholder}
+                placeholderTextColor={COLORS.textMuted}
+                value={expectedAt}
+                onChangeText={setExpectedAt}
+                autoCapitalize="none"
+                maxLength={10}
+              />
+              <TextInput
+                style={[styles.input, styles.notesInput]}
+                placeholder={copy.notes}
+                placeholderTextColor={COLORS.textMuted}
+                value={orderNotes}
+                onChangeText={setOrderNotes}
+                multiline
+                maxLength={1000}
+              />
+              {!!error && <Text accessibilityRole="alert" style={styles.formError}>{error}</Text>}
+              <TouchableOpacity
+                style={[styles.primaryButton, (isSaving || !selectedSupplierId || !orderLines.length) && styles.buttonDisabled]}
+                onPress={submitOrder}
+                disabled={isSaving || !selectedSupplierId || !orderLines.length}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.primaryButtonText}>{isSaving ? '…' : copy.submitOrder}</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!receivingOrder} transparent animationType="slide" onRequestClose={closeReceiveModal}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, styles.largeModal]}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalHeading}>
+                <Text style={styles.modalTitle}>{copy.receiveTitle}</Text>
+                {!!receivingOrder && (
+                  <Text style={styles.cardMeta} numberOfLines={1}>
+                    {receivingOrder.orderNumber} · {receivingOrder.supplierId?.name || copy.supplier}
+                  </Text>
+                )}
+              </View>
+              <TouchableOpacity onPress={closeReceiveModal} accessibilityRole="button" accessibilityLabel={copy.cancel} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Text style={styles.closeText}>×</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              {pendingReceiveLines.map((line) => {
+                const remaining = line.quantity - line.receivedQuantity;
+                return (
+                  <View key={String(line._id)} style={styles.receiveLine}>
+                    <View style={styles.rowContent}>
+                      <Text style={styles.draftLineName} numberOfLines={1}>{line.productName}</Text>
+                      <Text style={styles.cardMeta}>
+                        {copy.alreadyReceived} {line.receivedQuantity}/{line.quantity} · {remaining} {copy.remainingLabel}
+                      </Text>
+                    </View>
+                    <TextInput
+                      style={styles.receiveQty}
+                      placeholder={String(remaining)}
+                      placeholderTextColor={COLORS.textMuted}
+                      value={receivedQuantities[String(line._id)] || ''}
+                      onChangeText={(value) => {
+                        setReceivedQuantities((current) => ({ ...current, [String(line._id)]: value }));
+                        setError('');
+                      }}
+                      keyboardType="number-pad"
+                    />
+                    <TouchableOpacity
+                      style={styles.maxButton}
+                      onPress={() => {
+                        setReceivedQuantities((current) => ({ ...current, [String(line._id)]: String(remaining) }));
+                        setError('');
+                      }}
+                      accessibilityRole="button"
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.maxButtonText}>{copy.receiveAll}</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+              {!!error && <Text accessibilityRole="alert" style={styles.formError}>{error}</Text>}
+              <TouchableOpacity
+                style={[styles.primaryButton, isSaving && styles.buttonDisabled]}
+                onPress={submitReceipt}
+                disabled={isSaving}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.primaryButtonText}>{isSaving ? '…' : copy.confirmReceipt}</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -403,63 +873,111 @@ export default function ProProcurementScreen({ companyId }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.background },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, paddingTop: 14, paddingBottom: 10 },
-  headerText: { flex: 1, paddingRight: 9 },
-  eyebrow: { color: COLORS.textSoft, fontSize: 10, fontWeight: '800', marginBottom: 5 },
-  title: { color: COLORS.text, fontSize: 22, fontWeight: '900' },
-  subtitle: { color: COLORS.textSoft, fontSize: 12, marginTop: 4 },
-  addButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: COLORS.accent },
-  addButtonText: { color: '#FFFFFF', fontSize: 24, lineHeight: 27 },
-  tabs: { flexDirection: 'row', marginHorizontal: 18, marginBottom: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  tab: { minHeight: 39, justifyContent: 'center', paddingHorizontal: 15, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabActive: { borderBottomColor: COLORS.accent },
-  tabText: { color: COLORS.textSoft, fontSize: 12, fontWeight: '700' },
-  tabTextActive: { color: COLORS.accent },
-  notice: { color: COLORS.success, fontSize: 12, marginHorizontal: 18, marginBottom: 6 },
-  error: { color: COLORS.danger, fontSize: 12, marginHorizontal: 18, marginBottom: 6 },
-  loader: { marginTop: 40 },
-  listContent: { paddingHorizontal: 18, paddingBottom: 24 },
-  listRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', paddingVertical: 8 },
-  rowIcon: { width: 39, height: 39, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#EEE7FA', marginRight: 10 },
-  rowIconText: { fontSize: 18 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, paddingTop: 14, paddingBottom: 12 },
+  headerText: { flex: 1, paddingRight: 10 },
+  eyebrow: { color: COLORS.accent, fontSize: 10, fontWeight: '800', letterSpacing: 1.1, marginBottom: 5 },
+  title: { color: COLORS.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.4 },
+  subtitle: { color: COLORS.textSoft, fontSize: 12, marginTop: 4, lineHeight: 17 },
+  addButton: {
+    width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: COLORS.accent,
+    shadowColor: '#4B146F', shadowOpacity: 0.28, shadowRadius: 10, shadowOffset: { width: 0, height: 5 }, elevation: 4,
+  },
+  addButtonText: { color: '#FFFFFF', fontSize: 26, lineHeight: 29, fontWeight: '600' },
+  tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 18, marginBottom: 10, padding: 4, borderRadius: 999, backgroundColor: COLORS.surfaceRaised },
+  tab: { flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 999 },
+  tabActive: { backgroundColor: COLORS.accent },
+  tabText: { color: COLORS.textSoft, fontSize: 12, fontWeight: '800' },
+  tabTextActive: { color: '#FFFFFF' },
+  noticeBox: { marginHorizontal: 18, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: COLORS.successSoft },
+  noticeText: { color: COLORS.success, fontSize: 12, fontWeight: '700' },
+  errorRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginHorizontal: 18, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: COLORS.dangerSoft },
+  error: { flex: 1, color: COLORS.danger, fontSize: 12, fontWeight: '700' },
+  retry: { color: COLORS.accent, fontSize: 12, fontWeight: '800' },
+  loader: { marginTop: 48 },
+  listContent: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 120 },
+  emptyList: { flexGrow: 1, paddingBottom: 90 },
+  card: {
+    backgroundColor: COLORS.surface, borderRadius: 16, borderWidth: 1, borderColor: COLORS.border, padding: 14, marginBottom: 10,
+    shadowColor: '#19171D', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 2,
+  },
   rowContent: { flex: 1, minWidth: 0 },
-  rowTitle: { color: COLORS.text, fontSize: 13, fontWeight: '800' },
-  rowMeta: { color: COLORS.textSoft, fontSize: 11, marginTop: 3 },
-  currency: { color: COLORS.textSoft, fontSize: 11, fontWeight: '800' },
-  orderRow: { paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  orderTop: { flexDirection: 'row', alignItems: 'center' },
-  orderStatus: { fontSize: 10, fontWeight: '800' },
-  statusDone: { color: COLORS.success },
-  statusPending: { color: COLORS.warning },
-  orderSummary: { flexDirection: 'row', justifyContent: 'space-between', paddingLeft: 49, marginTop: 2 },
-  receiveButton: { minHeight: 32, alignSelf: 'flex-start', justifyContent: 'center', marginLeft: 49, marginTop: 8, paddingHorizontal: 10, borderRadius: 7, backgroundColor: '#EEE7FA' },
-  receiveButtonText: { color: COLORS.accent, fontSize: 11, fontWeight: '800' },
-  separator: { height: 1, backgroundColor: COLORS.border },
-  empty: { color: COLORS.textSoft, textAlign: 'center', marginTop: 42 },
-  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20,18,30,0.42)' },
-  modalSheet: { backgroundColor: COLORS.background, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 25 },
-  largeModal: { maxHeight: '90%' },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 13 },
-  modalTitle: { flex: 1, color: COLORS.text, fontSize: 17, fontWeight: '900', paddingRight: 8 },
-  closeText: { color: COLORS.textSoft, fontSize: 27 },
-  input: { minHeight: 43, paddingHorizontal: 11, marginBottom: 9, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, color: COLORS.text, fontSize: 13 },
-  sectionLabel: { color: COLORS.textSoft, fontSize: 10, fontWeight: '900', marginTop: 7, marginBottom: 5 },
-  choiceRow: { gap: 7, paddingVertical: 4 },
-  choiceChip: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
-  choiceChipActive: { borderColor: COLORS.accent, backgroundColor: '#F1EAFE' },
-  choiceText: { color: COLORS.textSoft, fontSize: 11, fontWeight: '700' },
+  cardTitle: { color: COLORS.text, fontSize: 14, fontWeight: '800' },
+  cardMeta: { color: COLORS.textSoft, fontSize: 11, marginTop: 3 },
+  supplierRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  avatar: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: COLORS.accentSoft },
+  avatarText: { color: COLORS.accent, fontSize: 17, fontWeight: '900' },
+  currencyPill: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8, backgroundColor: COLORS.surfaceRaised },
+  currencyText: { color: COLORS.textSoft, fontSize: 10, fontWeight: '800' },
+  chevron: { color: COLORS.textMuted, fontSize: 24, marginLeft: 2, marginTop: -2 },
+  orderTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  iconBubble: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: COLORS.orangeSoft },
+  iconBubbleText: { fontSize: 19 },
+  statusPill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 999 },
+  statusText: { fontSize: 10, fontWeight: '800' },
+  status_ordered: { backgroundColor: COLORS.orangeSoft },
+  statusText_ordered: { color: COLORS.orange },
+  status_partially_received: { backgroundColor: COLORS.accentSoft },
+  statusText_partially_received: { color: COLORS.accent },
+  status_received: { backgroundColor: COLORS.successSoft },
+  statusText_received: { color: COLORS.success },
+  status_cancelled: { backgroundColor: COLORS.dangerSoft },
+  statusText_cancelled: { color: COLORS.danger },
+  orderTotalsRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10, marginTop: 12, paddingTop: 11, borderTopWidth: 1, borderTopColor: COLORS.border },
+  orderMetaCol: { flex: 1, minWidth: 0 },
+  expectedText: { color: COLORS.orange, fontSize: 11, fontWeight: '700', marginTop: 3 },
+  orderTotal: { color: COLORS.text, fontSize: 15, fontWeight: '900' },
+  progressWrap: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 11 },
+  progressTrack: { flex: 1, height: 6, borderRadius: 999, backgroundColor: COLORS.surfaceRaised, overflow: 'hidden' },
+  progressFill: { height: 6, borderRadius: 999, backgroundColor: COLORS.accent },
+  progressLabel: { color: COLORS.textSoft, fontSize: 10, fontWeight: '800' },
+  receiveButton: { alignSelf: 'flex-start', minHeight: 38, justifyContent: 'center', marginTop: 12, paddingHorizontal: 16, borderRadius: 11, backgroundColor: COLORS.accent },
+  receiveButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  emptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34, paddingBottom: 30 },
+  emptyIcon: { width: 68, height: 68, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: COLORS.accentSoft, marginBottom: 14 },
+  emptyIconText: { fontSize: 30 },
+  emptyTitle: { color: COLORS.text, fontSize: 16, fontWeight: '900', textAlign: 'center' },
+  emptyHint: { color: COLORS.textSoft, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 6 },
+  emptyCta: { minHeight: 42, justifyContent: 'center', alignItems: 'center', marginTop: 16, paddingHorizontal: 18, borderRadius: 12, backgroundColor: COLORS.accent },
+  emptyCtaText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(16,13,19,0.48)' },
+  modalSheet: { backgroundColor: COLORS.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 26 },
+  largeModal: { maxHeight: '92%' },
+  modalHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12, gap: 8 },
+  modalHeading: { flex: 1, minWidth: 0 },
+  modalTitle: { flex: 1, color: COLORS.text, fontSize: 17, fontWeight: '900', paddingRight: 4 },
+  closeText: { color: COLORS.textSoft, fontSize: 27, lineHeight: 29 },
+  hintBox: { padding: 11, borderRadius: 12, backgroundColor: COLORS.accentSoft, marginBottom: 10 },
+  hintText: { color: COLORS.accent, fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  linkButton: { alignSelf: 'flex-start', minHeight: 34, justifyContent: 'center', marginTop: 8, paddingHorizontal: 12, borderRadius: 10, backgroundColor: COLORS.accent },
+  linkButtonText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  input: { minHeight: 44, paddingHorizontal: 12, marginBottom: 9, borderRadius: 12, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.background, color: COLORS.text, fontSize: 13 },
+  sectionLabel: { color: COLORS.textSoft, fontSize: 10, fontWeight: '900', letterSpacing: 0.6, marginTop: 8, marginBottom: 6 },
+  choiceRow: { gap: 7, paddingVertical: 3, paddingRight: 8 },
+  choiceChip: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: 11, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.background },
+  choiceChipActive: { borderColor: COLORS.accent, backgroundColor: COLORS.accentSoft },
+  choiceText: { color: COLORS.text, fontSize: 11, fontWeight: '700', maxWidth: 150 },
+  choiceMeta: { color: COLORS.textMuted, fontSize: 9, fontWeight: '800' },
   choiceTextActive: { color: COLORS.accent },
-  inlineInputs: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 6 },
-  qtyInput: { width: 90 },
+  inlineInputs: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8 },
+  qtyInput: { width: 84 },
   costInput: { flex: 1 },
-  smallPrimary: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginBottom: 9, borderRadius: 8, backgroundColor: COLORS.accent },
-  orderLine: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 7, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  orderLineName: { flex: 1, color: COLORS.text, fontSize: 12, fontWeight: '700' },
-  removeLine: { color: COLORS.danger, fontSize: 22, paddingHorizontal: 6 },
-  notesInput: { minHeight: 60, paddingTop: 10, marginTop: 10 },
-  primaryButton: { minHeight: 45, alignItems: 'center', justifyContent: 'center', marginTop: 12, borderRadius: 9, backgroundColor: COLORS.accent },
+  smallPrimary: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginBottom: 9, borderRadius: 12, backgroundColor: COLORS.accent },
+  smallPrimaryText: { color: '#FFFFFF', fontSize: 22, lineHeight: 25, fontWeight: '600' },
+  draftLine: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  draftLineName: { color: COLORS.text, fontSize: 12, fontWeight: '800' },
+  draftLineTotal: { color: COLORS.text, fontSize: 12, fontWeight: '800' },
+  removeButton: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: COLORS.dangerSoft },
+  removeButtonText: { color: COLORS.danger, fontSize: 16, lineHeight: 18, fontWeight: '700' },
+  totalRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: COLORS.border },
+  totalLabel: { color: COLORS.textSoft, fontSize: 11, fontWeight: '800' },
+  totalValue: { color: COLORS.text, fontSize: 16, fontWeight: '900' },
+  notesInput: { minHeight: 64, paddingTop: 11, marginTop: 2 },
+  formError: { color: COLORS.danger, fontSize: 12, lineHeight: 17, fontWeight: '700', marginBottom: 4 },
+  primaryButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 10, borderRadius: 13, backgroundColor: COLORS.accent },
   primaryButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
-  receiveLine: { minHeight: 55, flexDirection: 'row', alignItems: 'center', gap: 9, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  receiveLineCopy: { flex: 1 },
-  receiveQty: { width: 100, minHeight: 38, paddingHorizontal: 8, borderWidth: 1, borderColor: COLORS.border, borderRadius: 7, backgroundColor: COLORS.surface, color: COLORS.text },
+  buttonDisabled: { opacity: 0.45 },
+  receiveLine: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  receiveQty: { width: 70, minHeight: 40, paddingHorizontal: 9, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.background, color: COLORS.text, fontSize: 13, textAlign: 'center' },
+  maxButton: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 10, backgroundColor: COLORS.accentSoft },
+  maxButtonText: { color: COLORS.accent, fontSize: 10, fontWeight: '800' },
 });

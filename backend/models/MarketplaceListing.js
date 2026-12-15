@@ -27,11 +27,14 @@ const marketplaceListingSchema = new mongoose.Schema(
     likedBy: { type: [String], default: [], select: false },
     likesCount: { type: Number, default: 0, min: 0 },
     publishedAt: { type: Date, default: null },
+    expiresAt: { type: Date, default: null, index: true },
+    expiryReminderSentAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
 
 marketplaceListingSchema.index({ status: 1, category: 1, createdAt: -1 });
 marketplaceListingSchema.index({ companyId: 1, status: 1, updatedAt: -1 });
+marketplaceListingSchema.index({ status: 1, expiresAt: 1 });
 
 module.exports = mongoose.model('MarketplaceListing', marketplaceListingSchema);

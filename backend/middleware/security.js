@@ -15,6 +15,9 @@ function allowedOrigins() {
     .filter(Boolean);
 }
 
+// Local web consoles (admin-web, merchant-web) run on Vite during development.
+const LOCAL_DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+
 function buildCorsOptions() {
   const origins = allowedOrigins();
   const production = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
@@ -29,6 +32,7 @@ function buildCorsOptions() {
       }
       const normalized = String(origin).replace(/\/$/, '');
       if (origins.includes(normalized)) return callback(null, true);
+      if (!production && LOCAL_DEV_ORIGIN.test(normalized)) return callback(null, true);
       return callback(new Error('Origin not allowed by CORS.'));
     },
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

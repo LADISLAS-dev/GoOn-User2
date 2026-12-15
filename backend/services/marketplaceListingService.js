@@ -1,6 +1,29 @@
 const LISTING_TYPES = new Set(['property', 'vehicle', 'job', 'service', 'item', 'other']);
 const LISTING_STATUSES = new Set(['draft', 'active', 'archived']);
 const MAX_LISTING_IMAGES = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LISTING_DURATION_DAYS = { property: 60, vehicle: 30, job: 30, service: 30, item: 30, other: 30 };
+
+function getListingDurationDays(listingType) {
+  const key = String(listingType || '').trim().toLowerCase();
+  return LISTING_DURATION_DAYS[key] || LISTING_DURATION_DAYS.other;
+}
+
+function computeListingExpiry(listingType, fromDate = new Date()) {
+  const from = fromDate instanceof Date ? fromDate : new Date(fromDate);
+  const base = Number.isNaN(from.getTime()) ? new Date() : from;
+  return new Date(base.getTime() + (getListingDurationDays(listingType) * DAY_MS));
+}
+
+function isListingExpired(listing, now = Date.now()) {
+  const expiresAt = listing?.expiresAt ? new Date(listing.expiresAt).getTime() : 0;
+  return Boolean(expiresAt) && expiresAt <= Number(now);
+}
+
+// Public queries must hide listings past their expiry date.
+function activeListingExpiryFilter(now = new Date()) {
+  return { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] };
+}
 
 function invalidListing(message) {
   const error = new Error(message);
@@ -84,7 +107,10 @@ function normalizeMarketplaceListing(input = {}, { allowStatus = false } = {}) {
     const status = String(input.status || '').trim().toLowerCase();
     if (!LISTING_STATUSES.has(status)) throw invalidListing('Le statut de l’annonce est invalide.');
     normalized.status = status;
-    normalized.publishedAt = status === 'active' ? new Date() : null;
+    const publishedAt = status === 'active' ? new Date() : null;
+    normalized.publishedAt = publishedAt;
+    normalized.expiresAt = publishedAt ? computeListingExpiry(listingType, publishedAt) : null;
+    normalized.expiryReminderSentAt = null;
   }
   return normalized;
 }
@@ -103,6 +129,7 @@ function buildPublicListingFilter({ search, category, listingType, transaction }
     const field = normalizedType === 'property' ? 'propertyTransaction' : normalizedType === 'vehicle' ? 'vehicleTransaction' : '';
     if (field) filter[field] = String(transaction).trim().toLowerCase();
   }
+  filter.$and = [activeListingExpiryFilter()];
   const query = String(search || '').trim().slice(0, 100);
   if (query) {
     const escaped = new RegExp(escapeRegex(query), 'i');
@@ -112,8 +139,13 @@ function buildPublicListingFilter({ search, category, listingType, transaction }
 }
 
 module.exports = {
+  LISTING_DURATION_DAYS,
   LISTING_TYPES,
   MAX_LISTING_IMAGES,
+  activeListingExpiryFilter,
   buildPublicListingFilter,
+  computeListingExpiry,
+  getListingDurationDays,
+  isListingExpired,
   normalizeMarketplaceListing,
 };

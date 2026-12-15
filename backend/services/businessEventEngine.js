@@ -207,6 +207,8 @@ function createBusinessEventEngine({
   };
 }
 
+let activeDispatchPromise = null;
+
 async function startBusinessEventDispatcher({ intervalMs = Number(process.env.GOON_EVENT_ENGINE_INTERVAL_MS) || 5000 } = {}) {
   if (consumers.size === 0) {
     logger.warn('Business event dispatcher not started: no consumers are registered');
@@ -215,20 +217,28 @@ async function startBusinessEventDispatcher({ intervalMs = Number(process.env.GO
   const engine = createBusinessEventEngine();
   await engine.initializeConsumers();
   let running = false;
-  const timer = setInterval(async () => {
+  const timer = setInterval(() => {
     if (running) return;
     running = true;
-    try {
-      await engine.dispatchOnce();
-    } catch (error) {
-      logger.error(`Business event dispatch failed: ${error.message}`);
-    } finally {
-      running = false;
-    }
+    activeDispatchPromise = (async () => {
+      try {
+        await engine.dispatchOnce();
+      } catch (error) {
+        logger.error(`Business event dispatch failed: ${error.message}`);
+      } finally {
+        running = false;
+        activeDispatchPromise = null;
+      }
+    })();
   }, Math.max(1000, intervalMs));
   timer.unref?.();
   logger.info('Business event dispatcher started');
   return timer;
+}
+
+// Lets shutdown wait for the current dispatch before closing MongoDB.
+function waitForBusinessEventIdle() {
+  return activeDispatchPromise || Promise.resolve();
 }
 
 const businessEventEngine = createBusinessEventEngine();
@@ -238,4 +248,5 @@ module.exports = {
   createBusinessEventEngine,
   registerConsumer,
   startBusinessEventDispatcher,
+  waitForBusinessEventIdle,
 };

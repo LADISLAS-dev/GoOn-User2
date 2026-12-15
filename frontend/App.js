@@ -15,6 +15,7 @@ import AppNavigator from './navigation/AppNavigator';
 import { navigationRef } from './navigation/navigationRef';
 import { revalidateOfflineApiCache } from './services/api';
 import { APP_TRANSITION_DURATION_MS } from './constants/animationDurations';
+import { markAppReady } from './services/appLaunchState';
 const GIF_SPLASH_FADE_DURATION_MS = 260;
 
 class AppErrorBoundary extends React.Component {
@@ -86,7 +87,10 @@ export default function App() {
         duration: GIF_SPLASH_FADE_DURATION_MS,
         useNativeDriver: true,
       }).start(({ finished }) => {
-        if (finished) setShowGifSplash(false);
+        if (finished) {
+          setShowGifSplash(false);
+          markAppReady();
+        }
       });
     }, APP_TRANSITION_DURATION_MS);
 

@@ -15,6 +15,9 @@ const { businessEventEngine } = require('../services/businessEventEngine');
 const { buildMessageReceivedEvent } = require('../services/businessEventPayloads');
 
 
+const CALL_URL_PATTERN = /^https:\/\/framatalk\.org\/goon-[a-f0-9]{1,24}-[a-z0-9]{8}$/;
+const normalizeLanguage = (value) => (String(value || '').toLowerCase().startsWith('fr') ? 'fr' : 'en');
+
 const typingMap = new Map();
 const typingKey = (companyId, senderId, receiverId) => `${companyId}:${senderId}:${receiverId}`;
 
@@ -280,13 +283,19 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
     const { companyId, receiverId, text } = req.body;
     const cleanedText = (text || '').trim();
     const hasAttachment = !!req.file;
+    const callUrl = String(req.body?.callUrl || '').trim();
+    const hasCall = !!callUrl;
 
     if (!companyId || !receiverId) {
       return res.status(400).json({ error: 'companyId and receiverId are required' });
     }
 
-    if (!cleanedText && !hasAttachment) {
-      return res.status(400).json({ error: 'text or attachment is required' });
+    if (callUrl && !CALL_URL_PATTERN.test(callUrl)) {
+      return res.status(400).json({ error: 'Invalid video call URL' });
+    }
+
+    if (!cleanedText && !hasAttachment && !hasCall) {
+      return res.status(400).json({ error: 'text, attachment or callUrl is required' });
     }
 
     const currentUser = await getCurrentMongoUser(req);
@@ -341,6 +350,7 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
       senderId: String(currentUser._id),
       receiverId: String(receiver._id),
       text: cleanedText,
+      callUrl: hasCall ? callUrl : null,
       attachmentUrl: hasAttachment ? `/uploads/messages-media/${req.file.filename}` : null,
       attachmentName: hasAttachment ? req.file.originalname : null,
       attachmentMime: hasAttachment ? req.file.mimetype : null,
@@ -353,9 +363,12 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
       console.error('MESSAGE_RECEIVED event persistence failed:', eventError?.message || eventError);
     }
 
-    const previewMessage = hasAttachment
-      ? `${req.file.mimetype?.startsWith('image/') ? 'Photo' : 'Document'}: ${req.file.originalname}`
-      : cleanedText;
+    const isFrenchPreview = normalizeLanguage(receiver?.language || req.body?.language) === 'fr';
+    const previewMessage = hasCall
+      ? (isFrenchPreview ? 'Appel vidéo' : 'Video call')
+      : hasAttachment
+        ? `${req.file.mimetype?.startsWith('image/') ? 'Photo' : 'Document'}: ${req.file.originalname}`
+        : cleanedText;
 
     const senderTokens = new Set(extractAllPushTokens(currentUser));
     const receiverTokens = extractAllPushTokens(receiver);
@@ -371,7 +384,11 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
         senderId: currentUser._id,
         title: currentUser.name,
         message: previewMessage,
-        type: 'message',
+        type: hasCall ? 'video_call' : 'message',
+        ...(hasCall ? {
+          priority: 'high',
+          metadata: { meetingUrl: callUrl, roomLabel: currentUser.name || 'GoOn' },
+        } : {}),
         read: false,
         status: 'pending',
         idempotencyKey: `message:${message._id}:created`,
@@ -381,6 +398,7 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
         companyId: String(company._id),
         senderId: String(currentUser._id),
         senderName: currentUser.name,
+        ...(hasCall ? { meetingUrl: callUrl, roomLabel: currentUser.name || 'GoOn' } : {}),
       },
       pushOptions: { tokens: targetTokens },
       legacyDeliveryStatus: true,

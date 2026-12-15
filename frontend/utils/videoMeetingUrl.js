@@ -1,4 +1,7 @@
-const defaultOrigins = ['https://talky.io', 'https://meet.jit.si'];
+const defaultOrigins = ['https://framatalk.org', 'https://talky.io', 'https://meet.jit.si'];
+const ROOM_HOSTS = new Set(['https://framatalk.org', 'https://talky.io', 'https://meet.jit.si']);
+// Skip Jitsi's "Join in app / Join in browser" interstitial inside the app WebView.
+const JITSI_JOIN_OPTIONS = '#config.disableDeepLinking=true';
 
 function configuredOrigins() {
   try {
@@ -29,14 +32,29 @@ export function normalizeMeetingUrl(value, extraOrigins = configuredOrigins()) {
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text.replace(/^\/+/, '')}`;
   if (!isTrustedMeetingUrl(candidate, extraOrigins)) return '';
   const parsed = new URL(candidate);
-  if (parsed.origin === 'https://meet.jit.si') {
+  if (ROOM_HOSTS.has(parsed.origin)) {
     const room = parsed.pathname.split('/').filter(Boolean).pop() || '';
     const safeRoom = room.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 90);
-    return safeRoom ? `https://talky.io/room/${safeRoom}` : '';
+    return safeRoom ? `https://framatalk.org/${safeRoom}${JITSI_JOIN_OPTIONS}` : '';
   }
   return parsed.href;
 }
 
 export function isAllowedMeetingNavigation(value) {
   return value === 'about:blank' || isTrustedMeetingUrl(value);
+}
+
+const CALL_ROOM_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
+const CALL_ROOM_SUFFIX_LENGTH = 8;
+
+/** Builds a private Framatalk room for a one-to-one call in a conversation. */
+export function createCallRoomUrl(companyId, random = Math.random) {
+  const companyKey = String(companyId || '').toLowerCase().replace(/[^a-f0-9]/g, '').slice(0, 24) || '0';
+  let suffix = '';
+  for (let index = 0; index < CALL_ROOM_SUFFIX_LENGTH; index += 1) {
+    const raw = Number(random());
+    const bounded = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999) : 0;
+    suffix += CALL_ROOM_ALPHABET[Math.floor(bounded * CALL_ROOM_ALPHABET.length)];
+  }
+  return `https://framatalk.org/goon-${companyKey}-${suffix}`;
 }

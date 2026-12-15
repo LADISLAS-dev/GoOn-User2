@@ -318,15 +318,18 @@ test('Android manifest disables private backup and encrypted cache stays within 
   assert.ok(limit * 2 + 1000 < 2 * 1024 * 1024);
 });
 
-test('video meetings require trusted HTTPS origins and preserve existing Talky and Jitsi rooms', () => {
+test('video meetings require trusted HTTPS origins and move legacy Talky and Jitsi rooms to Framatalk', () => {
   const source = fs.readFileSync(path.join(__dirname, '../utils/videoMeetingUrl.js'), 'utf8');
   const code = babel.transformSync(source, { babelrc: false, configFile: false, plugins: [require.resolve('@babel/plugin-transform-modules-commonjs')] }).code;
   const meetingModule = { exports: {} };
-  vm.runInNewContext(code, { module: meetingModule, exports: meetingModule.exports, URL, process: { env: {} } });
-  const { normalizeMeetingUrl, isAllowedMeetingNavigation, isTrustedMeetingUrl } = meetingModule.exports;
-  assert.equal(normalizeMeetingUrl('https://meet.jit.si/goon-room'), 'https://talky.io/room/goon-room');
-  assert.equal(normalizeMeetingUrl('org.jitsi.meet://goon-room'), 'https://talky.io/room/goon-room');
-  assert.equal(normalizeMeetingUrl('talky.io/room/goon-room'), 'https://talky.io/room/goon-room');
+  vm.runInNewContext(code, { module: meetingModule, exports: meetingModule.exports, URL, Math, process: { env: {} } });
+  const { normalizeMeetingUrl, isAllowedMeetingNavigation, isTrustedMeetingUrl, createCallRoomUrl } = meetingModule.exports;
+  const joinOptions = '#config.disableDeepLinking=true';
+  assert.equal(normalizeMeetingUrl('https://framatalk.org/goon-room'), `https://framatalk.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('https://meet.jit.si/goon-room'), `https://framatalk.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('org.jitsi.meet://goon-room'), `https://framatalk.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('talky.io/room/goon-room'), `https://framatalk.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('https://talky.io/room/goon-room'), `https://framatalk.org/goon-room${joinOptions}`);
   for (const value of ['http://talky.io/room/test', 'https://talky.io.evil.test/room/test', 'https://evil.test/', 'https://user:password@talky.io/', 'javascript:alert(1)', 'file:///etc/passwd']) {
     assert.equal(normalizeMeetingUrl(value), '', value);
     assert.equal(isAllowedMeetingNavigation(value), false, value);
@@ -334,6 +337,20 @@ test('video meetings require trusted HTTPS origins and preserve existing Talky a
   assert.equal(isAllowedMeetingNavigation('about:blank'), true);
   assert.equal(isTrustedMeetingUrl('https://calls.example.test/room', ['https://calls.example.test']), true);
   assert.equal(isTrustedMeetingUrl('http://calls.example.test/room', ['http://calls.example.test']), false);
+  const roomUrl = createCallRoomUrl('507f1f77bcf86cd799439011', () => 0);
+  assert.equal(roomUrl, 'https://framatalk.org/goon-507f1f77bcf86cd799439011-aaaaaaaa');
+  assert.equal(normalizeMeetingUrl(roomUrl), `${roomUrl}${joinOptions}`);
+});
+
+test('chat screens start a video call in the conversation header and show a join card', () => {
+  for (const screen of ['ChatScreen.js', 'ProChatScreen.js']) {
+    const source = fs.readFileSync(path.join(__dirname, '../screens', screen), 'utf8');
+    assert.match(source, /createCallRoomUrl\(companyId\)/);
+    assert.match(source, /sendMessageApi\(\{[\s\S]*?callUrl,[\s\S]*?\}\)/);
+    assert.match(source, /navigateRoot\('VideoCall', \{[\s\S]*?meetingUrl: callUrl/);
+    assert.match(source, /item\.callUrl/);
+    assert.match(source, /videoCallJoin/);
+  }
 });
 
 test('video screens validate every navigation and release signing never falls back to debug', () => {

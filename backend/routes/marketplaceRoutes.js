@@ -18,7 +18,10 @@ const { normalizeMarketplaceApplication, notifyMarketplaceApplication } = requir
 const { logAuditEvent } = require('../services/auditLogService');
 const { normalizePagination } = require('../services/customerService');
 const {
+  activeListingExpiryFilter,
   buildPublicListingFilter,
+  computeListingExpiry,
+  isListingExpired,
   normalizeMarketplaceListing,
 } = require('../services/marketplaceListingService');
 
@@ -43,7 +46,7 @@ router.get('/public', async (req, res) => {
   try {
     const { page, limit } = normalizePagination(req.query.page, req.query.limit);
     const filter = buildPublicListingFilter(req.query);
-    filter.$and = [await getPublicListingAccess()];
+    filter.$and = [await getPublicListingAccess(), ...(filter.$and || [])];
     const [listings, total] = await Promise.all([
       MarketplaceListing.find(filter)
         .select('-likedBy')
@@ -69,7 +72,7 @@ router.get('/public/listing/:listingId', async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(req.params.listingId)) {
       return res.status(400).json({ error: 'Identifiant d’annonce invalide.' });
     }
-    const listing = await MarketplaceListing.findOne({ _id: req.params.listingId, status: 'active' })
+    const listing = await MarketplaceListing.findOne({ _id: req.params.listingId, status: 'active', $and: [activeListingExpiryFilter()] })
       .select('-likedBy')
       .populate({
         path: 'companyId',
@@ -97,7 +100,7 @@ router.get('/public/listing/:listingId', async (req, res) => {
 router.get('/public/favorites', authMiddleware, async (req, res) => {
   try {
     const listingAccess = await getPublicListingAccess();
-    const listings = await MarketplaceListing.find({ status: 'active', likedBy: req.user.uid, $and: [listingAccess] })
+    const listings = await MarketplaceListing.find({ status: 'active', likedBy: req.user.uid, $and: [listingAccess, activeListingExpiryFilter()] })
       .select('_id')
       .lean();
     return res.json({ success: true, data: listings.map((listing) => String(listing._id)) });
@@ -111,7 +114,7 @@ router.post('/public/:listingId/favorite', authMiddleware, async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(req.params.listingId)) {
       return res.status(400).json({ error: 'Identifiant d’annonce invalide.' });
     }
-    const base = { _id: req.params.listingId, status: 'active' };
+    const base = { _id: req.params.listingId, status: 'active', $and: [activeListingExpiryFilter()] };
     const candidate = await MarketplaceListing.findOne(base).select('companyId listingType').lean();
     if (!candidate) return res.status(404).json({ error: 'Annonce introuvable.' });
     const company = await Company.findById(candidate.companyId)
@@ -148,7 +151,7 @@ router.post('/:listingId/view', async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(req.params.listingId)) return res.status(400).json({ error: 'Identifiant d’annonce invalide.' });
     const [user, listing] = await Promise.all([
       User.findOne({ firebaseUid: req.user?.uid }).select('_id').lean(),
-      MarketplaceListing.findOne({ _id: req.params.listingId, status: 'active' }).select('_id companyId createdBy').lean(),
+      MarketplaceListing.findOne({ _id: req.params.listingId, status: 'active', $and: [activeListingExpiryFilter()] }).select('_id companyId createdBy').lean(),
     ]);
     if (!user || !listing) return res.status(404).json({ error: 'Annonce introuvable.' });
     const company = await Company.findById(listing.companyId).select('ownerId setupStatus profileValidatedAt').lean();
@@ -209,7 +212,7 @@ router.post('/:listingId/applications', (req, res, next) => {
   let uploadedAsset;
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.listingId)) return res.status(400).json({ error: 'Identifiant d’annonce invalide.' });
-    const listing = await MarketplaceListing.findOne({ _id: req.params.listingId, listingType: 'job', status: 'active' }).lean();
+    const listing = await MarketplaceListing.findOne({ _id: req.params.listingId, listingType: 'job', status: 'active', $and: [activeListingExpiryFilter()] }).lean();
     const company = listing && await Company.findById(listing.companyId).lean();
     if (!listing || !isPublicCompany(company)) return res.status(404).json({ error: 'Offre introuvable.' });
     const input = normalizeMarketplaceApplication(req.body);
@@ -328,7 +331,7 @@ router.get('/company/:companyId', async (req, res) => {
     const views = new Map(counts.map((row) => [String(row._id), Number(row.count) || 0]));
     return res.json({
       success: true,
-      data: listings.map((listing) => ({ ...listing, viewCount: views.get(String(listing._id)) || 0 })),
+      data: listings.map((listing) => ({ ...listing, viewCount: views.get(String(listing._id)) || 0, expired: isListingExpired(listing) })),
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
       capabilities: { canManage: access.isOwner || access.role?.permissions?.includes('marketplace:manage'), canPublishOtherTypes: true },
     });
@@ -412,6 +415,45 @@ router.patch('/:listingId', async (req, res) => {
     return res.json({ success: true, data: listing });
   } catch (error) {
     return res.status(500).json({ error: 'Impossible de modifier l’annonce.' });
+  }
+});
+
+router.post('/:listingId/renew', async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.listingId)) {
+      return res.status(400).json({ error: 'Identifiant d’annonce invalide.' });
+    }
+    const listing = await MarketplaceListing.findById(req.params.listingId);
+    if (!listing) return res.status(404).json({ error: 'Annonce introuvable.' });
+    const access = await resolveCompanyAccess({
+      firebaseUid: req.user?.uid,
+      companyId: listing.companyId,
+      permission: 'marketplace:manage',
+    });
+    if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+    if (listing.status !== 'active') {
+      return res.status(409).json({ error: 'Seules les annonces publiées peuvent être renouvelées.' });
+    }
+    if (!isPublicCompany(access.company)) {
+      return res.status(400).json({ error: 'Validez le profil de l’entreprise avant de publier une annonce.' });
+    }
+    const publishedAt = new Date();
+    listing.publishedAt = publishedAt;
+    listing.expiresAt = computeListingExpiry(listing.listingType, publishedAt);
+    listing.expiryReminderSentAt = null;
+    listing.updatedBy = access.user._id;
+    await listing.save();
+    await logAuditEvent(req, {
+      companyId: access.company._id,
+      actorId: access.user._id,
+      action: 'marketplace_listing.renew',
+      entityType: 'marketplace_listing',
+      entityId: listing._id,
+      changedFields: ['expiresAt'],
+    });
+    return res.json({ success: true, data: listing });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de renouveler l’annonce.' });
   }
 });
 

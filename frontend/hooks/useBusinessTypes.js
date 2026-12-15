@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getBusinessTypes } from '../services/api';
+import { getBusinessTypes, subscribeOfflineApiCache } from '../services/api';
 import { mergeBusinessTypes } from '../utils/businessTypes';
 
 export function useBusinessTypes(fallbackCategories, language) {
@@ -8,16 +8,25 @@ export function useBusinessTypes(fallbackCategories, language) {
   useEffect(() => {
     let isCurrent = true;
 
-    getBusinessTypes()
-      .then((types) => {
-        if (isCurrent && types.length) {
-          setBusinessTypes(mergeBusinessTypes(types, fallbackCategories, language));
-        }
-      })
-      .catch((error) => console.warn('Unable to load business types:', error?.message || error));
+    const load = () => {
+      getBusinessTypes()
+        .then((types) => {
+          if (isCurrent && types.length) {
+            setBusinessTypes(mergeBusinessTypes(types, fallbackCategories, language));
+          }
+        })
+        .catch((error) => console.warn('Unable to load business types:', error?.message || error));
+    };
+
+    load();
+    // The offline cache answers first with the old list, then refreshes: apply the fresh list when it arrives.
+    const unsubscribe = subscribeOfflineApiCache(({ url }) => {
+      if (url === '/business-types') load();
+    });
 
     return () => {
       isCurrent = false;
+      unsubscribe();
     };
   }, [fallbackCategories, language]);
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, FlatList, Image, Modal, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useLanguage } from '../context/LanguageContext';
 import { useUser } from '../context/UserContext';
@@ -28,6 +28,7 @@ export default function MyOrdersScreen() {
     accent: theme.pink, soft: theme.surfaceRaised, success: theme.green, successSoft: `${theme.green}2E`, danger: '#E0556B',
   }), [theme]);
   const styles = useMemo(() => createStyles(COLORS), [COLORS]);
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { isGuest } = useUser();
   const { activeLanguage } = useLanguage();
@@ -38,6 +39,9 @@ export default function MyOrdersScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [invoiceBusyId, setInvoiceBusyId] = useState('');
+  const [receipt, setReceipt] = useState(null);
+  const [receiptError, setReceiptError] = useState('');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const timer = useRef(null);
 
   const copy = isFrench
@@ -55,6 +59,10 @@ export default function MyOrdersScreen() {
         invoice: 'Voir ma facture', invoiceError: 'Impossible de générer la facture.',
         missingPoints: 'Je n’ai pas reçu mes points',
         invoiceServerOutdated: 'Facture indisponible : le serveur doit être redémarré avec la dernière version.',
+        invoiceTitle: 'Facture', receiptNumber: 'N°', receiptDate: 'Date', customer: 'Client', orderLabel: 'Commande',
+        noteLabel: 'Note', subtotal: 'Sous-total', tip: 'Pourboire', paidAmount: 'Déjà payé', balance: 'Reste à payer',
+        thanks: 'Merci pour ta commande !', poweredBy: 'Facture émise via l’application GoOn',
+        downloadPdf: 'Télécharger / Partager le PDF', close: 'Fermer', pdfError: 'Impossible de générer le PDF.',
       }
     : {
         title: 'My orders', empty: 'No orders yet.', signIn: 'Sign in to track your orders.',
@@ -70,6 +78,10 @@ export default function MyOrdersScreen() {
         invoice: 'View my invoice', invoiceError: 'Unable to generate the invoice.',
         missingPoints: 'I did not receive my points',
         invoiceServerOutdated: 'Invoice unavailable: the server must be restarted with the latest version.',
+        invoiceTitle: 'Invoice', receiptNumber: 'No.', receiptDate: 'Date', customer: 'Customer', orderLabel: 'Order',
+        noteLabel: 'Note', subtotal: 'Subtotal', tip: 'Tip', paidAmount: 'Already paid', balance: 'Balance due',
+        thanks: 'Thank you for your order!', poweredBy: 'Invoice issued through the GoOn app',
+        downloadPdf: 'Download / Share PDF', close: 'Close', pdfError: 'Unable to generate the PDF.',
       };
 
   const load = useCallback(async ({ silent = false } = {}) => {
@@ -103,10 +115,12 @@ export default function MyOrdersScreen() {
     setInvoiceBusyId(String(order._id));
     setError('');
     try {
-      await shareReceipt(await getMyOrderReceipt(order._id), activeLanguage);
+      const data = await getMyOrderReceipt(order._id);
+      setReceiptError('');
+      setReceipt(data);
     } catch (invoiceError) {
       const status = invoiceError?.response?.status;
-      console.warn('Invoice generation failed:', status, invoiceError?.message);
+      console.warn('Invoice load failed:', status, invoiceError?.message);
       setError(
         invoiceError?.response?.data?.error
           || (status === 404 ? copy.invoiceServerOutdated : `${copy.invoiceError} (${invoiceError?.message || status || '?'})`),
@@ -114,6 +128,164 @@ export default function MyOrdersScreen() {
     } finally {
       setInvoiceBusyId('');
     }
+  };
+
+  const closeReceipt = () => {
+    if (isExportingPdf) return;
+    setReceipt(null);
+    setReceiptError('');
+  };
+
+  const downloadReceiptPdf = async () => {
+    if (!receipt || isExportingPdf) return;
+    setIsExportingPdf(true);
+    setReceiptError('');
+    try {
+      await shareReceipt(receipt, activeLanguage);
+    } catch (exportError) {
+      setReceiptError(exportError?.message || copy.pdfError);
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const renderReceiptPreview = () => {
+    if (!receipt) return null;
+    const order = receipt.order || {};
+    const lines = order.lines || [];
+    const isRetailReceipt = ['pickup', 'delivery'].includes(order.fulfillmentType);
+    const fulfillmentText = isRetailReceipt
+      ? (order.fulfillmentType === 'delivery' ? copy.delivery : copy.pickup)
+      : (order.fulfillmentType === 'takeaway' ? copy.takeaway : copy.dineIn);
+    const paymentText = order.paymentStatus === 'paid'
+      ? copy.paid
+      : order.paymentStatus === 'authorized'
+        ? copy.authorized
+        : isRetailReceipt ? copy.retailUnpaid : copy.unpaid;
+    const balanceMinor = Math.max(0, (order.totalMinor || 0) - (order.paidMinor || 0));
+    const contactLines = [receipt.company?.location, receipt.company?.phone, receipt.company?.email, receipt.company?.website].filter(Boolean);
+    return (
+      <View style={[styles.receiptRoot, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 12) }]}>
+        <View style={styles.receiptHeader}>
+          <TouchableOpacity onPress={closeReceipt} disabled={isExportingPdf} accessibilityRole="button" accessibilityLabel={copy.close}>
+            <Text style={styles.receiptClose}>‹</Text>
+          </TouchableOpacity>
+          <Text style={styles.receiptHeaderTitle}>{copy.invoiceTitle}</Text>
+          <View style={styles.headerSpacer} />
+        </View>
+        <ScrollView contentContainerStyle={styles.receiptScroll} showsVerticalScrollIndicator={false}>
+          <View style={styles.receiptCard}>
+            <View style={styles.receiptBrandRow}>
+              {receipt.company?.logo ? (
+                <Image source={{ uri: receipt.company.logo }} style={styles.receiptLogo} />
+              ) : (
+                <View style={styles.receiptLogoFallback}>
+                  <Text style={styles.receiptLogoInitial}>{String(receipt.company?.name || 'G').trim().charAt(0).toUpperCase()}</Text>
+                </View>
+              )}
+              <View style={styles.flex}>
+                <Text style={styles.receiptBrandName} numberOfLines={2}>{receipt.company?.name}</Text>
+                {contactLines.map((line) => <Text key={line} style={styles.receiptContact} numberOfLines={2}>{line}</Text>)}
+              </View>
+            </View>
+            <View style={styles.receiptMetaRow}>
+              <View style={styles.flex}>
+                <Text style={styles.receiptLabel}>{copy.receiptNumber}</Text>
+                <Text style={styles.receiptMetaValue} numberOfLines={1}>{receipt.invoiceNumber}</Text>
+              </View>
+              <View>
+                <Text style={styles.receiptLabel}>{copy.receiptDate}</Text>
+                <Text style={styles.receiptMetaValue}>{receipt.issuedAt ? new Date(receipt.issuedAt).toLocaleDateString(locale) : ''}</Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.receiptCard}>
+            <Text style={styles.receiptLabel}>{copy.customer}</Text>
+            <Text style={styles.receiptCustomer} numberOfLines={1}>{receipt.customerName}</Text>
+            <Text style={styles.receiptMuted} numberOfLines={2}>
+              {copy.orderLabel} {order.orderNumber} · {fulfillmentText}{order.tableNumber ? ` · ${copy.table} ${order.tableNumber}` : ''}
+            </Text>
+            {isRetailReceipt && order.fulfillmentType === 'delivery' && order.deliveryAddress ? (
+              <Text style={styles.receiptMuted} numberOfLines={2}>{copy.deliveryAddress}: {order.deliveryAddress}</Text>
+            ) : null}
+          </View>
+
+          <View style={styles.receiptCard}>
+            {lines.map((line, index) => (
+              <View key={`receipt-line-${index}`} style={styles.receiptLineRow}>
+                <View style={styles.flex}>
+                  <Text style={styles.receiptLineName} numberOfLines={2}>{line.productName}</Text>
+                  <Text style={styles.receiptMuted}>{line.quantity} × {formatMoney(line.unitPriceMinor, order.currency, locale)}</Text>
+                  {!!line.note && <Text style={styles.receiptMuted}>{copy.noteLabel}: {line.note}</Text>}
+                </View>
+                <Text style={styles.receiptLineTotal}>{formatMoney(line.lineTotalMinor, order.currency, locale)}</Text>
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.receiptCard}>
+            <View style={styles.receiptTotalRow}>
+              <Text style={styles.receiptMuted}>{copy.subtotal}</Text>
+              <Text style={styles.receiptAmount}>{formatMoney(order.subtotalMinor, order.currency, locale)}</Text>
+            </View>
+            {order.discountMinor > 0 ? (
+              <View style={styles.receiptTotalRow}>
+                <Text style={styles.receiptMuted}>{copy.discount}{order.promotionCode ? ` · ${copy.coupon} ${order.promotionCode}` : ''}</Text>
+                <Text style={styles.receiptAmount}>−{formatMoney(order.discountMinor, order.currency, locale)}</Text>
+              </View>
+            ) : null}
+            {order.loyaltyDiscountMinor > 0 ? (
+              <View style={styles.receiptTotalRow}>
+                <Text style={styles.receiptMuted}>{copy.loyalty}{order.loyaltyPointsRedeemed > 0 ? ` · ${order.loyaltyPointsRedeemed} ${copy.pointsUsed}` : ''}</Text>
+                <Text style={styles.receiptAmount}>−{formatMoney(order.loyaltyDiscountMinor, order.currency, locale)}</Text>
+              </View>
+            ) : null}
+            {order.tipMinor > 0 ? (
+              <View style={styles.receiptTotalRow}>
+                <Text style={styles.receiptMuted}>{copy.tip}</Text>
+                <Text style={styles.receiptAmount}>{formatMoney(order.tipMinor, order.currency, locale)}</Text>
+              </View>
+            ) : null}
+            <View style={styles.receiptGrandRow}>
+              <Text style={styles.receiptGrandLabel}>{copy.total}</Text>
+              <Text style={styles.receiptGrandValue}>{formatMoney(order.totalMinor, order.currency, locale)}</Text>
+            </View>
+            <View style={styles.receiptTotalRow}>
+              <Text style={styles.receiptMuted}>{copy.payment}</Text>
+              <Text style={styles.receiptAmount}>{paymentText}</Text>
+            </View>
+            {order.paidMinor > 0 ? (
+              <View style={styles.receiptTotalRow}>
+                <Text style={styles.receiptMuted}>{copy.paidAmount}</Text>
+                <Text style={styles.receiptAmount}>{formatMoney(order.paidMinor, order.currency, locale)}</Text>
+              </View>
+            ) : null}
+            {balanceMinor > 0 ? (
+              <View style={styles.receiptTotalRow}>
+                <Text style={styles.receiptMuted}>{copy.balance}</Text>
+                <Text style={styles.receiptAmount}>{formatMoney(balanceMinor, order.currency, locale)}</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text style={styles.receiptThanks}>{copy.thanks}</Text>
+          <Text style={styles.receiptPowered}>{copy.poweredBy}</Text>
+        </ScrollView>
+        <View style={styles.receiptFooter}>
+          {!!receiptError && <Text accessibilityRole="alert" style={styles.receiptErrorText}>{receiptError}</Text>}
+          <TouchableOpacity
+            style={[styles.downloadButton, isExportingPdf && styles.downloadButtonBusy]}
+            onPress={downloadReceiptPdf}
+            disabled={isExportingPdf}
+            accessibilityRole="button"
+            activeOpacity={0.85}
+          >
+            {isExportingPdf ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.downloadText}>{copy.downloadPdf}</Text>}
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
   };
 
   const renderOrder = ({ item }) => {
@@ -225,6 +397,9 @@ export default function MyOrdersScreen() {
           ListEmptyComponent={!error ? <Text style={styles.empty}>{copy.empty}</Text> : null}
         />
       ) : null}
+      <Modal visible={!!receipt} animationType="slide" onRequestClose={closeReceipt}>
+        {renderReceiptPreview()}
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -271,4 +446,36 @@ const createStyles = (COLORS) => StyleSheet.create({
   invoiceText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   missingPointsButton: { minHeight: 44, justifyContent: 'center', marginTop: 8 },
   missingPointsText: { color: '#8B5CF6', fontSize: 13, fontWeight: '700' },
+  receiptRoot: { flex: 1, backgroundColor: COLORS.background },
+  receiptHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12 },
+  receiptClose: { width: 32, color: COLORS.accent, fontSize: 30, lineHeight: 30 },
+  receiptHeaderTitle: { flex: 1, marginLeft: 6, color: COLORS.text, fontSize: 19, fontWeight: '800' },
+  receiptScroll: { paddingHorizontal: 16, paddingBottom: 18, gap: 12 },
+  receiptCard: { padding: 16, borderRadius: 16, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
+  receiptBrandRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  receiptLogo: { width: 46, height: 46, borderRadius: 13, backgroundColor: COLORS.soft },
+  receiptLogoFallback: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: COLORS.soft },
+  receiptLogoInitial: { color: COLORS.accent, fontSize: 19, fontWeight: '900' },
+  receiptBrandName: { color: COLORS.text, fontSize: 17, fontWeight: '900' },
+  receiptContact: { flexShrink: 1, paddingRight: 2, color: COLORS.muted, fontSize: 11, lineHeight: 16, marginTop: 1 },
+  receiptMetaRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: COLORS.border },
+  receiptLabel: { color: COLORS.muted, fontSize: 10, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase' },
+  receiptMetaValue: { color: COLORS.text, fontSize: 12, fontWeight: '800', marginTop: 3 },
+  receiptCustomer: { color: COLORS.text, fontSize: 15, fontWeight: '800', marginTop: 4 },
+  receiptMuted: { flexShrink: 1, color: COLORS.muted, fontSize: 12, lineHeight: 17, marginTop: 4 },
+  receiptLineRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  receiptLineName: { color: COLORS.text, fontSize: 13, fontWeight: '700' },
+  receiptLineTotal: { color: COLORS.text, fontSize: 13, fontWeight: '800' },
+  receiptTotalRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingVertical: 4 },
+  receiptAmount: { color: COLORS.text, fontSize: 12, fontWeight: '700' },
+  receiptGrandRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 6, paddingTop: 10, marginBottom: 4, borderTopWidth: 1, borderTopColor: COLORS.border },
+  receiptGrandLabel: { color: COLORS.text, fontSize: 15, fontWeight: '900' },
+  receiptGrandValue: { color: COLORS.text, fontSize: 18, fontWeight: '900' },
+  receiptThanks: { color: COLORS.text, fontSize: 13, fontWeight: '800', textAlign: 'center', marginTop: 4 },
+  receiptPowered: { color: COLORS.muted, fontSize: 11, textAlign: 'center' },
+  receiptFooter: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12, gap: 8, borderTopWidth: 1, borderTopColor: COLORS.border, backgroundColor: COLORS.background },
+  downloadButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: COLORS.accent },
+  downloadButtonBusy: { opacity: 0.75 },
+  downloadText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  receiptErrorText: { color: COLORS.danger, fontSize: 12, fontWeight: '700', textAlign: 'center' },
 });

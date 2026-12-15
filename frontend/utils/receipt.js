@@ -24,19 +24,40 @@ function formatMoney(minor, currency, locale) {
 }
 
 // Les logos sont int\u00e9gr\u00e9s en base64 pour qu'ils s'impriment partout, y compris hors ligne.
-async function toDataUri(uri) {
-  if (!uri) return '';
+// Un logo lent ou injoignable ne doit jamais bloquer la facture : on abandonne apr\u00e8s 5 secondes.
+const LOGO_TIMEOUT_MS = 5000;
+
+async function readLogoDataUri(uri) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const abortTimer = controller ? setTimeout(() => controller.abort(), LOGO_TIMEOUT_MS) : null;
   try {
-    const blob = await (await fetch(uri)).blob();
+    const response = await fetch(uri, controller ? { signal: controller.signal } : undefined);
+    const blob = await response.blob();
     return await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onloadend = () => resolve(String(reader.result || ''));
       reader.onerror = reject;
       reader.readAsDataURL(blob);
     });
-  } catch (_) {
-    return '';
+  } finally {
+    if (abortTimer) clearTimeout(abortTimer);
   }
+}
+
+async function toDataUri(uri) {
+  if (!uri) return '';
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(''), LOGO_TIMEOUT_MS);
+    readLogoDataUri(uri)
+      .then((value) => { clearTimeout(timer); finish(value); })
+      .catch(() => { clearTimeout(timer); finish(''); });
+  });
 }
 
 const LABELS = {
@@ -129,7 +150,8 @@ export async function shareReceipt(receipt, language) {
     return;
   }
   const file = await Print.printToFileAsync({ html, base64: false });
-  if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: receipt.invoiceNumber });
+  if (!(await Sharing.isAvailableAsync())) {
+    throw new Error('Sharing is not available on this device.');
   }
+  await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: receipt.invoiceNumber });
 }

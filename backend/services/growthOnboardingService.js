@@ -76,6 +76,7 @@ function serializeUserOnboarding(record) {
     id: record?._id ? String(record._id) : null,
     interests: Array.isArray(record?.interests) ? record.interests : [],
     favoriteCategories: Array.isArray(record?.favoriteCategories) ? record.favoriteCategories : [],
+    hiddenCategories: Array.isArray(record?.hiddenCategories) ? record.hiddenCategories : [],
     locationPermission: record?.locationPermission || 'unknown',
     notificationsPermission: record?.notificationsPermission || 'unknown',
     profileImported: Boolean(record?.profileImported),
@@ -108,6 +109,7 @@ async function updateUserOnboarding(userId, input = {}) {
   const patch = {};
   if (input.interests !== undefined) patch.interests = normalizeArray(input.interests);
   if (input.favoriteCategories !== undefined) patch.favoriteCategories = normalizeArray(input.favoriteCategories);
+  if (input.hiddenCategories !== undefined) patch.hiddenCategories = normalizeArray(input.hiddenCategories, { max: 100, maxLength: 48 });
   if (input.locationPermission !== undefined) {
     if (!['unknown', 'granted', 'denied', 'skipped'].includes(input.locationPermission)) throw invalid('Autorisation de localisation invalide.');
     patch.locationPermission = input.locationPermission;

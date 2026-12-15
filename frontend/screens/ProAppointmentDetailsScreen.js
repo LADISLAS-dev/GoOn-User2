@@ -158,10 +158,10 @@ function buildDefaultVideoUrl(appointmentId) {
   const safeId = String(appointmentId || 'room')
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 48);
-  return `https://talky.io/room/goone6-${safeId || 'room'}`;
+  return `https://framatalk.org/goone6-${safeId || 'room'}`;
 }
 
-function convertMeetingUrlToTalky(value) {
+function convertMeetingUrlToJitsi(value) {
   const text = String(value || '').trim();
   if (!text) return '';
 
@@ -173,18 +173,14 @@ function convertMeetingUrlToTalky(value) {
     const parsed = new URL(normalized);
     const host = String(parsed.hostname || '').toLowerCase();
 
-    if (host === 'talky.io' && parsed.pathname.startsWith('/room/')) {
-      return parsed.toString();
-    }
-
-    if (host === 'meet.jit.si' || host.endsWith('.jit.si')) {
+    if (host === 'framatalk.org' || host === 'meet.jit.si' || host.endsWith('.jit.si') || (host === 'talky.io' && parsed.pathname.startsWith('/room/'))) {
       const segments = String(parsed.pathname || '').split('/').filter(Boolean);
       const room = String(segments[segments.length - 1] || '')
         .replace(/[^a-zA-Z0-9_-]/g, '')
         .slice(0, 90);
 
       if (!room) return '';
-      return `https://talky.io/room/${room}`;
+      return `https://framatalk.org/${room}`;
     }
 
     return parsed.toString();
@@ -620,7 +616,7 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     .toUpperCase();
 
   const detectedVideoUrl = extractFirstHttpUrl(data.location, data.note, data.message);
-  const detectedUniversalUrl = convertMeetingUrlToTalky(detectedVideoUrl);
+  const detectedUniversalUrl = convertMeetingUrlToJitsi(detectedVideoUrl);
   const videoMeetingUrl = data.type === 'video'
     ? (detectedUniversalUrl || buildDefaultVideoUrl(id))
     : detectedUniversalUrl;

@@ -402,3 +402,44 @@ test('public search combines text search with validated company visibility', asy
   assert.equal(capturedFilter.$or[0].title.source, 'developer');
   assert.deepEqual(capturedFilter.$and[0], { companyId: { $in: [marketplaceId, businessId] } });
 });
+test('real listings expire after a reasonable time and public filters hide expired ones', () => {
+  const {
+    activeListingExpiryFilter,
+    computeListingExpiry,
+    getListingDurationDays,
+    isListingExpired,
+  } = require('../services/marketplaceListingService');
+  const publishedAt = new Date('2026-01-01T00:00:00.000Z');
+  assert.equal(getListingDurationDays('property'), 60);
+  assert.equal(getListingDurationDays('job'), 30);
+  assert.equal(computeListingExpiry('property', publishedAt).toISOString(), '2026-03-02T00:00:00.000Z');
+  assert.equal(computeListingExpiry('vehicle', publishedAt).toISOString(), '2026-01-31T00:00:00.000Z');
+  assert.equal(isListingExpired({ expiresAt: new Date('2025-12-31T00:00:00.000Z') }, Date.parse('2026-01-01T00:00:00.000Z')), true);
+  assert.equal(isListingExpired({ expiresAt: new Date('2026-06-01T00:00:00.000Z') }, Date.parse('2026-01-01T00:00:00.000Z')), false);
+  assert.equal(isListingExpired({ expiresAt: null }), false);
+
+  const active = normalizeMarketplaceListing({ title: 'Job', category: 'IT', listingType: 'job', status: 'active' }, { allowStatus: true });
+  assert.equal(Math.round((active.expiresAt.getTime() - active.publishedAt.getTime()) / 86400000), 30);
+  const draft = normalizeMarketplaceListing({ title: 'Job', category: 'IT', listingType: 'job', status: 'draft' }, { allowStatus: true });
+  assert.equal(draft.expiresAt, null);
+
+  const filter = buildPublicListingFilter({ search: 'desk' });
+  assert.equal(filter.status, 'active');
+  assert.ok(Array.isArray(filter.$and) && filter.$and.some((clause) => Array.isArray(clause.$or)
+    && clause.$or.some((part) => part.expiresAt && part.expiresAt.$gt instanceof Date)));
+  assert.equal(filter.$or[0].title.source, 'desk');
+  assert.ok(activeListingExpiryFilter(new Date('2026-01-01T00:00:00.000Z')).$or.some((part) => part.expiresAt === null));
+});
+
+test('marketplace expiry reminder copy is localized', () => {
+  const { buildExpiryReminderCopy, REMINDER_DAYS_BEFORE } = require('../services/marketplaceExpiryReminderService');
+  assert.equal(REMINDER_DAYS_BEFORE, 3);
+  const fr = buildExpiryReminderCopy('fr', 'Commercial terrain');
+  const en = buildExpiryReminderCopy('en', 'Sales rep');
+  assert.match(fr.message, /Commercial terrain/);
+  assert.match(fr.message, /3 jours/);
+  assert.match(en.message, /Sales rep/);
+  assert.match(en.message, /3 days/);
+  assert.match(fr.title, /Annonce/);
+  assert.match(en.title, /Listing/);
+});

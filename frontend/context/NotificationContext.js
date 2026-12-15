@@ -453,6 +453,17 @@ export const NotificationProvider = ({ children }) => {
       return;
     }
 
+    if (notificationType === 'team_call' || notificationType === 'video_call') {
+      const meetingUrl = String(data.metadata?.meetingUrl || data.meetingUrl || '').trim();
+      const roomLabel = String(data.metadata?.roomLabel || data.roomLabel || data.title || '').trim();
+      if (meetingUrl) {
+        const callNotificationId = normalizeEntityId(data.notificationId || data._id);
+        if (callNotificationId) markOneAsRead(callNotificationId);
+        navigate('VideoCall', { meetingUrl, roomLabel });
+        return;
+      }
+    }
+
     if (data.localPreview) {
       navigate('NotificationDetail', { notification: data });
       return;

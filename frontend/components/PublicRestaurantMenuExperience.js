@@ -552,7 +552,7 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
           <Text style={styles.cartIcon}>🛒</Text>
         </TouchableOpacity>
         {!isGuest ? (
-          <TouchableOpacity style={styles.ordersButton} onPress={navigateToMyOrders} accessibilityRole="button" accessibilityLabel={copy.myOrders}>
+          <TouchableOpacity style={styles.ordersButton} onPress={() => navigateToMyOrders()} accessibilityRole="button" accessibilityLabel={copy.myOrders}>
             <Text style={styles.cartIcon}>🧾</Text>
           </TouchableOpacity>
         ) : null}

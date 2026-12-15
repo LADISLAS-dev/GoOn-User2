@@ -47,3 +47,13 @@ test('filters demo listings by type, search, language, and limit', () => {
   assert.match(getDemoMarketplaceListings({ isFrench: false })[0].description, /Test listing/);
   assert.equal(getDemoMarketplaceListings({ limit: 2 }).length, 2);
 });
+test('demo listings expire after a reasonable time window', () => {
+  const startedAt = Date.UTC(2026, 11, 1, 10, 0, 0);
+  const day = 24 * 60 * 60 * 1000;
+  const within = getDemoMarketplaceListings({ startedAt, now: startedAt + (5 * day) });
+  assert.equal(within.length, 9);
+  assert.equal(within[0].publishedAt, new Date(startedAt).toISOString());
+  assert.equal(getDemoMarketplaceListings({ startedAt, now: startedAt + (13 * day) }).length, 9);
+  assert.equal(getDemoMarketplaceListings({ startedAt, now: startedAt + (14 * day) }).length, 0);
+  assert.equal(getDemoMarketplaceListings({ startedAt, now: startedAt + (60 * day) }).length, 0);
+});

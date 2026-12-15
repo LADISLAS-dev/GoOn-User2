@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import * as Device from 'expo-device';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import api, { getNearbyBusinessGeofenceRegions } from './api';
@@ -24,7 +25,8 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(TASK_NAME)) {
 }
 
 export async function syncNearbyBusinessGeofences() {
-  if (Platform.OS === 'web' || !(await TaskManager.isAvailableAsync().catch(() => false))) return false;
+  // Simulators do not support background geofencing and can crash SpringBoard.
+  if (Platform.OS === 'web' || !Device.isDevice || !(await TaskManager.isAvailableAsync().catch(() => false))) return false;
 
   const [foregroundPermission, backgroundPermission] = await Promise.all([
     Location.getForegroundPermissionsAsync(),

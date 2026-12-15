@@ -24,6 +24,7 @@ import {
   Linking,
 } from 'react-native';
 import ScreenStatusBar from '../components/ScreenStatusBar';
+import HeaderDecorationLayer from '../components/HeaderDecorationLayer';
 import BannerScrim from '../components/BannerScrim';
 import {
   downloadBannerMedia, getCachedBannerMediaUri, loadBannerMediaMap,
@@ -33,9 +34,10 @@ import * as ImagePicker from 'expo-image-picker';
 import {
   ArrowRight, ArrowUpRight, BarChart3, Bell, Building2, CalendarDays, CheckCheck, ChevronRight,
   ClipboardList, CreditCard, Gift, Globe, Home, LifeBuoy, LogIn, LogOut, MessageCircle,
-  Newspaper, Search, Settings, Sparkles, Trash2, X,
+  Newspaper, Search, Settings, SlidersHorizontal, Sparkles, Trash2, X,
 } from 'lucide-react-native';
 import * as Location from 'expo-location';
+import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Swipeable } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -60,6 +62,7 @@ import {
   checkNearbyBusinessProximity,
   updateNotificationPreferencesApi,
   getBanners,
+  getActiveHeaderDecoration,
   recordBannerView,
   uploadBannerMedia,
   updateBanner,
@@ -72,11 +75,12 @@ import { isCompanyPubliclyVisible } from '../utils/companyVisibility';
 import { getDemoMarketplaceListings } from '../utils/marketplaceDemoListings';
 import { useBusinessTypes } from '../hooks/useBusinessTypes';
 import { syncNearbyBusinessGeofences } from '../services/backgroundGeofencing';
+import { waitForAppReady } from '../services/appLaunchState';
 import BusinessDiscoveryHomeSection from '../components/BusinessDiscoveryHomeSection';
 import ForYouPreview from '../components/ForYouPreview';
 import BannerStoryViewer from '../components/BannerStoryViewer';
-import { useUserPreferences } from '../hooks/useUserPreferences';
-import { orderCategoriesByPreference } from '../utils/userPreferences';
+import { useHiddenCategories, useUserPreferences } from '../hooks/useUserPreferences';
+import { orderCategoriesByPreference, visibleHomeCategories } from '../utils/userPreferences';
 import FeaturedBusinessCarousel from '../components/FeaturedBusinessCarousel';
 import NotificationCard from '../components/NotificationCard';
 import BannerDetailsContent from '../components/BannerDetailsContent';
@@ -1505,6 +1509,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
   const [recommendedCompanies, setRecommendedCompanies] = useState([]);
   const [discoveryLocation, setDiscoveryLocation] = useState(null);
   const [bannerAds, setBannerAds] = useState([]);
+  const [headerDecoration, setHeaderDecoration] = useState(null);
   const [refreshingHome, setRefreshingHome] = useState(false);
   const [bannerDetails, setBannerDetails] = useState(null);
   const [bannerStoryIndex, setBannerStoryIndex] = useState(null);
@@ -1528,6 +1533,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
     mediaType: 'none',
     bg1: '#2D1B69',
     bg2: '#7B2FBE',
+    durationDays: 7,
   });
   const bannerListRef = useRef(null);
   const bannerScrollX = useRef(new Animated.Value(0)).current;
@@ -1563,6 +1569,57 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
     // Categories picked in "Personalize your experience" come first.
     return orderCategoriesByPreference(localized, preferredCategoryIds);
   }, [businessTypes, t, preferredCategoryIds]);
+
+  const { hiddenIds: hiddenCategoryIds, updateHiddenIds: updateHiddenCategoryIds } = useHiddenCategories();
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
+  const categoryCopy = useMemo(() => (activeLanguage === 'fr' ? {
+    manage: 'Gérer',
+    sheetTitle: 'Catégories de l’accueil',
+    sheetSubtitle: 'Choisissez les catégories que vous voulez voir sur l’accueil.',
+    showAll: 'Tout afficher',
+    done: 'Terminé',
+    close: 'Fermer',
+    empty: 'Aucune catégorie affichée. Choisissez-en au moins une.',
+    manageAction: 'Gérer les catégories',
+    businessCount: (count) => `${count} entreprise${count > 1 ? 's' : ''}`,
+    hidden: 'Masquée',
+    shown: 'Affichée',
+  } : {
+    manage: 'Manage',
+    sheetTitle: 'Home categories',
+    sheetSubtitle: 'Choose the categories you want to see on your home screen.',
+    showAll: 'Show all',
+    done: 'Done',
+    close: 'Close',
+    empty: 'No category shown. Pick at least one.',
+    manageAction: 'Manage categories',
+    businessCount: (count) => `${count} business${count === 1 ? '' : 'es'}`,
+    hidden: 'Hidden',
+    shown: 'Shown',
+  }), [activeLanguage]);
+  // The home shows only categories with at least one company, minus the hidden ones.
+  // Categories with companies, plus hidden ones so a hidden category can always be shown again.
+  const availableCategories = useMemo(
+    () => localizedCategories.filter((cat) => (
+      typeof cat.companyCount !== 'number' || cat.companyCount > 0 || hiddenCategoryIds.includes(String(cat.id))
+    )),
+    [localizedCategories, hiddenCategoryIds],
+  );
+  const homeCategories = useMemo(
+    () => visibleHomeCategories(localizedCategories, hiddenCategoryIds),
+    [localizedCategories, hiddenCategoryIds],
+  );
+  const toggleCategoryVisibility = useCallback((categoryId) => {
+    const id = String(categoryId || '');
+    if (!id) return;
+    const next = hiddenCategoryIds.includes(id)
+      ? hiddenCategoryIds.filter((item) => item !== id)
+      : [...hiddenCategoryIds, id];
+    updateHiddenCategoryIds(next);
+  }, [hiddenCategoryIds, updateHiddenCategoryIds]);
+  const showAllCategories = useCallback(() => {
+    if (hiddenCategoryIds.length) updateHiddenCategoryIds([]);
+  }, [hiddenCategoryIds, updateHiddenCategoryIds]);
 
   const activeBanners = useMemo(() => {
     return bannerAds.map((banner) => localizeBannerForLanguage(banner, activeLanguage));
@@ -1955,6 +2012,15 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
     }
   }, []);
 
+  const loadHeaderDecoration = useCallback(async () => {
+    try {
+      const decoration = await getActiveHeaderDecoration();
+      setHeaderDecoration(decoration || null);
+    } catch (err) {
+      console.warn('load header decoration error:', err?.message || err);
+    }
+  }, []);
+
   const refreshHomeData = useCallback(async ({ manual = false, cacheUpdate = false } = {}) => {
     if (homeRefreshInFlightRef.current) return;
 
@@ -1971,6 +2037,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
       await Promise.all([
         loadFeaturedCompanies(),
         loadBanners(),
+        loadHeaderDecoration(),
         fetchNotifications?.(),
       ]);
       lastHomeRefreshAtRef.current = Date.now();
@@ -1978,7 +2045,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
       homeRefreshInFlightRef.current = false;
       if (manual) setRefreshingHome(false);
     }
-  }, [loadFeaturedCompanies, loadBanners, fetchNotifications]);
+  }, [loadFeaturedCompanies, loadBanners, loadHeaderDecoration, fetchNotifications]);
 
   useEffect(() => {
     let isMounted = true;
@@ -2050,6 +2117,10 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
 
     const requestBackgroundAccess = async (preferences) => {
       try {
+        if (!Device.isDevice) {
+          await updateNotificationPreferencesApi({ nearbyBackgroundNotifications: false }).catch(() => null);
+          return;
+        }
         const foreground = await Location.getForegroundPermissionsAsync();
         const foregroundPermission = foreground.status === 'granted'
           ? foreground
@@ -2075,7 +2146,11 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
         const preferences = await getNotificationPreferencesApi();
         if (!active || !preferences?.nearbyBusinessNotifications || !preferences?.masterEnabled || !preferences?.allowGeneral) return;
 
-        if (Platform.OS !== 'web' && preferences.nearbyBackgroundNotifications) {
+        // Wait until the splash GIF is gone: no background alert during app launch.
+        await waitForAppReady();
+        if (!active) return;
+
+        if (Platform.OS !== 'web' && Device.isDevice && preferences.nearbyBackgroundNotifications) {
           const backgroundPermission = await Location.getBackgroundPermissionsAsync();
           if (backgroundPermission.status === 'granted') {
             await syncNearbyBusinessGeofences();
@@ -2216,6 +2291,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
       ctaUrl: '',
       mediaUrl: '',
       mediaType: 'none',
+      durationDays: 7,
       bg1: '#2D1B69',
       bg2: '#7B2FBE',
     });
@@ -2232,6 +2308,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
       ctaUrl: String(item?.ctaUrl || ''),
       mediaUrl: String(item?.mediaUrl || ''),
       mediaType: String(item?.mediaType || 'none'),
+      durationDays: Number(item?.durationDays) > 0 ? Math.min(90, Math.max(1, Math.round(Number(item.durationDays)))) : 7,
       bg1: String(item?.bg?.[0] || '#2D1B69'),
       bg2: String(item?.bg?.[1] || '#7B2FBE'),
     });
@@ -2254,6 +2331,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
       ctaUrl: String(bannerForm.ctaUrl || '').trim(),
       mediaUrl: String(bannerForm.mediaUrl || '').trim(),
       mediaType: String(bannerForm.mediaType || 'none').trim() || 'none',
+      durationDays: Math.min(90, Math.max(1, Math.round(Number(bannerForm.durationDays) || 7))),
       bg: [
         String(bannerForm.bg1 || '#2D1B69').trim() || '#2D1B69',
         String(bannerForm.bg2 || '#7B2FBE').trim() || '#7B2FBE',
@@ -2479,12 +2557,16 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
       key: 'navigation',
       label: null,
       items: [
-        { key: 'home', icon: Home, label: t('drawerHome'), active: true, onPress: () => openScreenFromDrawer(isProMode ? 'ProHome' : 'UserHome') },
+        { key: 'search', icon: Search, label: activeLanguage === 'fr' ? 'Recherche' : 'Search', onPress: () => openScreenFromDrawer('GlobalSearch', { mode: isProMode ? 'pro' : 'client', companyId: defaultCompanyIdFromContext || '' }) },
         { key: 'discover-businesses', icon: Search, label: activeLanguage === 'fr' ? 'Découvrir des boutiques' : 'Discover businesses', onPress: () => openScreenFromDrawer('BusinessDiscovery') },
         {
           key: 'categories',
           icon: Globe,
           label: t('drawerCategories'),
+          action: {
+            label: categoryCopy.manage,
+            onPress: () => { closeDrawer(); setTimeout(() => setCategoryManagerOpen(true), 220); },
+          },
           onPress: () => openScreenFromDrawer('AllCompanies', {
             categoryId: '',
             categoryName: tr('allCategories', 'All Categories'),
@@ -2609,6 +2691,34 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
                   {section.label ? <Text style={styles.drawerSectionLabel}>{section.label}</Text> : null}
                   {section.items.map((item) => {
                     const ItemIcon = item.icon;
+                    if (item.action) {
+                      // Two separate buttons side by side: the pill must not trigger the row.
+                      return (
+                        <View key={item.key} style={styles.drawerMenuItem}>
+                          <TouchableOpacity
+                            style={styles.drawerMenuItemMain}
+                            onPress={item.onPress}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                          >
+                            <View style={styles.drawerMenuIcon}>
+                              <ItemIcon size={18} color="#655A73" />
+                            </View>
+                            <Text style={styles.drawerMenuText} numberOfLines={1}>{item.label}</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.drawerActionButton}
+                            onPress={item.action.onPress}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                            accessibilityLabel={item.action.label}
+                          >
+                            <SlidersHorizontal size={13} color={C.purple} />
+                            <Text style={styles.drawerActionText}>{item.action.label}</Text>
+                          </TouchableOpacity>
+                        </View>
+                      );
+                    }
                     return (
                       <TouchableOpacity
                         key={item.key}
@@ -2621,7 +2731,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
                         <View style={[styles.drawerMenuIcon, item.active && styles.drawerMenuIconActive]}>
                           <ItemIcon size={18} color={item.active ? '#FFFFFF' : '#655A73'} />
                         </View>
-                        <Text style={[styles.drawerMenuText, item.active && styles.drawerMenuTextActive]}>
+                        <Text style={[styles.drawerMenuText, item.active && styles.drawerMenuTextActive]} numberOfLines={1}>
                           {item.label}
                         </Text>
                         {!item.active ? <ChevronRight size={16} color="#C4BCCB" /> : null}
@@ -2960,6 +3070,32 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
                     {tr('mediaAddedPrefix', 'Média')}: {bannerForm.mediaType === 'video' ? tr('videoLabel', 'vidéo') : tr('imageLabel', 'image')} {tr('addedLabel', 'ajouté')}
                   </Text>
                 )}
+                <Text style={styles.bannerFieldHint}>{tr('adDurationLabel', 'Durée de publication')}</Text>
+                <View style={styles.bannerDurationRow}>
+                  {[2, 3, 7, 14, 30].map((days) => {
+                    const active = Number(bannerForm.durationDays) === days;
+                    const label = days === 2
+                      ? tr('adDuration2Days', '2 jours')
+                      : days === 3
+                        ? tr('adDuration3Days', '3 jours')
+                        : days === 7
+                          ? tr('adDuration1Week', '1 semaine')
+                          : days === 14
+                            ? tr('adDuration2Weeks', '2 semaines')
+                            : tr('adDuration30Days', '30 jours');
+                    return (
+                      <TouchableOpacity
+                        key={days}
+                        style={[styles.bannerDurationChip, active && styles.bannerDurationChipActive]}
+                        onPress={() => setBannerForm((p) => ({ ...p, durationDays: days }))}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={[styles.bannerDurationChipText, active && styles.bannerDurationChipTextActive]}>{label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <Text style={styles.bannerFieldHint}>{tr('adDurationHint', 'La pub reste visible pendant cette durée, puis elle disparaît automatiquement.')}</Text>
                 <TextInput style={styles.bannerInput} placeholder={tr('bgColor1', 'Couleur fond 1 (hex)')} value={bannerForm.bg1} onChangeText={(v) => setBannerForm((p) => ({ ...p, bg1: v }))} />
                 <TextInput style={styles.bannerInput} placeholder={tr('bgColor2', 'Couleur fond 2 (hex)')} value={bannerForm.bg2} onChangeText={(v) => setBannerForm((p) => ({ ...p, bg2: v }))} />
                 <TextInput
@@ -3055,8 +3191,82 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
         ctaLabel={bannerCtaLabel}
       />
 
+      <Modal
+        visible={categoryManagerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCategoryManagerOpen(false)}
+      >
+        <Pressable style={styles.categorySheetBackdrop} onPress={() => setCategoryManagerOpen(false)}>
+          <Pressable style={styles.categorySheet} onPress={() => {}}>
+            <View style={styles.categorySheetHandle} />
+            <View style={styles.categorySheetHead}>
+              <View style={styles.categorySheetHeadCopy}>
+                <Text style={styles.categorySheetTitle}>{categoryCopy.sheetTitle}</Text>
+                <Text style={styles.categorySheetSubtitle}>{categoryCopy.sheetSubtitle}</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.categorySheetClose}
+                onPress={() => setCategoryManagerOpen(false)}
+                accessibilityRole="button"
+                accessibilityLabel={categoryCopy.close}
+              >
+                <X size={18} color={C.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.categorySheetList} contentContainerStyle={styles.categorySheetListContent} showsVerticalScrollIndicator={false}>
+              {availableCategories.map((cat) => {
+                const isHidden = hiddenCategoryIds.includes(String(cat.id));
+                return (
+                  <TouchableOpacity
+                    key={cat.id}
+                    style={[styles.categoryRow, isHidden && styles.categoryRowHidden]}
+                    onPress={() => toggleCategoryVisibility(cat.id)}
+                    activeOpacity={0.82}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: !isHidden }}
+                    accessibilityLabel={cat.label}
+                  >
+                    <View style={[styles.categoryRowIcon, { backgroundColor: cat.bg || C.purpleLight }]}>
+                      <Text style={styles.categoryRowEmoji}>{cat.icon}</Text>
+                    </View>
+                    <View style={styles.categoryRowCopy}>
+                      <Text style={[styles.categoryRowLabel, isHidden && styles.categoryRowLabelHidden]} numberOfLines={1}>{cat.label}</Text>
+                      <Text style={styles.categoryRowMeta} numberOfLines={1}>
+                        {categoryCopy.businessCount(cat.companyCount || 0)} · {isHidden ? categoryCopy.hidden : categoryCopy.shown}
+                      </Text>
+                    </View>
+                    <View style={[styles.categorySwitch, !isHidden && styles.categorySwitchOn]}>
+                      <View style={[styles.categorySwitchKnob, !isHidden && styles.categorySwitchKnobOn]} />
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+            <View style={styles.categorySheetFooter}>
+              <TouchableOpacity
+                style={styles.categorySheetSecondary}
+                onPress={showAllCategories}
+                disabled={!hiddenCategoryIds.length}
+                accessibilityRole="button"
+              >
+                <Text style={[styles.categorySheetSecondaryText, !hiddenCategoryIds.length && styles.categoryActionDisabled]}>{categoryCopy.showAll}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.categorySheetPrimary}
+                onPress={() => setCategoryManagerOpen(false)}
+                accessibilityRole="button"
+              >
+                <Text style={styles.categorySheetPrimaryText}>{categoryCopy.done}</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* ── Header ── */}
       <SafeAreaView style={styles.header}>
+        <HeaderDecorationLayer decoration={headerDecoration} />
         <View style={styles.headerInner}>
           <View style={styles.headerLeft}>
             <TouchableOpacity
@@ -3242,22 +3452,31 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
             <Text style={[styles.sectionTitle, { color: C.purple }]}>{tr('seeAll', 'Tout voir')}</Text>
           </TouchableOpacity>
         </View>
-        <View style={styles.categoryGrid}>
-          {localizedCategories.map((cat) => (
-            <CategoryCard
-              key={cat.id}
-              item={cat}
-              onPress={() =>
-                navigation.navigate('CategoryCompanies', {
-                  categoryId: cat.id,
-                  categoryName: cat.label,
-                  categoryIcon: cat.icon,
-                  categoryColor: cat.color,
-                })
-              }
-            />
-          ))}
-        </View>
+        {homeCategories.length ? (
+          <View style={styles.categoryGrid}>
+            {homeCategories.map((cat) => (
+              <CategoryCard
+                key={cat.id}
+                item={cat}
+                onPress={() =>
+                  navigation.navigate('CategoryCompanies', {
+                    categoryId: cat.id,
+                    categoryName: cat.label,
+                    categoryIcon: cat.icon,
+                    categoryColor: cat.color,
+                  })
+                }
+              />
+            ))}
+          </View>
+        ) : (
+          <View style={styles.categoryEmptyCard}>
+            <Text style={styles.categoryEmptyText}>{categoryCopy.empty}</Text>
+            <TouchableOpacity style={styles.categoryEmptyButton} onPress={() => setCategoryManagerOpen(true)} accessibilityRole="button">
+              <Text style={styles.categoryEmptyButtonText}>{categoryCopy.manageAction}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
             
 
             
@@ -3348,11 +3567,13 @@ const styles = StyleSheet.create({
   },
 
   // Header
-  header:      { backgroundColor: C.purple, borderBottomLeftRadius: 24, borderBottomRightRadius: 24, overflow: 'hidden' },
+  header:      { backgroundColor: C.purple, borderBottomLeftRadius: 24, borderBottomRightRadius: 24, overflow: 'hidden', position: 'relative' },
   headerInner: { flexDirection: 'row', 
     alignItems: 'center', 
     justifyContent: 'space-between', 
     paddingHorizontal: 20, 
+    position: 'relative',
+    zIndex: 1,
     // paddingVertical: 14 
   },
     
@@ -4100,6 +4321,33 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     marginTop: -2,
   },
+  bannerDurationRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  bannerDurationChip: {
+    flexGrow: 1,
+    flexBasis: '30%',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  bannerDurationChipActive: {
+    borderColor: '#8B2FC9',
+    backgroundColor: '#F3E8FF',
+  },
+  bannerDurationChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#374151',
+  },
+  bannerDurationChipTextActive: {
+    color: '#8B2FC9',
+  },
   bannerMediaPickRow: {
     flexDirection: 'row',
     gap: 8,
@@ -4443,6 +4691,75 @@ const styles = StyleSheet.create({
   },
   categoryIcon:  { fontSize: 28, marginBottom: 10},
   categoryLabel: { fontSize: 14, fontWeight: '700', color: C.white, lineHeight: 19 },
+  drawerMenuItemMain: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  drawerActionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: C.purpleLight,
+  },
+  drawerActionText: { color: C.purple, fontSize: 12, fontWeight: '700' },
+  categoryEmptyCard: {
+    marginHorizontal: 16,
+    padding: 18,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E9DDF5',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    gap: 10,
+  },
+  categoryEmptyText: { color: C.textSecondary, fontSize: 13, textAlign: 'center' },
+  categoryEmptyButton: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, backgroundColor: C.purple },
+  categoryEmptyButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  categorySheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(17,12,24,0.55)' },
+  categorySheet: {
+    maxHeight: '82%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    backgroundColor: '#FFFFFF',
+    paddingTop: 10,
+    paddingBottom: 18,
+  },
+  categorySheetHandle: { alignSelf: 'center', width: 42, height: 5, borderRadius: 3, backgroundColor: '#E3D9EC' },
+  categorySheetHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingHorizontal: 20, paddingTop: 14, paddingBottom: 8 },
+  categorySheetHeadCopy: { flex: 1 },
+  categorySheetTitle: { color: C.textPrimary, fontSize: 19, fontWeight: '800' },
+  categorySheetSubtitle: { color: C.textSecondary, fontSize: 12, lineHeight: 17, marginTop: 3 },
+  categorySheetClose: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F4EDFA' },
+  categorySheetList: { flexShrink: 1 },
+  categorySheetListContent: { paddingHorizontal: 16, paddingVertical: 6, gap: 8 },
+  categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E9DDF5',
+    backgroundColor: '#FFFFFF',
+  },
+  categoryRowHidden: { backgroundColor: '#FAF7FD', borderColor: '#EFE7F6' },
+  categoryRowIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  categoryRowEmoji: { fontSize: 18 },
+  categoryRowCopy: { flex: 1, minWidth: 0 },
+  categoryRowLabel: { color: C.textPrimary, fontSize: 14, fontWeight: '700' },
+  categoryRowLabelHidden: { color: C.textSecondary },
+  categoryRowMeta: { color: C.textSecondary, fontSize: 11, marginTop: 2 },
+  categorySwitch: { width: 44, height: 26, borderRadius: 13, padding: 3, backgroundColor: '#DDD3E8', justifyContent: 'center' },
+  categorySwitchOn: { backgroundColor: C.purple },
+  categorySwitchKnob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFFFFF' },
+  categorySwitchKnobOn: { alignSelf: 'flex-end' },
+  categorySheetFooter: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 12 },
+  categorySheetSecondary: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 1, borderColor: '#E9DDF5' },
+  categorySheetSecondaryText: { color: C.purple, fontSize: 13, fontWeight: '700' },
+  categoryActionDisabled: { opacity: 0.45 },
+  categorySheetPrimary: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: C.purple },
+  categorySheetPrimaryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 
   classifiedFab: {
     position: 'absolute',

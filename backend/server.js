@@ -11,6 +11,7 @@ const { assertEncryptionConfigured } = require('./services/integrationCrypto');
 const metrics = require('./utils/metrics');
 const structuredLogger = require('./utils/structuredLogger');
 const { startRewardsMaintenanceService, stopRewardsMaintenanceService } = require('./services/rewardsMaintenanceService');
+const { startMarketplaceExpiryReminderService, stopMarketplaceExpiryReminderService } = require('./services/marketplaceExpiryReminderService');
 
 const connectDB = require('./config/database');
 
@@ -22,6 +23,7 @@ const appointmentRoutes = require('./routes/appointmentRoutes');
 const companyRoutes = require('./routes/companyRoutes');
 const messageRoutes = require('./routes/messageRoutes');
 const bannerRoutes = require('./routes/bannerRoutes');
+const headerDecorationRoutes = require('./routes/headerDecorationRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const customerRoutes = require('./routes/customerRoutes');
 const employeeRoutes = require('./routes/employeeRoutes');
@@ -51,7 +53,7 @@ const { router: providerWebhookRoutes, stripeWebhookHandler } = require('./route
 const authMiddleware = require('./middleware/authMiddleware');
 const { startAppointmentReminderService, stopAppointmentReminderService } = require('./services/appointmentReminderService');
 const { startNotificationDigestService, stopNotificationDigestService } = require('./services/notificationDigestService');
-const { startBusinessEventDispatcher } = require('./services/businessEventEngine');
+const { startBusinessEventDispatcher, waitForBusinessEventIdle } = require('./services/businessEventEngine');
 const { isEventEngineEnabled, parseBooleanFlag } = require('./utils/envFlags');
 const {
   registerBusinessCreatedConsumer,
@@ -126,9 +128,11 @@ app.use('/appointments', appointmentRoutes);
 app.use('/companies', companyRoutes);
 app.use('/messages', messageRoutes);
 app.use('/banners', bannerRoutes);
+app.use('/header-decorations', headerDecorationRoutes);
 app.use('/reports', reportRoutes);
 app.use('/customers', customerRoutes);
 app.use('/employees', employeeRoutes);
+app.use('/team/calls', require('./routes/teamCallRoutes'));
 app.use('/audit-logs', auditLogRoutes);
 app.use('/business-types', businessTypeRoutes);
 app.use('/admin', adminRoutes);
@@ -194,6 +198,7 @@ const WORKERS_ENABLED = parseBooleanFlag(process.env.WORKERS_ENABLED, true);
 let httpServer = null;
 let shuttingDown = false;
 let stopMarketingAutomationWorker = null;
+let businessEventDispatcherTimer = null;
 let stopWebhookWorker = null;
 let stopEnterpriseSnapshotWorker = null;
 let integrationMessageTimer = null;
@@ -212,7 +217,7 @@ function startWorkers() {
     registerCategoryInterestConsumer();
     registerBusinessAnalyticsConsumer();
     registerNotificationActionAttributionConsumer();
-    startBusinessEventDispatcher();
+    businessEventDispatcherTimer = startBusinessEventDispatcher();
     startBusinessCreatedAnnouncementService();
     startProductCreatedAnnouncementService();
     metrics.setWorkerStatus('eventDispatcher', true);
@@ -226,6 +231,7 @@ function startWorkers() {
   startAdminCommunicationWorker();
   metrics.setWorkerStatus('adminCommunications', true);
   startRewardsMaintenanceService();
+  startMarketplaceExpiryReminderService();
   metrics.setWorkerStatus('rewardsMaintenance', true);
   startMerchantCampaignWorker();
   metrics.setWorkerStatus('merchantCampaigns', true);
@@ -254,10 +260,15 @@ async function shutdown(signal = 'SIGTERM', exitCode = 0) {
   shuttingDown = true;
   structuredLogger.info('Shutdown started', { signal });
   stopKeepAlive();
+  if (businessEventDispatcherTimer) {
+    clearInterval(businessEventDispatcherTimer);
+    businessEventDispatcherTimer = null;
+  }
   stopAppointmentReminderService();
   stopNotificationDigestService();
   stopAdminCommunicationWorker();
   stopRewardsMaintenanceService();
+  stopMarketplaceExpiryReminderService();
   stopMerchantCampaignWorker();
   if (stopMarketingAutomationWorker) {
     stopMarketingAutomationWorker();
@@ -275,7 +286,7 @@ async function shutdown(signal = 'SIGTERM', exitCode = 0) {
     clearInterval(integrationMessageTimer);
     integrationMessageTimer = null;
   }
-  if (httpServer) {
+  if (httpServer?.listening) {
     await new Promise((resolve) => {
       const timer = setTimeout(resolve, 10000);
       timer.unref?.();
@@ -285,6 +296,17 @@ async function shutdown(signal = 'SIGTERM', exitCode = 0) {
       });
     });
   }
+  // Let the current event dispatch finish so MongoDB is not closed under it.
+  try {
+    await Promise.race([
+      waitForBusinessEventIdle(),
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, 3000);
+        timer.unref?.();
+      }),
+    ]);
+  } catch (_) {}
+  connectDB.markDatabaseClosing?.();
   try {
     await mongoose.connection.close(false);
   } catch (error) {
@@ -326,10 +348,11 @@ const startServer = async () => {
   await syncPermissionCatalog();
   await syncBusinessTypeCatalog();
   structuredLogger.info('MongoDB connected');
-  startWorkers();
 
   httpServer = app.listen(PORT, () => {
     structuredLogger.info('Server running', { port: PORT, workers: WORKERS_ENABLED });
+    // Start workers only once the port is bound, so a failed start never runs database ticks.
+    startWorkers();
     // Keep the instance awake so push sends never hit a cold-start timeout.
     startKeepAlive();
   });
@@ -340,6 +363,8 @@ const startServer = async () => {
   httpServer.on('error', (err) => {
     if (err?.code === 'EADDRINUSE') {
       structuredLogger.error(`Port ${PORT} is already in use. Stop the other process or change PORT in backend/.env.`);
+      // Stop workers and MongoDB so a second server does not stay alive in the background.
+      shutdown('EADDRINUSE', 1);
       return;
     }
     structuredLogger.error('Server start error', { error: String(err?.message || err) });

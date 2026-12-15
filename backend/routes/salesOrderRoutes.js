@@ -972,6 +972,53 @@ router.post('/company/:companyId', async (req, res) => {
   }
 });
 
+async function createInvoiceDraftFromOrder(req, order, access) {
+  const existing = await Invoice.findOne({ companyId: access.company._id, sourceSalesOrderId: order._id }).lean();
+  if (existing) return { invoice: existing, created: false };
+
+  let input;
+  try {
+    input = buildInvoiceInputFromSalesOrder(order);
+  } catch (error) {
+    throw Object.assign(error, { status: error.status || 400 });
+  }
+  const customerId = order.customerId && await Customer.exists({
+    _id: order.customerId,
+    companyId: access.company._id,
+  }) ? order.customerId : null;
+  const invoice = await Invoice.create({
+    ...input,
+    companyId: access.company._id,
+    customerId,
+    sourceSalesOrderId: order._id,
+    createdBy: access.user._id,
+    updatedBy: access.user._id,
+    invoiceNumber: '',
+    status: 'draft',
+  });
+  await logAuditEvent(req, {
+    companyId: access.company._id,
+    actorId: access.user._id,
+    action: 'invoice.create',
+    entityType: 'invoice',
+    entityId: invoice._id,
+    changedFields: ['sourceSalesOrderId', 'customer', 'lines', 'totalMinor'],
+  });
+  return { invoice, created: true };
+}
+
+// A fulfilled order is billed automatically; the manual route stays as a fallback.
+async function ensureInvoiceDraftForFulfilledOrder(req, order, access) {
+  if (!getCompanyModuleKeys(access.company).includes('invoices')) return null;
+  try {
+    const { invoice } = await createInvoiceDraftFromOrder(req, order, access);
+    return invoice;
+  } catch (error) {
+    console.error('Automatic invoice creation failed:', error?.message || error);
+    return null;
+  }
+}
+
 router.post('/:orderId/invoice', async (req, res) => {
   let companyId;
   try {
@@ -986,38 +1033,10 @@ router.post('/:orderId/invoice', async (req, res) => {
 
     const order = await SalesOrder.findOne({ _id: req.params.orderId, companyId: access.company._id }).lean();
     if (!order) return res.status(404).json({ error: 'Commande introuvable.' });
-    const existing = await Invoice.findOne({ companyId: access.company._id, sourceSalesOrderId: order._id }).lean();
-    if (existing) return res.json({ success: true, data: existing, created: false });
-
-    let input;
-    try {
-      input = buildInvoiceInputFromSalesOrder(order);
-    } catch (error) {
-      return res.status(error.status || 400).json({ error: error.message });
-    }
-    const invoice = await Invoice.create({
-      ...input,
-      companyId: access.company._id,
-      customerId: order.customerId && await Customer.exists({
-        _id: order.customerId,
-        companyId: access.company._id,
-      }) ? order.customerId : null,
-      sourceSalesOrderId: order._id,
-      createdBy: access.user._id,
-      updatedBy: access.user._id,
-      invoiceNumber: '',
-      status: 'draft',
-    });
-    await logAuditEvent(req, {
-      companyId: access.company._id,
-      actorId: access.user._id,
-      action: 'invoice.create',
-      entityType: 'invoice',
-      entityId: invoice._id,
-      changedFields: ['sourceSalesOrderId', 'customer', 'lines', 'totalMinor'],
-    });
-    return res.status(201).json({ success: true, data: invoice, created: true });
+    const { invoice, created } = await createInvoiceDraftFromOrder(req, order, access);
+    return res.status(created ? 201 : 200).json({ success: true, data: invoice, created });
   } catch (error) {
+    if (error?.status) return res.status(error.status).json({ error: error.message });
     if (error?.code === 11000 && companyId) {
       const invoice = await Invoice.findOne({ companyId, sourceSalesOrderId: req.params.orderId }).lean();
       if (invoice) return res.json({ success: true, data: invoice, created: false });
@@ -1198,6 +1217,7 @@ async function transitionSalesOrder(req, res, action) {
     }
 
     if (statusChanged && action === 'fulfill') {
+      await ensureInvoiceDraftForFulfilledOrder(req, finalOrder, access);
       await publishOrderEvent('ORDER_COMPLETED', finalOrder, access.user._id);
     }
     if (statusChanged && action === 'cancel') {

@@ -999,6 +999,11 @@ export const updateMarketplaceListing = async (listingId, payload) => {
   return res.data?.data;
 };
 
+export const renewMarketplaceListing = async (listingId) => {
+  const res = await api.post(`/marketplace/${encodeURIComponent(listingId)}/renew`);
+  return res.data?.data;
+};
+
 export const archiveMarketplaceListing = async (listingId) => {
   const res = await api.delete(`/marketplace/${listingId}`);
   return res.data;
@@ -1331,6 +1336,21 @@ export const acceptCompanyInvitation = async (token) => {
   return res.data?.data;
 };
 
+export const getTeamCallRoom = async (companyId) => {
+  const res = await api.get('/team/calls/current', { params: { companyId } });
+  return res.data?.data || null;
+};
+
+export const createTeamCallRoom = async (companyId) => {
+  const res = await api.post('/team/calls', { companyId });
+  return res.data?.data || null;
+};
+
+export const shareTeamCallRoom = async (companyId, language) => {
+  const res = await api.post('/team/calls/current/notify', { companyId, language });
+  return res.data?.data || null;
+};
+
 export const getBusinessTasks = async (companyId, params = {}) => {
   const res = await api.get(`/tasks/company/${encodeURIComponent(companyId)}`, { params });
   return res.data;
@@ -1429,11 +1449,13 @@ export const sendMessageApi = async (payload = {}) => {
   if (typeof FormData !== 'undefined' && payload instanceof FormData) {
     formData = payload;
   } else {
-    const { companyId, receiverId, text, attachment } = payload || {};
+    const { companyId, receiverId, text, callUrl, language, attachment } = payload || {};
     formData = new FormData();
     formData.append('companyId', String(companyId || ''));
     formData.append('receiverId', String(receiverId || ''));
     formData.append('text', String(text || ''));
+    if (callUrl) formData.append('callUrl', String(callUrl));
+    if (language) formData.append('language', String(language));
     if (attachment?.uri) {
       formData.append('attachment', {
         uri: attachment.uri,
@@ -1566,6 +1588,11 @@ export const resumeCompanySubscription = async (companyId) => {
 export const getBanners = async () => {
   const res = await api.get('/banners');
   return Array.isArray(res.data?.banners) ? res.data.banners : [];
+};
+
+export const getActiveHeaderDecoration = async () => {
+  const res = await api.get('/header-decorations/active');
+  return res.data?.data || null;
 };
 
 export const createBanner = async (payload) => {
