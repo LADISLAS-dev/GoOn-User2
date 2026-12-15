@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
 const { notificationEngine } = require('./notificationEngine');
+const { buildRewardNotificationCopy, getUserNotificationLanguage } = require('../utils/notificationLocalization');
 
 const CATEGORIES = ['points', 'bonus', 'rewards', 'verification', 'promotions', 'system'];
 const PREFERENCE_KEYS = [
@@ -36,18 +37,22 @@ function isAllowed(preferences, { category, kind }) {
  * Creates one in-app Rewards notification through the existing GoOn engine.
  * The idempotency key stops duplicates; failures never block a payment or a reward action.
  */
-async function notifyRewardsEvent({ userId, category = 'system', kind = '', title, message, deepLink = 'GoOnRewards', dedupeKey, metadata = {} }) {
+async function notifyRewardsEvent({ userId, category = 'system', kind = '', title, message, copy, deepLink = 'GoOnRewards', dedupeKey, metadata = {} }) {
   try {
-    if (!userId || !CATEGORIES.includes(category) || !title || !message || !dedupeKey) return null;
+    if (!userId || !CATEGORIES.includes(category) || !dedupeKey || (!copy && (!title || !message))) return null;
     // Without a live database there is nothing to persist; this keeps payment paths fast.
     if (mongoose.connection.readyState !== 1) return null;
-    const user = await User.findById(userId).select('_id notificationPreferences').lean();
+    const user = await User.findById(userId).select('_id language notificationPreferences').lean();
     if (!user) return null;
     const preferences = readPreferences(user);
     if (!isAllowed(preferences, { category, kind })) return null;
+    const localized = typeof copy === 'function' ? copy(getUserNotificationLanguage(user)) : null;
+    const resolvedTitle = localized?.title || title;
+    const resolvedMessage = localized?.message || message;
+    if (!resolvedTitle || !resolvedMessage) return null;
     const notification = {
-      title: String(title).slice(0, 120),
-      message: String(message).slice(0, 500),
+      title: String(resolvedTitle).slice(0, 120),
+      message: String(resolvedMessage).slice(0, 500),
       type: 'rewards',
       senderType: 'system',
       senderName: 'GoOn Rewards',
@@ -210,12 +215,9 @@ async function notifyDailyRewardsDigest(now = new Date()) {
   let sent = 0;
   for (const row of gains) {
     const rewardCount = reservationsByUser.get(String(row._id)) || 0;
-    const parts = [`Vous avez gagné ${row.points} GoOn Points aujourd’hui`];
-    if (rewardCount > 0) parts.push(`${rewardCount} récompense(s) réservée(s)`);
     const created = await notifyRewardsEvent({
       userId: row._id, category: 'points', kind: 'daily_digest',
-      title: 'Tes GoOn Points du jour',
-      message: `${parts.join(' · ')}.`,
+      copy: (language) => buildRewardNotificationCopy(language, 'daily_digest', { points: row.points, rewards: rewardCount }),
       dedupeKey: `daily-points:${row._id}:${day}`,
       metadata: { points: row.points, count: row.count, rewards: rewardCount },
     });
@@ -236,8 +238,7 @@ async function notifyExpiringRewardReservations(now = new Date()) {
       userId: row.userId,
       category: 'rewards',
       kind: 'expiring',
-      title: 'Récompense bientôt expirée',
-      message: 'Ta réservation expire dans moins de 10 minutes. Présente ton code au commerce.',
+      copy: (language) => buildRewardNotificationCopy(language, 'expiring'),
       deepLink: 'GoOnRewards',
       dedupeKey: `reward-expiring:${row._id}`,
       metadata: { redemptionId: String(row._id), offerId: String(row.offerId) },

@@ -14,6 +14,14 @@ const INVALID_TOKEN_CODES = new Set([
   'auth/tenant-id-mismatch',
   'auth/mismatching-tenant-id',
 ]);
+const APP_LANGUAGE_CODES = new Set(['en', 'fr', 'es', 'pt', 'zh', 'hi', 'ar', 'bn', 'ru', 'ja', 'de', 'id', 'ur']);
+
+function readAppLanguage(req) {
+  const raw = String(req.headers?.['x-app-language'] || '').trim().toLowerCase();
+  const base = raw.split(/[-_]/)[0];
+  if (base === 'in') return 'id';
+  return APP_LANGUAGE_CODES.has(base) ? base : '';
+}
 
 const hashEmail = (value = '') => {
   const normalized = String(value || '').trim().toLowerCase();
@@ -34,6 +42,7 @@ module.exports = async (req, res, next) => {
       return res.status(401).json({ error: 'No token provided' });
     }
 
+    const appLanguage = readAppLanguage(req);
     const decodedToken = await admin.auth().verifyIdToken(token, CHECK_REVOKED_FIREBASE_TOKENS);
 
     const normalizedEmail = String(decodedToken?.email || '').trim().toLowerCase();
@@ -119,7 +128,7 @@ module.exports = async (req, res, next) => {
 
     const userRecord = await User.findOneAndUpdate(
       { firebaseUid: decodedToken.uid },
-      { lastActiveAt: new Date() },
+      { lastActiveAt: new Date(), ...(appLanguage ? { language: appLanguage } : {}) },
       { new: false }
     ).select('+adminAccessStatus').lean();
     if (userRecord?.adminAccessStatus === 'suspended') {

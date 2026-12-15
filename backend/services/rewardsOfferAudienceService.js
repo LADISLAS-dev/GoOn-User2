@@ -4,6 +4,7 @@ const BusinessFollower = require('../models/BusinessFollower');
 const SalesOrder = require('../models/SalesOrder');
 const Appointment = require('../models/Appointment');
 const { notifyRewardsEvent } = require('./rewardsNotificationService');
+const { buildRewardNotificationCopy } = require('../utils/notificationLocalization');
 
 const MAX_RECIPIENTS = 300;
 
@@ -30,8 +31,7 @@ async function notifyNewRewardPublished({ offer, companyName = '' } = {}) {
       userId,
       category: 'promotions',
       kind: 'new_rewards',
-      title: 'Nouvelle récompense',
-      message: `${companyName || 'Un commerce'} propose « ${offer.title} ». Découvre-la dans GoOn Rewards.`,
+      copy: (language) => buildRewardNotificationCopy(language, 'new', { companyName, offerTitle: offer.title }),
       deepLink: 'GoOnRewardDetail',
       dedupeKey: `new-reward:${offer._id}:${userId}`,
       metadata: { offerId: String(offer._id), businessName: companyName || '' },

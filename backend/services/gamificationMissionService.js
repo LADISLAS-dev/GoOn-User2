@@ -6,6 +6,7 @@ const { gamificationConfigService, currentSeasonRange } = require('./gamificatio
 const { gamificationStatsService } = require('./gamificationStatsService');
 const { gamificationRewardService } = require('./gamificationRewardService');
 const { notifyGamificationEvent } = require('./gamificationNotificationService');
+const { buildGamificationNotificationCopy } = require('../utils/notificationLocalization');
 const { gamificationProfileService } = require('./gamificationProfileService');
 
 const MAX_HISTORY = 100;
@@ -285,6 +286,11 @@ function createGamificationMissionService({
       key: `${mission.key}:${item.periodKey}`,
       title: `Mission terminée : ${mission.name}`,
       message: `${item.rewardPoints} GoOn Points ajoutés à ton solde.`,
+      copy: (language) => buildGamificationNotificationCopy(language, 'mission', {
+        key: mission.key,
+        name: mission.name,
+        points: item.rewardPoints,
+      }),
     }).catch(() => null);
     if (typeof profileService.invalidate === 'function') await profileService.invalidate(userId).catch(() => null);
 

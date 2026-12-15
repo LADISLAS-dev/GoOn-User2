@@ -7,6 +7,7 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { resolveCompanyAccess } = require('../services/rbacService');
 const { logAuditEvent } = require('../services/auditLogService');
 const { notificationEngine } = require('../services/notificationEngine');
+const { getUserNotificationLanguage } = require('../utils/notificationLocalization');
 const {
   getActiveTeamCallRoom,
   getOrCreateTeamCallRoom,
@@ -30,10 +31,6 @@ const SHARE_COPY = {
     fallbackCompany: 'the team',
   },
 };
-
-function normalizeLanguage(value) {
-  return String(value || '').trim().toLowerCase().startsWith('fr') ? 'fr' : 'en';
-}
 
 async function getTeamCallAccess(req, res, companyId) {
   if (!mongoose.Types.ObjectId.isValid(String(companyId || ''))) {
@@ -105,9 +102,8 @@ router.post('/current/notify', async (req, res) => {
       return res.status(409).json({ error: 'Aucune salle de visio active.' });
     }
 
-    const copy = SHARE_COPY[normalizeLanguage(req.body?.language)];
-    const companyName = String(access.company.name || '').trim() || copy.fallbackCompany;
-    const senderName = String(access.user.name || '').trim() || copy.fallbackSender;
+    const rawCompanyName = String(access.company.name || '').trim();
+    const rawSenderName = String(access.user.name || '').trim();
 
     const employees = await Employee.find({ companyId: access.company._id, status: 'active' })
       .select('userId')
@@ -125,6 +121,9 @@ router.post('/current/notify', async (req, res) => {
 
     let sent = 0;
     for (const receiver of receivers) {
+      const copy = SHARE_COPY[getUserNotificationLanguage(receiver)] || SHARE_COPY.en;
+      const companyName = rawCompanyName || copy.fallbackCompany;
+      const senderName = rawSenderName || copy.fallbackSender;
       const delivered = await notificationEngine.notify({
         receiver,
         notification: {

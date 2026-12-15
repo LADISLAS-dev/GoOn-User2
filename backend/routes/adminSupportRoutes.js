@@ -7,6 +7,7 @@ const Company = require('../models/company');
 const superAdminMiddleware = require('../middleware/superAdminMiddleware');
 const supportAttachmentUpload = require('../middleware/supportAttachmentUpload');
 const notificationEngine = require('../services/notificationEngine').notificationEngine;
+const { normalizeLanguage } = require('../utils/notificationLocalization');
 const {
   normalizeAdminTicketPatch,
   normalizeReplyBody,
@@ -36,9 +37,58 @@ function addTicketEvent(ticket, { actorId, action, fromStatus = '', toStatus = '
   ticket.lastActivityAt = new Date();
 }
 
-async function notifyRequester(ticket, title, body) {
-  const receiver = await User.findById(ticket.requesterId).select('_id');
+const SUPPORT_STATUS_LABELS = {
+  fr: {
+    new: 'nouvelle',
+    open: 'ouverte',
+    awaiting_support: 'en attente de notre équipe',
+    awaiting_requester: 'en attente de votre réponse',
+    resolved: 'résolue',
+    closed: 'fermée',
+  },
+  en: {
+    new: 'new',
+    open: 'open',
+    awaiting_support: 'waiting for our team',
+    awaiting_requester: 'waiting for your reply',
+    resolved: 'resolved',
+    closed: 'closed',
+  },
+};
+
+const SUPPORT_COPY = {
+  fr: {
+    statusUpdate: ({ subject, statusLabel }) => ({
+      title: 'Mise à jour de votre demande GoOn',
+      message: `La demande « ${subject} » est maintenant ${statusLabel}.`,
+    }),
+    reply: ({ subject }) => ({
+      title: 'Réponse de GoOn Support',
+      message: `Une réponse est disponible pour « ${subject} ».`,
+    }),
+  },
+  en: {
+    statusUpdate: ({ subject, statusLabel }) => ({
+      title: 'GoOn request update',
+      message: `Your request “${subject}” is now ${statusLabel}.`,
+    }),
+    reply: ({ subject }) => ({
+      title: 'Reply from GoOn Support',
+      message: `A reply is available for “${subject}”.`,
+    }),
+  },
+};
+
+function supportLanguage(language) {
+  return normalizeLanguage(language) === 'fr' ? 'fr' : 'en';
+}
+
+async function notifyRequester(ticket, buildCopy) {
+  const receiver = await User.findById(ticket.requesterId).select('_id language');
   if (!receiver) return;
+  const copy = buildCopy(supportLanguage(receiver.language));
+  const title = copy.title;
+  const body = copy.message;
   try {
     await notificationEngine.notify({
       receiver,
@@ -244,15 +294,10 @@ router.patch('/tickets/:ticketId', async (req, res) => {
     await ticket.save();
     await ticket.populate('assignedTo', 'name email');
     if (statusChanged) {
-      const requesterStatus = {
-        new: 'nouvelle',
-        open: 'ouverte',
-        awaiting_support: 'en attente de notre équipe',
-        awaiting_requester: 'en attente de votre réponse',
-        resolved: 'résolue',
-        closed: 'fermée',
-      }[ticket.status] || ticket.status;
-      await notifyRequester(ticket, 'Mise à jour de votre demande GoOn', `La demande « ${ticket.subject} » est maintenant ${requesterStatus}.`);
+      await notifyRequester(ticket, (language) => SUPPORT_COPY[language].statusUpdate({
+        subject: ticket.subject,
+        statusLabel: SUPPORT_STATUS_LABELS[language][ticket.status] || ticket.status,
+      }));
     }
     return res.json({ success: true, data: serializeSupportTicket(ticket) });
   } catch (error) {
@@ -275,7 +320,7 @@ router.post('/tickets/:ticketId/messages', async (req, res) => {
     ticket.closedAt = null;
     addTicketEvent(ticket, { actorId: actor._id, action: 'message.added', fromStatus, toStatus: ticket.status });
     await ticket.save();
-    await notifyRequester(ticket, 'Réponse de GoOn Support', `Une réponse est disponible pour « ${ticket.subject} ».`);
+    await notifyRequester(ticket, (language) => SUPPORT_COPY[language].reply({ subject: ticket.subject }));
     return res.status(201).json({ success: true, data: serializeSupportTicket(ticket) });
   } catch (error) {
     return res.status(error.status || 500).json({ error: error.message || 'Impossible d’envoyer la réponse.' });

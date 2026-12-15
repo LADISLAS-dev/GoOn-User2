@@ -7,6 +7,7 @@ const GoOnRewardsRule = require('../models/GoOnRewardsRule');
 const GoOnRewardsTransaction = require('../models/GoOnRewardsTransaction');
 const GoOnRewardsPointClaim = require('../models/GoOnRewardsPointClaim');
 const { notifyRewardsEvent } = require('./rewardsNotificationService');
+const { buildRewardNotificationCopy } = require('../utils/notificationLocalization');
 const { awardGoOnPointsForPaidOrderResult, awardGoOnPointsForPaidAppointmentResult } = require('./goOnRewardsService');
 
 const SOURCE_TYPES = ['order', 'appointment'];
@@ -132,8 +133,7 @@ async function createPointClaim({
       userId,
       category: 'verification',
       kind: 'claim_created',
-      title: 'Demande de vérification envoyée',
-      message: 'Nous vérifions les points de ton opération. Tu recevras une mise à jour.',
+      copy: (language) => buildRewardNotificationCopy(language, 'claim_created'),
       deepLink: 'GoOnRewardsClaims',
       dedupeKey: `claim-created:${claim._id}`,
       metadata: { claimId: String(claim._id), sourceType, sourceId: String(sourceId) },
@@ -224,8 +224,7 @@ async function updatePointClaimStatus({ claimId, status, message = '', outcome =
     userId: claim.userId,
     category: 'verification',
     kind: `claim_${status}`,
-    title: status === 'resolved' ? 'Vérification terminée' : status === 'rejected' ? 'Demande refusée' : 'Vérification mise à jour',
-    message: claim.resolutionNote || 'Ta demande de vérification a changé de statut.',
+    copy: (language) => buildRewardNotificationCopy(language, 'claim_update', { status, note: claim.resolutionNote }),
     deepLink: 'GoOnRewardsClaims',
     dedupeKey: `claim-${status}:${claim._id}:${claim.updates.length}`,
     metadata: { claimId: String(claim._id), status },

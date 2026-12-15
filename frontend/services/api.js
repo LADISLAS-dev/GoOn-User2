@@ -116,11 +116,21 @@ export const uploadMediaAssetIfEnabled = async ({ asset, purpose, companyId }) =
 };
 
 let lastNetworkErrorLogAt = 0;
+let activeAppLanguage = '';
+
+export const setActiveAppLanguage = (language) => {
+  const normalized = String(language || '').trim().toLowerCase();
+  activeAppLanguage = /^[a-z]{2,3}$/.test(normalized) ? normalized : '';
+};
 
 // LOG REQUEST
 api.interceptors.request.use(async (req) => {
   if (!req.headers) {
     req.headers = {};
+  }
+
+  if (activeAppLanguage) {
+    req.headers['X-App-Language'] = activeAppLanguage;
   }
 
   if (!req.headers.Authorization && auth.currentUser) {

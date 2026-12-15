@@ -5,6 +5,7 @@ const GoOnRewardOffer = require('../models/GoOnRewardOffer');
 const GoOnRewardRedemption = require('../models/GoOnRewardRedemption');
 const GoOnRewardsTransaction = require('../models/GoOnRewardsTransaction');
 const { notifyRewardsEvent } = require('./rewardsNotificationService');
+const { buildRewardNotificationCopy } = require('../utils/notificationLocalization');
 const { publishIntegrationEventSafe } = require('./integrationEventService');
 
 const MAX_POINTS_COST = 10000000;
@@ -82,7 +83,7 @@ async function releaseRedemptionRow(row, now) {
     if (released) {
       await notifyRewardsEvent({
         userId: row.userId, category: 'rewards', kind: 'expired',
-        title: 'Récompense expirée', message: 'Ta réservation a expiré. Les points sont de retour sur ton solde.',
+        copy: (language) => buildRewardNotificationCopy(language, 'expired'),
         dedupeKey: `reward-expired:${row._id}`,
         metadata: { redemptionId: String(row._id) },
       });
@@ -165,7 +166,7 @@ async function reserveReward({ offerId, userId, idempotencyKey, now = new Date()
     await notifyRewardsEvent({
       userId,
       category: 'rewards', kind: 'reserved',
-      title: 'Récompense réservée', message: 'Ta récompense est réservée. Présente le code au commerce avant expiration.',
+      copy: (language) => buildRewardNotificationCopy(language, 'reserved'),
       deepLink: 'GoOnRewardDetail',
       dedupeKey: `reward-reserved:${result.redemptionId}`,
       metadata: { redemptionId: result.redemptionId, offerId: String(offerId) },
@@ -230,7 +231,7 @@ async function confirmRewardRedemption({ companyId, firebaseUid, redemptionCode,
   if (result?.userId) {
     await notifyRewardsEvent({
       userId: result.userId, category: 'rewards', kind: 'used',
-      title: 'Récompense utilisée', message: 'Ta récompense a été validée par le commerce. Profite bien !',
+      copy: (language) => buildRewardNotificationCopy(language, 'used'),
       dedupeKey: `reward-used:${result.redemptionId}`,
       metadata: { redemptionId: result.redemptionId },
     });

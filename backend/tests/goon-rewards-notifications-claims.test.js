@@ -270,7 +270,7 @@ test('daily digest sends one notification per user with the total of the day', a
   context.after(restore);
   context.mock.method(GoOnRewardsTransaction, 'aggregate', async () => [{ _id: USER_ID, points: 230, count: 3 }]);
   context.mock.method(GoOnRewardRedemption, 'aggregate', async () => [{ _id: USER_ID, count: 1 }]);
-  context.mock.method(User, 'findById', () => userQuery({ _id: USER_ID, notificationPreferences: { masterEnabled: true } }));
+  context.mock.method(User, 'findById', () => userQuery({ _id: USER_ID, language: 'fr', notificationPreferences: { masterEnabled: true } }));
   const { notificationEngine } = require('../services/notificationEngine');
   const upsert = context.mock.method(notificationEngine, 'notify', async ({ notification }) => ({ ...notification, _id: '507f1f77bcf86cd799439099' }));
   const { notifyDailyRewardsDigest } = require('../services/rewardsNotificationService');

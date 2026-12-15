@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { auth } from '../services/firebase';
-import { updateMyProfile } from '../services/api';
+import { setActiveAppLanguage, updateMyProfile } from '../services/api';
 
 const STORAGE_KEY = 'app_language';
 const ONBOARDING_STORAGE_KEY = 'has_seen_onboarding';
@@ -8534,6 +8534,7 @@ export const LanguageContext = createContext(null);
 export function LanguageProvider({ children }) {
   const [language, setLanguage] = useState(DEFAULT_LANGUAGE);
   const [languagePreference, setLanguagePreference] = useState(DEFAULT_LANGUAGE);
+  const [languageReady, setLanguageReady] = useState(false);
 
   const activeLanguage = useMemo(() => {
     if (languagePreference && languagePreference !== SYSTEM_LANGUAGE) {
@@ -8541,6 +8542,25 @@ export function LanguageProvider({ children }) {
     }
     return normalizeLanguage(language);
   }, [language, languagePreference]);
+
+  useEffect(() => {
+    if (!languageReady) return undefined;
+    setActiveAppLanguage(activeLanguage);
+    let cancelled = false;
+    (async () => {
+      if (!auth.currentUser) return;
+      try {
+        const storedUser = await AsyncStorage.getItem('user');
+        if (!storedUser || cancelled) return;
+        await updateMyProfile({ language: activeLanguage });
+      } catch (e) {
+        console.warn('Failed to sync language preference:', e?.message || e);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLanguage, languageReady]);
 
   useEffect(() => {
     (async () => {
@@ -8585,6 +8605,8 @@ export function LanguageProvider({ children }) {
         await AsyncStorage.setItem(STORAGE_KEY, DEFAULT_LANGUAGE);
       } catch (e) {
         console.warn('Failed to load language:', e?.message || e);
+      } finally {
+        setLanguageReady(true);
       }
     })();
   }, []);

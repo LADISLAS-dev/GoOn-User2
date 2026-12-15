@@ -450,11 +450,193 @@ function buildDigestCopy(language, totalCount, byType = {}) {
   };
 }
 
+const GAMIFICATION_EN_NAMES = {
+  badge: {
+    first_purchase: { name: 'First purchase', description: 'A first paid order.' },
+    first_review: { name: 'First review', description: 'A first published review.' },
+    first_referral: { name: 'First referral', description: 'A first referred friend.' },
+    visits_10: { name: '10 visits', description: 'Ten businesses visited.' },
+    visits_50: { name: '50 visits', description: 'Fifty businesses visited.' },
+    visits_100: { name: '100 visits', description: 'One hundred businesses visited.' },
+    loyal_customer: { name: 'Loyal customer', description: 'Ten confirmed orders.' },
+    explorer: { name: 'Explorer', description: 'Five business categories discovered.' },
+    top_contributor: { name: 'Top contributor', description: 'Twenty published reviews.' },
+    local_supporter: { name: 'Local supporter', description: 'Five followed businesses.' },
+    reward_user: { name: 'Rewarded user', description: 'One reward used in store.' },
+    streak_7: { name: '7-day streak', description: 'Seven active days.' },
+    streak_30: { name: '30-day streak', description: 'Thirty active days.' },
+    streak_100: { name: '100-day streak', description: 'One hundred active days.' },
+    mission_master: { name: 'Mission master', description: 'Ten completed missions.' },
+  },
+  level: {
+    explorer: 'Explorer',
+    bronze: 'Bronze',
+    silver: 'Silver',
+    gold: 'Gold',
+    platinum: 'Platinum',
+    diamond: 'Diamond',
+  },
+  mission: {
+    daily_visit: 'Discover a business',
+    daily_review: 'Leave a review',
+    weekly_visits: 'Visit 3 businesses',
+    weekly_reward: 'Use a reward',
+    monthly_reviews: 'Three reviews this month',
+    monthly_categories: 'New categories',
+    profile_complete: 'Complete your profile',
+    seasonal_explorer: 'Season explorer',
+  },
+  challenge: {
+    discover_5_monthly: 'Discover 5 new businesses',
+    review_3_monthly: 'Three reviews this month',
+  },
+  bonus: {
+    streak_7: '7-day streak',
+    streak_30: '30-day streak',
+    streak_100: '100-day streak',
+  },
+};
+
+function gamificationDisplayName(language, type, key, fallback = '') {
+  if (normalizeLanguage(language) === 'fr') return fallback;
+  const entry = GAMIFICATION_EN_NAMES[type]?.[key];
+  if (typeof entry === 'string') return entry;
+  return entry?.name || fallback;
+}
+
+function buildRewardNotificationCopy(language, kind, context = {}) {
+  const french = normalizeLanguage(language) === 'fr';
+
+  if (kind === 'reserved') {
+    return french
+      ? { title: 'Récompense réservée', message: 'Ta récompense est réservée. Présente le code au commerce avant expiration.' }
+      : { title: 'Reward reserved', message: 'Your reward is reserved. Show the code to the business before it expires.' };
+  }
+  if (kind === 'expired') {
+    return french
+      ? { title: 'Récompense expirée', message: 'Ta réservation a expiré. Les points sont de retour sur ton solde.' }
+      : { title: 'Reward expired', message: 'Your reservation expired. The points are back in your balance.' };
+  }
+  if (kind === 'used') {
+    return french
+      ? { title: 'Récompense utilisée', message: 'Ta récompense a été validée par le commerce. Profite bien !' }
+      : { title: 'Reward used', message: 'The business validated your reward. Enjoy it!' };
+  }
+  if (kind === 'expiring') {
+    return french
+      ? { title: 'Récompense bientôt expirée', message: 'Ta réservation expire dans moins de 10 minutes. Présente ton code au commerce.' }
+      : { title: 'Reward expiring soon', message: 'Your reservation expires in less than 10 minutes. Show your code to the business.' };
+  }
+  if (kind === 'new') {
+    const company = context.companyName || (french ? 'Un commerce' : 'A business');
+    const offer = context.offerTitle || '';
+    return french
+      ? { title: 'Nouvelle récompense', message: `${company} propose « ${offer} ». Découvre-la dans GoOn Rewards.` }
+      : { title: 'New reward', message: `${company} offers “${offer}”. Discover it in GoOn Rewards.` };
+  }
+  if (kind === 'daily_digest') {
+    const points = Number(context.points || 0);
+    const rewards = Number(context.rewards || 0);
+    if (french) {
+      const rewardPart = rewards > 0 ? ` · ${rewards} récompense${rewards > 1 ? 's' : ''} réservée${rewards > 1 ? 's' : ''}` : '';
+      return { title: 'Tes GoOn Points du jour', message: `Vous avez gagné ${points} GoOn Points aujourd’hui${rewardPart}.` };
+    }
+    const rewardPart = rewards > 0 ? ` · ${rewards} reward${rewards > 1 ? 's' : ''} reserved` : '';
+    return { title: 'Your GoOn Points today', message: `You earned ${points} GoOn Points today${rewardPart}.` };
+  }
+  if (kind === 'claim_created') {
+    return french
+      ? { title: 'Demande de vérification envoyée', message: 'Nous vérifions les points de ton opération. Tu recevras une mise à jour.' }
+      : { title: 'Verification request sent', message: 'We are checking the points for this transaction. You will receive an update.' };
+  }
+  if (kind === 'claim_update') {
+    const status = String(context.status || '').toLowerCase();
+    const title = status === 'resolved'
+      ? (french ? 'Vérification terminée' : 'Verification complete')
+      : status === 'rejected'
+        ? (french ? 'Demande refusée' : 'Request declined')
+        : (french ? 'Vérification mise à jour' : 'Verification updated');
+    const rawNote = String(context.note || '').trim();
+    let message = rawNote;
+    if (rawNote && !french) {
+      const autoPoints = rawNote.match(/^Points ajoutés automatiquement \((\d+)\)\.$/);
+      const points = rawNote.match(/^Points ajoutés \((\d+)\)\.$/);
+      const known = {
+        'Vérification terminée.': 'Verification complete.',
+        'Demande refusée.': 'Request declined.',
+        'Points ajoutés automatiquement.': 'Points added automatically.',
+        'Demande reçue. Vérification en cours.': 'Request received. Verification in progress.',
+        'Vérification automatique lancée.': 'Automatic verification started.',
+      };
+      if (autoPoints) message = `Points added automatically (${autoPoints[1]}).`;
+      else if (points) message = `Points added (${points[1]}).`;
+      else if (known[rawNote]) message = known[rawNote];
+    }
+    if (!message) {
+      message = french ? 'Ta demande de vérification a changé de statut.' : 'Your verification request changed status.';
+    }
+    return { title, message };
+  }
+  return null;
+}
+
+function buildGamificationNotificationCopy(language, type, context = {}) {
+  const french = normalizeLanguage(language) === 'fr';
+  const fallbackName = context.name || '';
+  const name = gamificationDisplayName(language, type, context.key, fallbackName);
+
+  if (type === 'badge') {
+    const entry = french ? null : GAMIFICATION_EN_NAMES.badge[context.key];
+    const description = french
+      ? (context.description || 'Badge débloqué.')
+      : (entry?.description || context.description || 'Badge unlocked.');
+    return {
+      title: french ? `Nouveau badge : ${fallbackName}` : `New badge: ${name}`,
+      message: `${context.icon || '🏅'} ${description}`,
+    };
+  }
+  if (type === 'level') {
+    return {
+      title: french ? `Nouveau niveau : ${fallbackName}` : `New level: ${name}`,
+      message: french
+        ? 'Tu progresses dans GoOn. Découvre tes nouveaux avantages.'
+        : 'You are progressing on GoOn. Discover your new benefits.',
+    };
+  }
+  if (type === 'streak') {
+    return {
+      title: `${french ? fallbackName : name} 🔥`,
+      message: french
+        ? `Tu restes actif. Un bonus de ${Number(context.points || 0)} points a été ajouté.`
+        : `You stay active. A ${Number(context.points || 0)}-point bonus was added.`,
+    };
+  }
+  if (type === 'mission') {
+    return {
+      title: french ? `Mission terminée : ${fallbackName}` : `Mission completed: ${name}`,
+      message: french
+        ? `${Number(context.points || 0)} GoOn Points ajoutés à ton solde.`
+        : `${Number(context.points || 0)} GoOn Points were added to your balance.`,
+    };
+  }
+  if (type === 'challenge') {
+    return {
+      title: french ? `Défi terminé : ${fallbackName}` : `Challenge completed: ${name}`,
+      message: french
+        ? `${Number(context.points || 0)} GoOn Points ajoutés à ton solde.`
+        : `${Number(context.points || 0)} GoOn Points were added to your balance.`,
+    };
+  }
+  return null;
+}
+
 module.exports = {
   buildAppointmentCreatedTitle,
   buildAppointmentReminderCopy,
   buildAppointmentStatusUpdateCopy,
   buildDigestCopy,
+  buildGamificationNotificationCopy,
+  buildRewardNotificationCopy,
   getUserNotificationLanguage,
   normalizeLanguage,
 };

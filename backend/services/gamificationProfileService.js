@@ -9,6 +9,7 @@ const { DEFAULT_LEVELS, DEFAULT_BADGES, DEFAULT_BONUSES } = require('./gamificat
 const { gamificationStatsService } = require('./gamificationStatsService');
 const { gamificationRewardService } = require('./gamificationRewardService');
 const { notifyGamificationEvent } = require('./gamificationNotificationService');
+const { buildGamificationNotificationCopy } = require('../utils/notificationLocalization');
 
 const CACHE_MS = 5 * 60 * 1000;
 const MILESTONES = [7, 30, 100];
@@ -270,6 +271,12 @@ function createGamificationProfileService({
         userId, type: 'badge', key: definition.key,
         title: `Nouveau badge : ${definition.name}`,
         message: `${definition.icon || '🏅'} ${definition.description || 'Badge débloqué.'}`,
+        copy: (language) => buildGamificationNotificationCopy(language, 'badge', {
+          key: definition.key,
+          name: definition.name,
+          description: definition.description,
+          icon: definition.icon,
+        }),
       }).catch(() => null);
     }
     if (resolved.level.key !== previousLevel) {
@@ -277,13 +284,22 @@ function createGamificationProfileService({
         userId, type: 'level', key: resolved.level.key,
         title: `Nouveau niveau : ${resolved.level.name}`,
         message: `Tu progresses dans GoOn. Découvre tes nouveaux avantages.`,
+        copy: (language) => buildGamificationNotificationCopy(language, 'level', {
+          key: resolved.level.key,
+          name: resolved.level.name,
+        }),
       }).catch(() => null);
     }
     for (const entry of newMilestones) {
       await notify({
-        userId, type: 'streak', key: `streak-${entry.milestone}`,
+        userId, type: 'streak', key: `streak_${entry.milestone}`,
         title: `${entry.name} 🔥`,
         message: `Tu restes actif. Un bonus de ${entry.points} points a été ajouté.`,
+        copy: (language) => buildGamificationNotificationCopy(language, 'streak', {
+          key: `streak_${entry.milestone}`,
+          name: entry.name,
+          points: entry.points,
+        }),
       }).catch(() => null);
     }
     return { doc, levelList, badgeList, bonusList, extras };

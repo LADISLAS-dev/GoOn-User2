@@ -36,7 +36,7 @@ function buildCorsOptions() {
       return callback(new Error('Origin not allowed by CORS.'));
     },
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'X-Request-Id', 'X-Correlation-Id', 'X-Admin-Assistance-Session', 'X-API-Key', 'X-GoOn-Signature', 'X-GoOn-Event'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'X-Request-Id', 'X-Correlation-Id', 'X-Admin-Assistance-Session', 'X-API-Key', 'X-GoOn-Signature', 'X-GoOn-Event', 'X-App-Language'],
     exposedHeaders: ['X-Request-Id'],
     maxAge: 600,
   };

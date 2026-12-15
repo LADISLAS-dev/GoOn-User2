@@ -6,6 +6,7 @@ const Company = require('../models/company');
 const { gamificationStatsService } = require('./gamificationStatsService');
 const { gamificationRewardService } = require('./gamificationRewardService');
 const { notifyGamificationEvent } = require('./gamificationNotificationService');
+const { buildGamificationNotificationCopy } = require('../utils/notificationLocalization');
 const { gamificationProfileService } = require('./gamificationProfileService');
 
 const MAX_HISTORY = 100;
@@ -233,6 +234,11 @@ function createGamificationChallengeService({
       key: item.key,
       title: `Défi terminé : ${item.name}`,
       message: `${item.rewardPoints} GoOn Points ajoutés à ton solde.`,
+      copy: (language) => buildGamificationNotificationCopy(language, 'challenge', {
+        key: item.key,
+        name: item.name,
+        points: item.rewardPoints,
+      }),
     }).catch(() => null);
     if (typeof profileService.invalidate === 'function') await profileService.invalidate(userId).catch(() => null);
     return { challenge: { ...item, claimed: true, claimable: false }, granted: Number(granted?.granted || 0) };
