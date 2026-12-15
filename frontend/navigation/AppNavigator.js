@@ -123,7 +123,7 @@ function ProAccessPending() {
 }
 
 const linking = {
-  prefixes: ['goon://'],
+  prefixes: ['goon://', 'com.ladislasbibang.goon://'],
   config: {
     screens: {
       MainTabs: {

@@ -25,7 +25,7 @@ import * as Location from "expo-location";
 import { confirmCompanyAddress, prepareCompanyAddressForSave } from '../utils/companyAddress';
 import { Share } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import api, { getCompanyById, getProducts, getServiceViewCounts } from "../services/api";
+import api, { getCompanyById, getCompanyPublicLink, getCompanyQrImageUrl, getProducts, getServiceViewCounts } from "../services/api";
 import { useFocusEffect } from '@react-navigation/native';
 import { useUser } from "../context/UserContext";
 import { useLanguage } from "../context/LanguageContext";
@@ -40,6 +40,7 @@ import { getVehicleRentalDisplayName } from '../utils/vehicleRentalPresentation'
 import BusinessHoursEditor from '../components/BusinessHoursEditor';
 import BusinessServiceAreaEditor from '../components/BusinessServiceAreaEditor';
 import AuthPromptModal from '../components/AuthPromptModal';
+import QrShareModal from '../components/QrShareModal';
 import { auth } from '../services/firebase';
 import { API_URL, APP_DOWNLOAD_URLS } from '../env';
 import { GOON_DESIGN_TOKENS } from '../constants/designTokens';
@@ -1064,6 +1065,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
     });
   }, [company?.profileValidatedAt, companyId, setupState.isReadyToValidate, applyUpdate]);
 
+  const [qrModalVisible, setQrModalVisible] = useState(false);
+
   const onShare = async () => {
     try {
       const downloadLines = [APP_DOWNLOAD_URLS.universal, APP_DOWNLOAD_URLS.ios, APP_DOWNLOAD_URLS.android].filter(Boolean);
@@ -1961,11 +1964,35 @@ export default function CompanyDetailScreen({ route, navigation }) {
               </View>
             )}
           </View>
-          <TouchableOpacity style={styles.iconBtn} onPress={onShare}>
-            <Text style={styles.iconText}>⤴</Text>
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={() => setQrModalVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel={activeLanguage === 'fr' ? 'QR code de la boutique' : 'Shop QR code'}
+            >
+              <Text style={[styles.iconText, { fontSize: 13, fontWeight: '900', letterSpacing: 0.3 }]}>QR</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.iconBtn} onPress={onShare}>
+              <Text style={styles.iconText}>⤴</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </SafeAreaView>
+      <QrShareModal
+        visible={qrModalVisible}
+        title={activeLanguage === 'fr' ? 'QR code de la boutique' : 'Shop QR code'}
+        subtitle={company?.name || ''}
+        hint={activeLanguage === 'fr' ? 'Scannez ce code pour ouvrir la boutique dans GoOn.' : 'Scan this code to open the shop in GoOn.'}
+        qrImageUrl={companyId ? getCompanyQrImageUrl(company?._id || companyId) : ''}
+        shareUrl={companyId ? getCompanyPublicLink(company?._id || companyId) : ''}
+        shareMessage={companyId
+          ? (activeLanguage === 'fr'
+            ? `Découvre ${company?.name || 'ma boutique'} sur GoOn : ${getCompanyPublicLink(company?._id || companyId)}`
+            : `Discover ${company?.name || 'my shop'} on GoOn: ${getCompanyPublicLink(company?._id || companyId)}`)
+          : ''}
+        onClose={() => setQrModalVisible(false)}
+      />
 
       {/* Spinner upload global */}
       {uploading && (
@@ -3446,7 +3473,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
   },
-  headerCenter: { flex: 1, alignItems: "center" },
+  headerCenter: { flex: 1, alignItems: "center", paddingHorizontal: 8 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 10 },
   headerTitle: {
     color: "#fff",
     fontSize: 18,

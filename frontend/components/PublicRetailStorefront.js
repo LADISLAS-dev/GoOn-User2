@@ -206,7 +206,7 @@ export default function PublicRetailStorefront({ companyId, companyName = '', co
         noZone: 'Cette adresse est en dehors des zones de livraison.', deliveryFee: 'Frais de livraison',
         payment: 'Paiement en ligne', chargedInUsd: 'Le paiement en ligne est débité en USD.', name: 'Nom complet', email: 'E-mail', phone: 'Téléphone',
         signIn: 'Connecte-toi pour commander et suivre la livraison.', noPayments: 'Le paiement en ligne n’est pas encore activé par ce vendeur.',
-        placeOrder: 'Payer et commander', placing: 'Ouverture du paiement…', loadError: 'Impossible de charger la boutique.',
+        payNow: 'Payer maintenant', placeOrder: 'Payer et commander', placing: 'Ouverture du paiement…', loadError: 'Impossible de charger la boutique.',
         checkoutError: 'Impossible de créer la commande.', emptyCart: 'Ajoute un produit pour continuer.', coupon: 'Code promo', applyCoupon: 'Appliquer', discount: 'Remise', couponApplied: 'Code appliqué', couponError: 'Code promotionnel invalide.',
       }
     : {
@@ -220,7 +220,7 @@ export default function PublicRetailStorefront({ companyId, companyName = '', co
         noZone: 'This address is outside the delivery zones.', deliveryFee: 'Delivery fee',
         payment: 'Online payment', chargedInUsd: 'Online payments are charged in USD.', name: 'Full name', email: 'Email', phone: 'Phone',
         signIn: 'Sign in to order and track delivery.', noPayments: 'Online payment is not enabled by this seller yet.',
-        placeOrder: 'Pay and place order', placing: 'Opening payment…', loadError: 'Unable to load the shop.',
+        payNow: 'Pay now', placeOrder: 'Pay and place order', placing: 'Opening payment…', loadError: 'Unable to load the shop.',
         checkoutError: 'Unable to create the order.', emptyCart: 'Add a product to continue.', coupon: 'Promo code', applyCoupon: 'Apply', discount: 'Discount', couponApplied: 'Code applied', couponError: 'Invalid promotion code.',
       };
 
@@ -377,6 +377,17 @@ export default function PublicRetailStorefront({ companyId, companyName = '', co
     const variant = { size: selectedSize, color: selectedColor };
     if ((product.sizes?.length && !variant.size) || (product.colors?.length && !variant.color)) return;
     if (addProduct(product, variant)) setSelectedProduct(null);
+  };
+
+  const buyProductNow = (product) => {
+    if (!product) return;
+    const variant = { size: selectedSize, color: selectedColor };
+    if ((product.sizes?.length && !variant.size) || (product.colors?.length && !variant.color)) return;
+    if (!addProduct(product, variant)) return;
+    setSelectedProduct(null);
+    setAppliedCoupon(null);
+    setCheckoutError('');
+    setCheckoutVisible(true);
   };
 
   const adjustQuantity = (lineKey, delta) => {
@@ -734,12 +745,22 @@ export default function PublicRetailStorefront({ companyId, companyName = '', co
             </ScrollView>
             <View style={[styles.detailFooter, { backgroundColor: theme.surface, borderColor: theme.border }]}>
               <TouchableOpacity
-                style={[styles.detailAddButton, getProductCartQuantity(selectedProduct._id) >= Number(selectedProduct.stockOnHand) && styles.disabledButton]}
+                style={[styles.detailSecondaryButton, getProductCartQuantity(selectedProduct._id) >= Number(selectedProduct.stockOnHand) && styles.disabledButton]}
                 disabled={getProductCartQuantity(selectedProduct._id) >= Number(selectedProduct.stockOnHand)}
                 onPress={() => addProductFromDetails(selectedProduct)}
                 accessibilityRole="button"
+                accessibilityLabel={copy.add}
               >
-                <Text style={styles.detailAddButtonText}>{getProductCartQuantity(selectedProduct._id) < Number(selectedProduct.stockOnHand) ? copy.add : copy.unavailable}</Text>
+                <Text style={styles.detailSecondaryButtonText}>{getProductCartQuantity(selectedProduct._id) < Number(selectedProduct.stockOnHand) ? copy.add : copy.unavailable}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.detailPayButton, (getProductCartQuantity(selectedProduct._id) >= Number(selectedProduct.stockOnHand) || Number(selectedProduct.priceMinor) <= 0) && styles.disabledButton]}
+                disabled={getProductCartQuantity(selectedProduct._id) >= Number(selectedProduct.stockOnHand) || Number(selectedProduct.priceMinor) <= 0}
+                onPress={() => buyProductNow(selectedProduct)}
+                accessibilityRole="button"
+                accessibilityLabel={copy.payNow}
+              >
+                <Text style={styles.detailAddButtonText}>{getProductCartQuantity(selectedProduct._id) < Number(selectedProduct.stockOnHand) && Number(selectedProduct.priceMinor) > 0 ? copy.payNow : copy.unavailable}</Text>
               </TouchableOpacity>
             </View>
             </>
@@ -979,8 +1000,10 @@ const createStyles = (theme) => StyleSheet.create({
   detailDescription: { color: theme.muted, fontSize: 13, lineHeight: 19, marginHorizontal: 18, marginTop: 16 },
   detailTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginHorizontal: 18, marginTop: 14 },
   detailTag: { overflow: 'hidden', paddingHorizontal: 9, paddingVertical: 6, borderRadius: 14, color: theme.text, backgroundColor: theme.surfaceRaised, fontSize: 11, fontWeight: '700' },
-  detailFooter: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 8, borderTopWidth: 1 },
-  detailAddButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: theme.pink },
+  detailFooter: { flexDirection: 'row', gap: 10, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 8, borderTopWidth: 1 },
+  detailSecondaryButton: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surfaceRaised, paddingHorizontal: 10 },
+  detailSecondaryButtonText: { color: theme.text, fontSize: 13, fontWeight: '800' },
+  detailPayButton: { minHeight: 48, flex: 1.35, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: theme.pink, paddingHorizontal: 10 },
   detailAddButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   modalHeader: { minHeight: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, borderBottomWidth: 1, borderColor: theme.border, backgroundColor: theme.surface },
   modalClose: { width: 34, color: theme.pinkSoft, fontSize: 30 },

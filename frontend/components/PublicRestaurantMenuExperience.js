@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,7 +14,8 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { navigateToMyOrders } from '../navigation/navigationRef';
-import { createPublicRestaurantOrder, getMyDishLikes, getMyLoyaltyPoints, getMyPaymentMethods, recordProductView, toggleDishLike, validatePromotionCoupon } from '../services/api';
+import { createPublicRestaurantOrder, getMyDishLikes, getMyLoyaltyPoints, getMyPaymentMethods, getProductPublicLink, getProductQrImageUrl, recordProductView, toggleDishLike, validatePromotionCoupon } from '../services/api';
+import QrShareModal from './QrShareModal';
 import { useLanguage } from '../context/LanguageContext';
 import { useUser } from '../context/UserContext';
 
@@ -75,7 +76,7 @@ function MenuButton({ label, onPress, disabled = false, secondary = false, compa
   );
 }
 
-export default function PublicRestaurantMenuExperience({ companyId, items = [], paymentOptions = {}, isLoading = false, error = '', locationLabel = '', onOpenLocation, featuredFallbackImage = '', starterMenuSuggestions = [], showStarterMenuSuggestions = false, initialCouponCode = '', activityFeed = null }) {
+export default function PublicRestaurantMenuExperience({ companyId, items = [], paymentOptions = {}, isLoading = false, error = '', locationLabel = '', onOpenLocation, featuredFallbackImage = '', starterMenuSuggestions = [], showStarterMenuSuggestions = false, initialCouponCode = '', initialProductId = '', initialProductRequestId = '', activityFeed = null }) {
   const { colors: COLORS } = useTheme();
   const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   const { activeLanguage } = useLanguage();
@@ -91,6 +92,8 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [selectedItem, setSelectedItem] = useState(null);
+  const [qrItem, setQrItem] = useState(null);
+  const initialProductOpenedRef = useRef('');
   const [cart, setCart] = useState([]);
   const [cartVisible, setCartVisible] = useState(false);
   const [checkoutStep, setCheckoutStep] = useState(false);
@@ -162,6 +165,9 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         subtotal: 'Sous-total', total: 'Total estimé', couponCode: 'Code promo', applyCoupon: 'Appliquer', couponApplied: 'Code appliqué', couponError: 'Code promotionnel invalide.', couponDiscount: 'Remise', loyaltyTitle: 'Points fidélité', loyaltyHint: '100 points = 1 unité · crédités après paiement complet.', usePoints: 'Points à utiliser', pointsAvailable: 'disponibles', pointsError: 'Solde de points insuffisant.', noResults: 'Aucun plat dans cette section.',
         emptyMenu: 'La carte sera bientôt disponible.', loadError: 'La carte est momentanément indisponible.',
         currencyMismatch: 'Conversion de devise indisponible pour le moment. Réessaie dans un instant.',
+        qrCode: 'QR code', qrTitle: 'QR code produit',
+        qrHint: 'Scannez ce code pour ouvrir la fiche plat et payer en ligne.',
+        qrShareMessage: 'Voir et payer ce plat sur GoOn',
       }
     : {
         title: 'Menu', search: 'Search dishes', all: 'All',
@@ -191,7 +197,22 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         subtotal: 'Subtotal', total: 'Estimated total', couponCode: 'Promo code', applyCoupon: 'Apply', couponApplied: 'Code applied', couponError: 'Invalid promotion code.', couponDiscount: 'Discount', loyaltyTitle: 'Loyalty points', loyaltyHint: '100 points = 1 currency unit · credited after full payment.', usePoints: 'Points to use', pointsAvailable: 'available', pointsError: 'Not enough loyalty points.', noResults: 'No dishes in this section.',
         emptyMenu: 'The menu will be available soon.', loadError: 'The menu is temporarily unavailable.',
         currencyMismatch: 'Currency conversion is unavailable right now. Try again in a moment.',
+        qrCode: 'QR code', qrTitle: 'Product QR code',
+        qrHint: 'Scan this code to open the dish details and pay online.',
+        qrShareMessage: 'View and pay for this dish on GoOn',
       };
+
+  useEffect(() => {
+    const targetId = String(initialProductId || '').trim();
+    if (!targetId || !items.length) return;
+    const key = `${targetId}:${String(initialProductRequestId || '')}`;
+    if (initialProductOpenedRef.current === key) return;
+    const match = items.find((item) => String(item._id) === targetId && item.isAvailable !== false);
+    if (!match) return;
+    initialProductOpenedRef.current = key;
+    if (!isGuest) recordProductView(match._id).catch(() => null);
+    setSelectedItem(match);
+  }, [initialProductId, initialProductRequestId, items, isGuest]);
 
   useEffect(() => {
     let active = true;
@@ -525,15 +546,25 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         </View>
         <View style={styles.dishFooter}>
           {renderPrice(item, styles.dishPrice)}
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={copy.add}
-            onPress={() => addToCart(item)}
-            disabled={item.isAvailable === false}
-            style={[styles.addDishButton, item.isAvailable === false && styles.buttonDisabled]}
-          >
-            <Text style={styles.addDishText}>＋</Text>
-          </TouchableOpacity>
+          <View style={styles.dishActions}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`${copy.qrTitle}: ${item.name}`}
+              onPress={() => setQrItem(item)}
+              style={styles.dishQrButton}
+            >
+              <Text style={styles.dishQrText}>QR</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={copy.add}
+              onPress={() => addToCart(item)}
+              disabled={item.isAvailable === false}
+              style={[styles.addDishButton, item.isAvailable === false && styles.buttonDisabled]}
+            >
+              <Text style={styles.addDishText}>＋</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
     </TouchableOpacity>
@@ -817,6 +848,16 @@ export default function PublicRestaurantMenuExperience({ companyId, items = [], 
         isSubmitting={isSubmitting}
         onSubmit={submitOrder}
       />
+      <QrShareModal
+        visible={!!qrItem}
+        title={copy.qrTitle}
+        subtitle={qrItem?.name || ''}
+        hint={copy.qrHint}
+        qrImageUrl={qrItem ? getProductQrImageUrl(qrItem._id) : ''}
+        shareUrl={qrItem ? getProductPublicLink(qrItem._id) : ''}
+        shareMessage={qrItem ? `${copy.qrShareMessage} : ${qrItem.name} — ${getProductPublicLink(qrItem._id)}` : ''}
+        onClose={() => setQrItem(null)}
+      />
 
       <Modal visible={!!confirmation} transparent animationType="fade" onRequestClose={() => setConfirmation('')}>
         <View style={styles.modalBackdrop}>
@@ -919,6 +960,9 @@ const createStyles = (COLORS) => StyleSheet.create({
   offerCopy: { padding: 14, gap: 28 },
   offerTitle: { color: '#FFFFFF', fontSize: 26, lineHeight: 32, fontWeight: '800', maxWidth: '85%', padding: 18, textShadowColor: 'rgba(0,0,0,0.6)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 6 },
   offerDiscount: { position: 'absolute', top: 14, right: 14, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 10, backgroundColor: COLORS.pink },
+  dishActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dishQrButton: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: COLORS.pink, backgroundColor: COLORS.surface },
+  dishQrText: { color: COLORS.pink, fontSize: 10, fontWeight: '800' },
   addDishButton: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.pink },
   addDishText: { color: '#FFFFFF', fontSize: 18, lineHeight: 21, fontWeight: '700' },
   stateText: { color: COLORS.muted, textAlign: 'center', fontSize: 12, lineHeight: 18, paddingVertical: 17 },

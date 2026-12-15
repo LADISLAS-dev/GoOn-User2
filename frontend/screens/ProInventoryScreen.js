@@ -23,10 +23,13 @@ import {
   createInventoryMovement,
   createProduct,
   getInventoryMovements,
+  getProductPublicLink,
+  getProductQrImageUrl,
   getProducts,
   uploadProductImage,
   updateProduct,
 } from '../services/api';
+import QrShareModal from '../components/QrShareModal';
 import { dishBadges, unitPrice } from '../utils/dishPricing';
 import { convertMinor, currencyScale as rateScale, loadRates } from '../utils/currency';
 import CurrencyPickerModal from '../components/CurrencyPickerModal';
@@ -129,6 +132,7 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
   const [stockReason, setStockReason] = useState('restock');
   const [stockNote, setStockNote] = useState('');
   const [historyProduct, setHistoryProduct] = useState(null);
+  const [qrProduct, setQrProduct] = useState(null);
   const [movements, setMovements] = useState([]);
   const [isLoadingMovements, setIsLoadingMovements] = useState(false);
   const [availabilitySavingId, setAvailabilitySavingId] = useState('');
@@ -153,6 +157,9 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
         movementError: 'Impossible d’enregistrer le mouvement.', archiveConfirm: 'Archiver ce produit ?',
         archived: 'Produit archivé.', saved: 'Produit enregistré.', movementSaved: 'Stock mis à jour.',
         historyEmpty: 'Aucun mouvement enregistré.',
+        qrCode: 'QR code', qrTitle: 'QR code produit',
+        qrHint: 'Scannez ce code pour ouvrir la fiche produit et payer en ligne.',
+        qrShareMessage: 'Voir et payer ce produit sur GoOn',
       }
     : {
         title: 'Products & stock', subtitle: 'Product catalog and stock movements for this business.',
@@ -173,6 +180,9 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
         movementError: 'Unable to save stock movement.', archiveConfirm: 'Archive this product?',
         archived: 'Product archived.', saved: 'Product saved.', movementSaved: 'Stock updated.',
         historyEmpty: 'No stock movements recorded.',
+        qrCode: 'QR code', qrTitle: 'Product QR code',
+        qrHint: 'Scan this code to open the product page and pay online.',
+        qrShareMessage: 'View and pay for this product on GoOn',
       };
 
   const copy = restaurantMode
@@ -505,6 +515,11 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
             </View>
           ) : null}
           <View style={styles.productActions}>
+            {(retailMode || restaurantMode) && isAvailable && item.status !== 'archived' && Number(item.priceMinor) > 0 && (restaurantMode || Number(item.stockOnHand) > 0) && (
+              <TouchableOpacity style={[styles.secondaryButton, restaurantMode && restaurantStyles.secondaryButton]} onPress={() => setQrProduct(item)} accessibilityRole="button" accessibilityLabel={`${copy.qrCode}: ${item.name}`}>
+                <Text style={[styles.secondaryButtonText, restaurantMode && restaurantStyles.secondaryButtonText]}>{copy.qrCode}</Text>
+              </TouchableOpacity>
+            )}
             {capabilities.canManageStock && (
               <TouchableOpacity style={[styles.secondaryButton, restaurantMode && restaurantStyles.secondaryButton]} onPress={() => { setStockProduct(item); setStockDelta(''); setStockReason('restock'); }}>
                 <Text style={[styles.secondaryButtonText, restaurantMode && restaurantStyles.secondaryButtonText]}>{copy.adjust}</Text>
@@ -759,6 +774,16 @@ export default function ProInventoryScreen({ companyId, restaurantMode = false, 
           </View>
         </View>
       </Modal>
+      <QrShareModal
+        visible={!!qrProduct}
+        title={copy.qrTitle}
+        subtitle={qrProduct?.name || ''}
+        hint={copy.qrHint}
+        qrImageUrl={qrProduct ? getProductQrImageUrl(qrProduct._id) : ''}
+        shareUrl={qrProduct ? getProductPublicLink(qrProduct._id) : ''}
+        shareMessage={qrProduct ? `${copy.qrShareMessage} : ${qrProduct.name} — ${getProductPublicLink(qrProduct._id)}` : ''}
+        onClose={() => setQrProduct(null)}
+      />
     </SafeAreaView>
   );
 }

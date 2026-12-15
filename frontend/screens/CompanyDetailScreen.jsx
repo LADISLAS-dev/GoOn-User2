@@ -1771,6 +1771,8 @@ export default function CompanyDetailScreen({ route, navigation }) {
             paymentOptions={publicPaymentOptions}
             isLoading={menuLoading}
             error={menuError}
+            initialProductId={String(route?.params?.targetType || '').toUpperCase() === 'PRODUCT' ? route?.params?.targetId : ''}
+            initialProductRequestId={route?.params?.notificationId || ''}
           />
         )}
 

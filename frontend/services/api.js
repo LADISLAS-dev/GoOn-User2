@@ -916,6 +916,11 @@ export const getPublicRetailProducts = async (companyId, params = {}) => {
   return res.data;
 };
 
+export const getProductQrImageUrl = (productId) => `${API}/qr/products/${encodeURIComponent(productId)}/qr`;
+export const getProductPublicLink = (productId) => `${API}/qr/p/${encodeURIComponent(productId)}`;
+export const getCompanyQrImageUrl = (companyId) => `${API}/qr/companies/${encodeURIComponent(companyId)}/qr`;
+export const getCompanyPublicLink = (companyId) => `${API}/qr/b/${encodeURIComponent(companyId)}`;
+
 export const recordProductView = async (productId) => {
   const res = await api.post(`/products/${encodeURIComponent(productId)}/view`);
   return res.data;

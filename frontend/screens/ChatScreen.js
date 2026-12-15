@@ -14,12 +14,14 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Check, ChevronLeft, Image as ImageIcon, Lock, MessageCircle, Paperclip, Phone, Send, Users, Video } from 'lucide-react-native';
+import { Check, ChevronLeft, Image as ImageIcon, Lock, MessageCircle, Paperclip, Pencil, Phone, Send, Users, Video, X } from 'lucide-react-native';
 import * as DocumentPicker from "expo-document-picker";
+import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useUser } from "../context/UserContext";
 import AuthPromptModal from "../components/AuthPromptModal";
+import MessageActionSheet from "../components/MessageActionSheet";
 import TypingIndicator from "../components/TypingIndicator";
 import ScreenStatusBar from "../components/ScreenStatusBar";
 import {
@@ -157,9 +159,20 @@ export default function ChatScreen(props) {
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [startingCallType, setStartingCallType] = useState(null);
   const startingCall = Boolean(startingCallType);
-  const [activeOwnMessageId, setActiveOwnMessageId] = useState(null);
+  const [activeMessageId, setActiveMessageId] = useState(null);
   const [editingMessageId, setEditingMessageId] = useState(null);
   const flatListRef = useRef(null);
+  const inputRef = useRef(null);
+  const longPressedMessageRef = useRef(null);
+  const activeMessage = useMemo(
+    () => messages.find((m) => m._id === activeMessageId) || null,
+    [messages, activeMessageId]
+  );
+  const activeMessageIsOwn = entityId(activeMessage?.senderId) === entityId(user?._id);
+  const editingMessage = useMemo(
+    () => messages.find((m) => m._id === editingMessageId) || null,
+    [messages, editingMessageId]
+  );
   const typingTimeoutRef = useRef(null);
   const typingSentRef = useRef(false);
   const hasLoadedMessagesRef = useRef(false);
@@ -435,7 +448,7 @@ export default function ChatScreen(props) {
       stopTyping();
       setPeerTyping(false);
       setAttachMenuOpen(false);
-      setActiveOwnMessageId(null);
+      setActiveMessageId(null);
       setEditingMessageId(null);
     }
   }, [selectedUser?._id, stopTyping]);
@@ -443,41 +456,29 @@ export default function ChatScreen(props) {
     if (!message?._id || !message?.text) return;
     setEditingMessageId(message._id);
     setText(message.text);
-    setActiveOwnMessageId(null);
+    setActiveMessageId(null);
     setAttachMenuOpen(false);
+    setTimeout(() => inputRef.current?.focus(), 120);
   };
   const cancelEditMessage = () => {
     setEditingMessageId(null);
     setText("");
   };
-  const confirmDeleteMessage = (messageId) => {
-    if (!messageId || sending) return;
-    Alert.alert(
-      t('deleteMessageTitle'),
-      t('deleteMessageBody'),
-      [
-        { text: t('cancel'), style: "cancel" },
-        {
-          text: t('delete'),
-          style: "destructive",
-          onPress: async () => {
-            try {
-              setSending(true);
-              await deleteMessageApi(messageId);
-              setMessages((prev) => prev.filter((m) => m._id !== messageId));
-              if (editingMessageId === messageId) {
-                cancelEditMessage();
-              }
-            } catch (err) {
-              console.warn("Delete failed:", err);
-            } finally {
-              setActiveOwnMessageId(null);
-              setSending(false);
-            }
-          },
-        },
-      ]
-    );
+  const deleteMessage = async (message) => {
+    if (!message?._id || sending) return;
+    setSending(true);
+    try {
+      await deleteMessageApi(message._id);
+      setMessages((prev) => prev.filter((m) => m._id !== message._id));
+      if (editingMessageId === message._id) {
+        cancelEditMessage();
+      }
+    } catch (err) {
+      console.warn("Delete failed:", err);
+      throw err;
+    } finally {
+      setSending(false);
+    }
   };
   const sendMessage = async () => {
     const content = text.trim();
@@ -852,7 +853,7 @@ export default function ChatScreen(props) {
               return `msg-fallback-${index}-${String(item?.createdAt || 'no-date')}`;
             }}
             contentContainerStyle={styles.list}
-            onScrollBeginDrag={() => setActiveOwnMessageId(null)}
+            onScrollBeginDrag={() => setActiveMessageId(null)}
             renderItem={({ item }) => {
               const isMe = entityId(item.senderId) === entityId(user?._id);
               const isAudioCall = item.callType === 'audio';
@@ -877,10 +878,16 @@ export default function ChatScreen(props) {
                         activeOpacity={0.92}
                         delayLongPress={180}
                         onLongPress={() => {
-                          if (isMe) setActiveOwnMessageId(item._id);
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                          longPressedMessageRef.current = item._id;
+                          setActiveMessageId(item._id);
                         }}
                         onPress={() => {
-                          setActiveOwnMessageId(null);
+                          if (longPressedMessageRef.current === item._id) {
+                            longPressedMessageRef.current = null;
+                            return;
+                          }
+                          setActiveMessageId(null);
                           joinVideoCall(item.callUrl, isAudioCall ? 'audio' : 'video');
                         }}
                         style={styles.callCard}
@@ -924,9 +931,11 @@ export default function ChatScreen(props) {
                       activeOpacity={0.9}
                       delayLongPress={180}
                       onLongPress={() => {
-                        if (isMe) setActiveOwnMessageId(item._id);
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                        setActiveMessageId(item._id);
                       }}
-                      onPress={() => setActiveOwnMessageId(null)}
+                      onPress={() => setActiveMessageId(null)}
+                      accessibilityHint={t('messageActionsHint')}
                       style={[styles.bubble, isMe ? styles.bubbleMe : styles.bubbleThem]}
                     >
                       {!!item.text && (
@@ -967,26 +976,6 @@ export default function ChatScreen(props) {
                       )}
                     </TouchableOpacity>
                     )}
-                    {isMe && activeOwnMessageId === item._id ? (
-                      <View style={[styles.messageActions, styles.messageActionsMe]}>
-                        {!!item.text && (
-                          <TouchableOpacity
-                            style={styles.messageActionBtn}
-                            onPress={() => startEditMessage(item)}
-                            activeOpacity={0.8}
-                          >
-                            <Text style={styles.messageActionText}>{t('edit')}</Text>
-                          </TouchableOpacity>
-                        )}
-                        <TouchableOpacity
-                          style={[styles.messageActionBtn, styles.messageActionBtnDanger]}
-                          onPress={() => confirmDeleteMessage(item._id)}
-                          activeOpacity={0.8}
-                        >
-                          <Text style={styles.messageActionTextDanger}>{t('delete')}</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ) : null}
                   </View>
                 </View>
               );
@@ -1004,9 +993,24 @@ export default function ChatScreen(props) {
           <View style={styles.inputWrap}>
             {editingMessageId ? (
               <View style={styles.editBanner}>
-                <Text style={styles.editBannerText}>{t('editMode')}</Text>
-                <TouchableOpacity onPress={cancelEditMessage} activeOpacity={0.8}>
-                  <Text style={styles.editBannerCancel}>{t('cancel')}</Text>
+                <View style={styles.editBannerAccent} />
+                <View style={styles.editBannerIcon}>
+                  <Pencil size={15} color={PURPLE} strokeWidth={2.3} />
+                </View>
+                <View style={styles.editBannerCopy}>
+                  <Text style={styles.editBannerTitle}>{t('editingMessage')}</Text>
+                  <Text style={styles.editBannerPreview} numberOfLines={1}>
+                    {editingMessage?.text || t('editMessagePlaceholder')}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.editBannerClose}
+                  onPress={cancelEditMessage}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('cancel')}
+                >
+                  <X size={16} color="#6E667C" strokeWidth={2.3} />
                 </TouchableOpacity>
               </View>
             ) : null}
@@ -1035,14 +1039,16 @@ export default function ChatScreen(props) {
                 <Paperclip size={20} color={PURPLE} />
               </TouchableOpacity>
               <TextInput
+                ref={inputRef}
                 value={text}
                 onChangeText={(value) => {
                   setText(value);
                   signalTyping(value);
                 }}
-                placeholder={editingMessageId ? t('edit') : t('writeMessage')}
+                placeholder={editingMessageId ? t('editMessagePlaceholder') : t('writeMessage')}
                 placeholderTextColor="#aaa"
-                style={styles.input}
+                style={[styles.input, !!editingMessageId && styles.inputEditing]}
+                selectionColor={PURPLE}
                 multiline
               />
               <TouchableOpacity
@@ -1062,6 +1068,18 @@ export default function ChatScreen(props) {
         ) : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
+      <MessageActionSheet
+        visible={!!activeMessage}
+        message={activeMessage}
+        isOwn={activeMessageIsOwn}
+        busy={sending}
+        accentColor={PURPLE}
+        t={t}
+        onClose={() => setActiveMessageId(null)}
+        onEdit={startEditMessage}
+        onDelete={deleteMessage}
+        onOpenAttachment={openAttachment}
+      />
       <AuthPromptModal
         visible={showAuthPrompt}
         onClose={() => {
@@ -1383,55 +1401,66 @@ const styles = StyleSheet.create({
   editedHintMe: {
     color: "rgba(255,255,255,0.8)",
   },
-  messageActions: {
-    marginTop: 6,
-    flexDirection: "row",
-    gap: 8,
-  },
-  messageActionsMe: {
-    alignSelf: "flex-end",
-  },
-  messageActionBtn: {
-    backgroundColor: "#F3F4F6",
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  messageActionBtnDanger: {
-    backgroundColor: "#FEE2E2",
-  },
-  messageActionText: {
-    color: "#374151",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  messageActionTextDanger: {
-    color: "#B91C1C",
-    fontSize: 12,
-    fontWeight: "800",
-  },
   inputWrap: {
     backgroundColor: "#fff",
     borderTopWidth: 1,
-    borderTopColor: "#E5E7EB",
+    borderTopColor: "#ECE7F3",
   },
   editBanner: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 2,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: 10,
+    marginHorizontal: 12,
+    marginTop: 10,
+    paddingVertical: 10,
+    paddingLeft: 12,
+    paddingRight: 8,
+    borderRadius: 16,
+    backgroundColor: "#F7F2FE",
+    overflow: "hidden",
   },
-  editBannerText: {
-    color: "#4B5563",
-    fontWeight: "700",
+  editBannerAccent: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 3,
+    backgroundColor: PURPLE,
+  },
+  editBannerIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+  },
+  editBannerCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  editBannerTitle: {
+    color: "#3B2A56",
+    fontWeight: "800",
     fontSize: 12,
   },
-  editBannerCancel: {
-    color: "#DC2626",
-    fontWeight: "700",
+  editBannerPreview: {
+    color: "#6E667C",
     fontSize: 12,
+    marginTop: 2,
+  },
+  editBannerClose: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+  },
+  inputEditing: {
+    backgroundColor: "#F7F2FE",
+    borderWidth: 1.5,
+    borderColor: "#D9C2F4",
   },
   inputRow: {
     flexDirection: "row", alignItems: "flex-end",
