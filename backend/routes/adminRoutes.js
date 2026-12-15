@@ -23,6 +23,7 @@ const BusinessType = require('../models/BusinessType');
 const Company = require('../models/company');
 const Customer = require('../models/Customer');
 const SalesOrderPayment = require('../models/SalesOrderPayment');
+const Product = require('../models/Product');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
@@ -54,6 +55,7 @@ const { mediaUpload } = require('../middleware/upload');
 const { storeUploadedFile } = require('../services/mediaStorage');
 const GoOnRewardsAccount = require('../models/GoOnRewardsAccount');
 const GoOnRewardsTransaction = require('../models/GoOnRewardsTransaction');
+const { getStoreDownloads } = require('../services/storeDownloadService');
 
 const router = express.Router();
 
@@ -784,7 +786,30 @@ router.get('/catalog', async (req, res) => {
 
 router.get('/overview', async (req, res) => {
   try {
-    const [companies, users, customers, appointments, activeBusinessTypes, activeModules, companyTypes, unverifiedCompanies, pendingReports] = await Promise.all([
+    const last30Days = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const [
+      companies,
+      users,
+      customers,
+      appointments,
+      activeBusinessTypes,
+      activeModules,
+      companyTypes,
+      unverifiedCompanies,
+      pendingReports,
+      orders,
+      products,
+      messages,
+      notifications,
+      newUsers30Days,
+      newCompanies30Days,
+      supportWaiting,
+      supportUrgent,
+      companySubscriptions,
+      accountSubscriptions,
+      rewardsTotals,
+      revenueSummary,
+    ] = await Promise.all([
       Company.countDocuments(),
       User.countDocuments(),
       Customer.countDocuments(),
@@ -808,17 +833,66 @@ router.get('/overview', async (req, res) => {
       ]),
       Company.countDocuments({ isVerified: false, 'archive.archivedAt': null }),
       Report.countDocuments({ status: 'pending' }),
+      SalesOrder.countDocuments(),
+      Product.countDocuments({ status: { $ne: 'archived' } }),
+      Message.countDocuments(),
+      Notification.countDocuments(),
+      User.countDocuments({ createdAt: { $gte: last30Days } }),
+      Company.countDocuments({ createdAt: { $gte: last30Days } }),
+      SupportTicket.countDocuments({ status: { $in: ['new', 'open', 'awaiting_support'] } }),
+      SupportTicket.countDocuments({ status: { $in: ['new', 'open', 'awaiting_support'] }, priority: 'urgent' }),
+      CompanySubscription.countDocuments({ status: { $in: ['active', 'trialing'] } }),
+      AccountSubscription.countDocuments({ status: { $in: ['active', 'trialing'] } }),
+      GoOnRewardsAccount.aggregate([
+        { $group: { _id: null, accounts: { $sum: 1 }, availablePoints: { $sum: '$availablePoints' } } },
+      ]),
+      SalesOrderPayment.aggregate([
+        { $match: { status: { $in: ['captured', 'partially_refunded'] } } },
+        { $group: {
+          _id: '$currency',
+          amountMinor: { $sum: { $subtract: ['$amountMinor', { $ifNull: ['$refundedMinor', 0] }] } },
+          count: { $sum: 1 },
+        } },
+        { $sort: { amountMinor: -1 } },
+      ]),
     ]);
 
     const types = await BusinessType.find({ key: { $in: companyTypes.map((item) => item._id).filter(Boolean) } })
       .select('key labels icon')
       .lean();
     const typeByKey = new Map(types.map((type) => [type.key, type]));
+    const revenueByCurrency = (revenueSummary || []).map((row) => ({
+      currency: row._id,
+      amountMinor: row.amountMinor,
+      count: row.count,
+    }));
 
     return res.json({
       success: true,
       data: {
-        totals: { companies, users, customers, appointments, activeBusinessTypes, activeModules, unverifiedCompanies, pendingReports },
+        totals: {
+          companies,
+          users,
+          customers,
+          appointments,
+          activeBusinessTypes,
+          activeModules,
+          unverifiedCompanies,
+          pendingReports,
+          orders,
+          products,
+          messages,
+          notifications,
+          newUsers30Days,
+          newCompanies30Days,
+          supportWaiting,
+          supportUrgent,
+          activeSubscriptions: (companySubscriptions || 0) + (accountSubscriptions || 0),
+          rewardsAccounts: rewardsTotals?.[0]?.accounts || 0,
+          rewardsAvailablePoints: rewardsTotals?.[0]?.availablePoints || 0,
+          capturedPayments: revenueByCurrency.reduce((sum, row) => sum + (row.count || 0), 0),
+        },
+        revenueByCurrency,
         companiesByType: companyTypes.map((item) => ({
           key: String(item._id || 'legacy'),
           label: typeByKey.get(String(item._id))?.labels?.en || String(item._id || 'Legacy'),
@@ -829,6 +903,18 @@ router.get('/overview', async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ error: 'Impossible de charger les statistiques plateforme.' });
+  }
+});
+
+router.get('/store-downloads', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const refresh = ['1', 'true', 'yes'].includes(String(req.query.refresh || '').toLowerCase());
+    const data = await getStoreDownloads({ refresh });
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error('Store downloads load failed:', error?.message || error);
+    return res.status(500).json({ error: 'Impossible de charger les téléchargements des stores.' });
   }
 });
 
@@ -1183,6 +1269,63 @@ router.get('/users/:userId', async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ error: 'Impossible de charger le compte utilisateur.' });
+  }
+});
+
+router.patch('/users/:userId/access', async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.userId)) return res.status(400).json({ error: 'Identifiant utilisateur invalide.' });
+    const status = String(req.body?.status || '').trim().toLowerCase();
+    const reason = String(req.body?.reason || '').trim();
+    if (!['active', 'suspended'].includes(status)) return res.status(400).json({ error: 'Statut d’accès invalide.' });
+    if (reason.length < 8 || reason.length > 500) return res.status(400).json({ error: 'Le motif doit contenir entre 8 et 500 caractères.' });
+    const actorId = await getAdminActorId(req, res);
+    if (!actorId) return;
+
+    const user = await User.findById(req.params.userId)
+      .select('_id name email firebaseUid +adminAccessStatus')
+      .lean();
+    if (!user) return res.status(404).json({ error: 'Compte utilisateur introuvable.' });
+    if (String(user._id) === String(actorId) && status === 'suspended') {
+      return res.status(400).json({ error: 'Vous ne pouvez pas suspendre votre propre compte.' });
+    }
+    if (status === 'suspended' && superAdminMiddleware.isSuperAdmin({ uid: user.firebaseUid })) {
+      return res.status(400).json({ error: 'Impossible de suspendre un compte Super Admin.' });
+    }
+    if ((user.adminAccessStatus || 'active') === status) {
+      return res.json({ success: true, unchanged: true, data: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        adminAccessStatus: status,
+      } });
+    }
+
+    const changedAt = new Date();
+    const updated = await User.findByIdAndUpdate(
+      user._id,
+      { $set: { adminAccessStatus: status, adminAccessChangedAt: changedAt, adminAccessChangedBy: actorId, adminAccessReason: reason } },
+      { new: true, runValidators: true },
+    )
+      .select('_id name email adminAccessStatus adminAccessChangedAt adminAccessChangedBy adminAccessReason')
+      .populate('adminAccessChangedBy', 'name email')
+      .lean();
+    const auditRecorded = await logAuditEvent(req, {
+      scope: 'platform',
+      actorId,
+      action: 'user.access.update',
+      entityType: 'user',
+      entityId: String(user._id),
+      changedFields: ['adminAccessStatus'],
+      reason,
+    });
+    if (!auditRecorded) {
+      return res.status(500).json({ error: 'Accès modifié, mais son audit a échoué. Actualise le compte avant de réessayer.' });
+    }
+    return res.json({ success: true, data: updated });
+  } catch (error) {
+    console.error('Admin user access update failed:', error?.message || error);
+    return res.status(500).json({ error: 'Impossible de modifier l’accès de ce compte.' });
   }
 });
 

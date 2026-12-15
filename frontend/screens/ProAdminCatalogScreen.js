@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Modal,
   SafeAreaView,
@@ -16,13 +17,17 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useLanguage } from '../context/LanguageContext';
 import {
   createAdminBusinessType,
-  getAdminBusinesses,
   getAdminAuditLogs,
+  getAdminBusinesses,
   getAdminCatalog,
   getAdminOverview,
   getAdminRestaurantPayments,
+  getAdminStoreDownloads,
+  getAdminUser,
+  getAdminUsers,
   updateAdminBusinessModule,
   updateAdminBusinessType,
+  updateAdminUserAccess,
 } from '../services/api';
 
 const COLORS = {
@@ -51,6 +56,7 @@ function formatPaymentAmount(amountMinor, currency, locale) {
 export default function ProAdminCatalogScreen() {
   const { activeLanguage } = useLanguage();
   const isFrench = activeLanguage === 'fr';
+  const locale = isFrench ? 'fr-FR' : 'en-US';
   const [catalog, setCatalog] = useState({ businessTypes: [], businessModules: [] });
   const [auditLogs, setAuditLogs] = useState([]);
   const [restaurantPayments, setRestaurantPayments] = useState([]);
@@ -58,11 +64,22 @@ export default function ProAdminCatalogScreen() {
   const [paymentPagination, setPaymentPagination] = useState({ page: 1, pages: 1, total: 0 });
   const [paymentMethodFilter, setPaymentMethodFilter] = useState('all');
   const [isLoadingPayments, setIsLoadingPayments] = useState(false);
-  const [overview, setOverview] = useState({ totals: {}, companiesByType: [] });
+  const [overview, setOverview] = useState({ totals: {}, companiesByType: [], revenueByCurrency: [] });
   const [businesses, setBusinesses] = useState([]);
   const [businessSearch, setBusinessSearch] = useState('');
   const [businessPagination, setBusinessPagination] = useState({ page: 1, pages: 1, total: 0 });
   const [isLoadingBusinesses, setIsLoadingBusinesses] = useState(false);
+  const [users, setUsers] = useState([]);
+  const [userSearch, setUserSearch] = useState('');
+  const [userAccessFilter, setUserAccessFilter] = useState('all');
+  const [userPagination, setUserPagination] = useState({ page: 1, pages: 1, total: 0 });
+  const [isLoadingUsers, setIsLoadingUsers] = useState(false);
+  const [storeDownloads, setStoreDownloads] = useState(null);
+  const [isLoadingDownloads, setIsLoadingDownloads] = useState(false);
+  const [selectedUser, setSelectedUser] = useState(null);
+  const [userDetailLoading, setUserDetailLoading] = useState(false);
+  const [userReason, setUserReason] = useState('');
+  const [isSavingUser, setIsSavingUser] = useState(false);
   const [activeSection, setActiveSection] = useState('types');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -75,8 +92,37 @@ export default function ProAdminCatalogScreen() {
   const copy = isFrench
     ? {
         title: 'Administration GoOn', subtitle: 'Domaines métier, modules et historique plateforme.',
-        overview: 'Vue globale', businesses: 'Entreprises', types: 'Domaines', modules: 'Modules', audit: 'Historique', payments: 'Paiements restaurant', addType: 'Nouveau domaine',
-        companies: 'Entreprises', users: 'Utilisateurs', customers: 'Clients', appointments: 'Rendez-vous',
+        overview: 'Vue globale', downloads: 'Téléchargements', users: 'Utilisateurs', businesses: 'Entreprises', types: 'Domaines', modules: 'Modules', audit: 'Historique', payments: 'Paiements restaurant', addType: 'Nouveau domaine',
+        downloadsTitle: 'Téléchargements de l’app', refresh: 'Actualiser', appStore: 'App Store', playStore: 'Play Store', totalDownloads: 'Téléchargements sur la période', installs: 'Installations', configured: 'Configuré',
+        firstTime: 'Premiers téléchargements', redownloads: 'Retéléchargements', userInstalls: 'Installations utilisateurs', uninstalls: 'Désinstallations', period: 'Période',
+        statusOk: 'Connecté', pending: 'En attente', notConfigured: 'Non configuré', errorStatus: 'Erreur',
+        storeConfigTitle: 'Configuration des identifiants', missingVars: 'Variables backend à définir :',
+        appleSteps: [
+          'Crée une clé dans App Store Connect > Utilisateurs et accès > Intégrations > API App Store Connect (rôle Admin).',
+          'Copie l’Issuer ID, le Key ID et le contenu du fichier .p8.',
+          'Ajoute APP_STORE_ISSUER_ID, APP_STORE_KEY_ID et APP_STORE_PRIVATE_KEY dans le backend.',
+          'Redémarre le backend, puis actualise. Les premiers rapports Apple arrivent sous 24 à 48 h.',
+        ],
+        googleSteps: [
+          'Crée une clé de compte de service dans Google Cloud (API Cloud Storage activée).',
+          'Dans Play Console > Utilisateurs et permissions, invite l’e-mail du compte de service avec « Afficher les informations sur l’application et télécharger les rapports en masse ».',
+          'Ajoute GOOGLE_PLAY_SERVICE_ACCOUNT_JSON et GOOGLE_PLAY_REPORTS_BUCKET dans le backend.',
+          'Vérifie GOOGLE_PLAY_PACKAGE_NAME. Les rapports Google Play sont mensuels.',
+        ],
+        companies: 'Entreprises', customers: 'Clients', appointments: 'Rendez-vous',
+        orders: 'Commandes', products: 'Produits / plats', messages: 'Messages', notifications: 'Notifications',
+        activeSubscriptions: 'Abonnements actifs', rewardsAccounts: 'Comptes Rewards', rewardsPoints: 'Points Rewards disponibles',
+        capturedPayments: 'Encaissements', pendingReports: 'Signalements en attente', unverifiedCompanies: 'Entreprises à vérifier',
+        supportWaiting: 'Tickets en attente', supportUrgent: 'Tickets urgents', newUsers30Days: 'Nouveaux comptes (30 j)', newCompanies30Days: 'Nouvelles entreprises (30 j)',
+        todoTitle: 'À traiter', revenueTitle: 'Encaissements par devise', noRevenue: 'Aucun encaissement enregistré.', growthTitle: 'Croissance sur 30 jours', activityTitle: 'Activité de l’application',
+        userSearch: 'Rechercher un nom ou un e-mail', filterAll: 'Tous', filterActive: 'Actifs', filterSuspended: 'Suspendus',
+        accountActive: 'Actif', accountSuspended: 'Suspendu', businessCount: 'entreprises',
+        userDetails: 'Compte utilisateur', suspend: 'Suspendre le compte', reactivate: 'Réactiver le compte',
+        reasonLabel: 'Motif (8 caractères minimum)', reasonTooShort: 'Indique un motif de 8 caractères minimum.',
+        suspendConfirmTitle: 'Suspendre ce compte ?', suspendConfirmBody: 'Ce compte ne pourra plus utiliser GoOn.', reactivateConfirmTitle: 'Réactiver ce compte ?', reactivateConfirmBody: 'Ce compte pourra de nouveau utiliser GoOn.',
+        userLoadError: 'Impossible de charger les utilisateurs.', userUpdated: 'Compte mis à jour.', currentAdmin: 'Compte administrateur actuel',
+        linkedBusinesses: 'Entreprises liées', appointmentsStat: 'Rendez-vous', messagesStat: 'Messages', notificationsStat: 'Notifications',
+        sent: 'envoyés', received: 'reçus', unread: 'non lues',
         edit: 'Modifier', create: 'Créer le domaine', save: 'Enregistrer',
         key: 'Clé stable (ex. clinique)', en: 'Nom en anglais', fr: 'Nom en français',
         icon: 'Icône', defaults: 'Modules par défaut', enabled: 'Actif', inactive: 'Désactivé',
@@ -94,8 +140,37 @@ export default function ProAdminCatalogScreen() {
       }
     : {
         title: 'GoOn administration', subtitle: 'Business types, modules and platform history.',
-        overview: 'Overview', businesses: 'Businesses', types: 'Business types', modules: 'Modules', audit: 'History', payments: 'Restaurant payments', addType: 'New business type',
-        companies: 'Businesses', users: 'Users', customers: 'Customers', appointments: 'Bookings',
+        overview: 'Overview', downloads: 'Downloads', users: 'Users', businesses: 'Businesses', types: 'Business types', modules: 'Modules', audit: 'History', payments: 'Restaurant payments', addType: 'New business type',
+        downloadsTitle: 'App downloads', refresh: 'Refresh', appStore: 'App Store', playStore: 'Play Store', totalDownloads: 'Downloads in period', installs: 'Installs', configured: 'Configured',
+        firstTime: 'First-time downloads', redownloads: 'Redownloads', userInstalls: 'User installs', uninstalls: 'Uninstalls', period: 'Period',
+        statusOk: 'Connected', pending: 'Pending', notConfigured: 'Not configured', errorStatus: 'Error',
+        storeConfigTitle: 'Credential setup', missingVars: 'Backend variables to set:',
+        appleSteps: [
+          'Create a key in App Store Connect > Users and Access > Integrations > App Store Connect API (Admin role).',
+          'Copy the Issuer ID, the Key ID and the content of the .p8 file.',
+          'Add APP_STORE_ISSUER_ID, APP_STORE_KEY_ID and APP_STORE_PRIVATE_KEY to the backend.',
+          'Restart the backend, then refresh. First Apple reports arrive in 24 to 48 hours.',
+        ],
+        googleSteps: [
+          'Create a service account key in Google Cloud (Cloud Storage API enabled).',
+          'In Play Console > Users and permissions, invite the service account email with “View app information and download bulk reports”.',
+          'Add GOOGLE_PLAY_SERVICE_ACCOUNT_JSON and GOOGLE_PLAY_REPORTS_BUCKET to the backend.',
+          'Check GOOGLE_PLAY_PACKAGE_NAME. Google Play reports are monthly.',
+        ],
+        companies: 'Businesses', customers: 'Customers', appointments: 'Bookings',
+        orders: 'Orders', products: 'Products / dishes', messages: 'Messages', notifications: 'Notifications',
+        activeSubscriptions: 'Active subscriptions', rewardsAccounts: 'Rewards accounts', rewardsPoints: 'Available Rewards points',
+        capturedPayments: 'Payments', pendingReports: 'Pending reports', unverifiedCompanies: 'Businesses to verify',
+        supportWaiting: 'Waiting tickets', supportUrgent: 'Urgent tickets', newUsers30Days: 'New accounts (30d)', newCompanies30Days: 'New businesses (30d)',
+        todoTitle: 'To handle', revenueTitle: 'Payments by currency', noRevenue: 'No payment recorded.', growthTitle: '30-day growth', activityTitle: 'App activity',
+        userSearch: 'Search a name or email', filterAll: 'All', filterActive: 'Active', filterSuspended: 'Suspended',
+        accountActive: 'Active', accountSuspended: 'Suspended', businessCount: 'businesses',
+        userDetails: 'User account', suspend: 'Suspend account', reactivate: 'Reactivate account',
+        reasonLabel: 'Reason (at least 8 characters)', reasonTooShort: 'Enter a reason of at least 8 characters.',
+        suspendConfirmTitle: 'Suspend this account?', suspendConfirmBody: 'This account will no longer be able to use GoOn.', reactivateConfirmTitle: 'Reactivate this account?', reactivateConfirmBody: 'This account will be able to use GoOn again.',
+        userLoadError: 'Unable to load users.', userUpdated: 'Account updated.', currentAdmin: 'Current administrator account',
+        linkedBusinesses: 'Linked businesses', appointmentsStat: 'Appointments', messagesStat: 'Messages', notificationsStat: 'Notifications',
+        sent: 'sent', received: 'received', unread: 'unread',
         edit: 'Edit', create: 'Create business type', save: 'Save',
         key: 'Stable key (e.g. clinic)', en: 'English name', fr: 'French name',
         icon: 'Icon', defaults: 'Default modules', enabled: 'Active', inactive: 'Disabled',
@@ -123,7 +198,7 @@ export default function ProAdminCatalogScreen() {
       ]);
       setCatalog(nextCatalog);
       setAuditLogs(logs?.data || []);
-      setOverview(nextOverview);
+      setOverview({ totals: {}, companiesByType: [], revenueByCurrency: [], ...nextOverview });
     } catch (loadError) {
       setError(loadError?.response?.data?.error || loadError?.message || copy.loadError);
     } finally {
@@ -164,11 +239,55 @@ export default function ProAdminCatalogScreen() {
     }
   }, [copy.loadError, paymentMethodFilter]);
 
+  const loadStoreDownloads = useCallback(async (refresh = false) => {
+    setIsLoadingDownloads(true);
+    setError('');
+    try {
+      const result = await getAdminStoreDownloads(refresh ? { refresh: '1' } : {});
+      setStoreDownloads(result);
+    } catch (loadError) {
+      setError(loadError?.response?.data?.error || loadError?.message || copy.loadError);
+    } finally {
+      setIsLoadingDownloads(false);
+    }
+  }, [copy.loadError]);
+
+  const loadUsers = useCallback(async (page = 1, append = false) => {
+    setIsLoadingUsers(true);
+    setError('');
+    try {
+      const result = await getAdminUsers({
+        page,
+        limit: 25,
+        ...(userSearch.trim() ? { q: userSearch.trim() } : {}),
+        ...(userAccessFilter !== 'all' ? { status: userAccessFilter } : {}),
+      });
+      setUsers((current) => append ? [...current, ...(result.data || [])] : (result.data || []));
+      setUserPagination(result.pagination || { page: 1, pages: 1, total: result.data?.length || 0 });
+    } catch (loadError) {
+      setError(loadError?.response?.data?.error || loadError?.message || copy.userLoadError);
+    } finally {
+      setIsLoadingUsers(false);
+    }
+  }, [copy.userLoadError, userAccessFilter, userSearch]);
+
   useEffect(() => {
     if (activeSection !== 'businesses') return undefined;
     const timer = setTimeout(() => loadBusinesses(1), 300);
     return () => clearTimeout(timer);
   }, [activeSection, loadBusinesses]);
+
+  useEffect(() => {
+    if (activeSection !== 'downloads' || storeDownloads) return undefined;
+    loadStoreDownloads(false);
+    return undefined;
+  }, [activeSection, loadStoreDownloads, storeDownloads]);
+
+  useEffect(() => {
+    if (activeSection !== 'users') return undefined;
+    const timer = setTimeout(() => loadUsers(1), 300);
+    return () => clearTimeout(timer);
+  }, [activeSection, loadUsers]);
 
   useEffect(() => {
     if (activeSection !== 'payments') return undefined;
@@ -247,6 +366,56 @@ export default function ProAdminCatalogScreen() {
     }
   };
 
+  const openUser = async (user) => {
+    setSelectedUser({ ...user, statistics: {}, businesses: [] });
+    setUserReason('');
+    setError('');
+    setNotice('');
+    setUserDetailLoading(true);
+    try {
+      const detail = await getAdminUser(user._id);
+      setSelectedUser((current) => (current && String(current._id) === String(user._id) ? detail : current));
+    } catch (detailError) {
+      setError(detailError?.response?.data?.error || detailError?.message || copy.userLoadError);
+    } finally {
+      setUserDetailLoading(false);
+    }
+  };
+
+  const changeUserAccess = () => {
+    if (!selectedUser || isSavingUser) return;
+    const nextStatus = selectedUser.adminAccessStatus === 'suspended' ? 'active' : 'suspended';
+    const reason = userReason.trim();
+    if (reason.length < 8) {
+      setError(copy.reasonTooShort);
+      return;
+    }
+    const apply = async () => {
+      setIsSavingUser(true);
+      setError('');
+      setNotice('');
+      try {
+        const updated = await updateAdminUserAccess(selectedUser._id, { status: nextStatus, reason });
+        setSelectedUser((current) => (current ? { ...current, ...updated } : current));
+        setUserReason('');
+        setNotice(copy.userUpdated);
+        await Promise.all([loadUsers(1), loadCatalog()]);
+      } catch (saveError) {
+        setError(saveError?.response?.data?.error || saveError?.message || copy.userLoadError);
+      } finally {
+        setIsSavingUser(false);
+      }
+    };
+    Alert.alert(
+      nextStatus === 'suspended' ? copy.suspendConfirmTitle : copy.reactivateConfirmTitle,
+      nextStatus === 'suspended' ? copy.suspendConfirmBody : copy.reactivateConfirmBody,
+      [
+        { text: copy.cancel, style: 'cancel' },
+        { text: nextStatus === 'suspended' ? copy.suspend : copy.reactivate, style: nextStatus === 'suspended' ? 'destructive' : 'default', onPress: apply },
+      ],
+    );
+  };
+
   const renderBusinessType = ({ item }) => (
     <TouchableOpacity style={styles.itemRow} activeOpacity={0.85} onPress={() => openEditor(item)}>
       <View style={styles.itemIcon}><Text style={styles.itemIconText}>{item.icon}</Text></View>
@@ -319,6 +488,54 @@ export default function ProAdminCatalogScreen() {
     );
   };
 
+  const storeStatusLabel = (status) => (
+    status === 'ok' ? copy.statusOk : status === 'pending' ? copy.pending : status === 'not_configured' ? copy.notConfigured : copy.errorStatus
+  );
+
+  const renderStoreConfig = (title, platform, steps) => {
+    const missing = platform?.missing || [];
+    return (
+      <View style={styles.configBox}>
+        <Text style={styles.configTitle}>{title}</Text>
+        <Text style={styles.configMeta}>
+          {platform?.configured ? copy.configured : copy.notConfigured}
+          {platform?.appId ? ` · App ID ${platform.appId}` : ''}
+          {platform?.packageName ? ` · ${platform.packageName}` : ''}
+        </Text>
+        {missing.length ? (
+          <>
+            <Text style={styles.configMeta}>{copy.missingVars}</Text>
+            {missing.map((name) => <Text key={name} style={styles.codeText}>{name}</Text>)}
+          </>
+        ) : null}
+        {steps.map((step, index) => (
+          <Text key={step} style={styles.stepText}>{index + 1}. {step}</Text>
+        ))}
+      </View>
+    );
+  };
+
+  const renderUser = ({ item }) => {
+    const suspended = item.adminAccessStatus === 'suspended';
+    const joined = item.createdAt ? new Date(item.createdAt) : null;
+    const joinedLabel = joined && !Number.isNaN(joined.getTime())
+      ? joined.toLocaleDateString(isFrench ? 'fr-FR' : 'en-US', { dateStyle: 'medium' })
+      : '';
+    return (
+      <TouchableOpacity style={styles.itemRow} activeOpacity={0.85} onPress={() => openUser(item)} accessibilityRole="button">
+        <View style={styles.itemIcon}><Text style={styles.itemIconText}>{suspended ? '⛔' : '👤'}</Text></View>
+        <View style={styles.itemCopy}>
+          <Text style={styles.itemTitle} numberOfLines={1}>{item.name || item.email}</Text>
+          <Text style={styles.itemMeta} numberOfLines={1}>{item.email}</Text>
+          <Text style={styles.itemMeta} numberOfLines={1}>{item.businessCount || 0} {copy.businessCount}{joinedLabel ? ` · ${joinedLabel}` : ''}</Text>
+        </View>
+        <Text style={[styles.status, suspended ? styles.statusInactive : styles.statusActive]}>
+          {suspended ? copy.accountSuspended : copy.accountActive}
+        </Text>
+      </TouchableOpacity>
+    );
+  };
+
   const renderBusiness = ({ item }) => {
     const typeKey = String(item.businessTypeId || item.categoryId || '');
     const businessType = catalog.businessTypes.find((type) => type.key === typeKey);
@@ -339,15 +556,17 @@ export default function ProAdminCatalogScreen() {
     );
   };
 
-  const sectionData = activeSection === 'businesses'
-    ? businesses
-    : activeSection === 'types'
-    ? catalog.businessTypes
-    : activeSection === 'modules'
-      ? catalog.businessModules
-      : activeSection === 'payments'
-        ? restaurantPayments
-        : auditLogs;
+  const sectionData = activeSection === 'users'
+    ? users
+    : activeSection === 'businesses'
+      ? businesses
+      : activeSection === 'types'
+        ? catalog.businessTypes
+        : activeSection === 'modules'
+          ? catalog.businessModules
+          : activeSection === 'payments'
+            ? restaurantPayments
+            : auditLogs;
 
   return (
     <SafeAreaView style={styles.root}>
@@ -357,13 +576,13 @@ export default function ProAdminCatalogScreen() {
         <Text style={styles.subtitle}>{copy.subtitle}</Text>
       </View>
 
-      <View style={styles.sectionTabs}>
-        {['overview', 'businesses', 'types', 'modules', 'payments', 'audit'].map((section) => (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sectionTabs} contentContainerStyle={styles.sectionTabsContent}>
+        {['overview', 'downloads', 'users', 'businesses', 'types', 'modules', 'payments', 'audit'].map((section) => (
           <TouchableOpacity key={section} style={[styles.sectionTab, activeSection === section && styles.sectionTabActive]} onPress={() => setActiveSection(section)}>
             <Text style={[styles.sectionTabText, activeSection === section && styles.sectionTabTextActive]}>{copy[section]}</Text>
           </TouchableOpacity>
         ))}
-      </View>
+      </ScrollView>
 
       {activeSection === 'types' && (
         <TouchableOpacity style={styles.addButton} onPress={() => openEditor()}>
@@ -374,19 +593,122 @@ export default function ProAdminCatalogScreen() {
       {!!notice && <Text style={styles.notice}>{notice}</Text>}
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
 
+      {activeSection === 'downloads' && (
+        <ScrollView contentContainerStyle={styles.overviewContent}>
+          <View style={styles.downloadsHeaderRow}>
+            <Text style={styles.permissionsHeading}>{copy.downloadsTitle}</Text>
+            <TouchableOpacity
+              style={styles.refreshButton}
+              onPress={() => loadStoreDownloads(true)}
+              disabled={isLoadingDownloads}
+              accessibilityRole="button"
+            >
+              <Text style={styles.refreshButtonText}>{isLoadingDownloads ? '…' : copy.refresh}</Text>
+            </TouchableOpacity>
+          </View>
+          {isLoadingDownloads && !storeDownloads ? (
+            <ActivityIndicator color={COLORS.accent} style={styles.loader} />
+          ) : storeDownloads ? (
+            <>
+              <View style={styles.storeCard}>
+                <View style={styles.storeHeader}>
+                  <Text style={styles.storeName}>{copy.appStore}</Text>
+                  <Text style={[styles.storeStatus, storeDownloads.apple?.status === 'ok' ? styles.statusActive : storeDownloads.apple?.status === 'pending' ? styles.storeStatusPending : styles.statusInactive]}>
+                    {storeStatusLabel(storeDownloads.apple?.status)}
+                  </Text>
+                </View>
+                {storeDownloads.apple?.status === 'ok' ? (
+                  <>
+                    <Text style={styles.storeValue}>{Number(storeDownloads.apple.totalDownloads || 0).toLocaleString(locale)}</Text>
+                    <Text style={styles.storeMeta}>{copy.totalDownloads}</Text>
+                    <Text style={styles.storeMeta}>{copy.firstTime}: {Number(storeDownloads.apple.firstTimeDownloads || 0).toLocaleString(locale)} · {copy.redownloads}: {Number(storeDownloads.apple.redownloads || 0).toLocaleString(locale)}</Text>
+                    {!!storeDownloads.apple.periodStart && <Text style={styles.storeMeta}>{copy.period}: {storeDownloads.apple.periodStart} → {storeDownloads.apple.periodEnd}</Text>}
+                  </>
+                ) : <Text style={styles.storeMeta}>{storeDownloads.apple?.message}</Text>}
+              </View>
+              <View style={styles.storeCard}>
+                <View style={styles.storeHeader}>
+                  <Text style={styles.storeName}>{copy.playStore}</Text>
+                  <Text style={[styles.storeStatus, storeDownloads.google?.status === 'ok' ? styles.statusActive : storeDownloads.google?.status === 'pending' ? styles.storeStatusPending : styles.statusInactive]}>
+                    {storeStatusLabel(storeDownloads.google?.status)}
+                  </Text>
+                </View>
+                {storeDownloads.google?.status === 'ok' ? (
+                  <>
+                    <Text style={styles.storeValue}>{Number(storeDownloads.google.totalInstalls || 0).toLocaleString(locale)}</Text>
+                    <Text style={styles.storeMeta}>{copy.installs}</Text>
+                    <Text style={styles.storeMeta}>{copy.userInstalls}: {Number(storeDownloads.google.totalUserInstalls || 0).toLocaleString(locale)} · {copy.uninstalls}: {Number(storeDownloads.google.totalUninstalls || 0).toLocaleString(locale)}</Text>
+                    {!!storeDownloads.google.periodStart && <Text style={styles.storeMeta}>{copy.period}: {storeDownloads.google.periodStart} → {storeDownloads.google.periodEnd}</Text>}
+                  </>
+                ) : <Text style={styles.storeMeta}>{storeDownloads.google?.message}</Text>}
+              </View>
+              <Text style={styles.permissionsHeading}>{copy.storeConfigTitle}</Text>
+              {renderStoreConfig(copy.appStore, storeDownloads.apple, copy.appleSteps)}
+              {renderStoreConfig(copy.playStore, storeDownloads.google, copy.googleSteps)}
+            </>
+          ) : null}
+        </ScrollView>
+      )}
+
       {activeSection === 'overview' && (
         <ScrollView contentContainerStyle={styles.overviewContent}>
+          <Text style={styles.permissionsHeading}>{copy.todoTitle}</Text>
           <View style={styles.statGrid}>
             {[
-              ['companies', overview.totals?.companies || 0],
-              ['users', overview.totals?.users || 0],
-              ['customers', overview.totals?.customers || 0],
-              ['appointments', overview.totals?.appointments || 0],
-              ['types', overview.totals?.activeBusinessTypes || 0],
-              ['modules', overview.totals?.activeModules || 0],
+              ['pendingReports', overview.totals?.pendingReports],
+              ['unverifiedCompanies', overview.totals?.unverifiedCompanies],
+              ['supportWaiting', overview.totals?.supportWaiting],
+              ['supportUrgent', overview.totals?.supportUrgent],
             ].map(([label, value]) => (
               <View key={label} style={styles.statItem}>
-                <Text style={styles.statValue}>{Number(value).toLocaleString(isFrench ? 'fr-FR' : 'en-US')}</Text>
+                <Text style={styles.statValue}>{Number(value || 0).toLocaleString(locale)}</Text>
+                <Text style={styles.statLabel}>{copy[label] || label}</Text>
+              </View>
+            ))}
+          </View>
+          <Text style={styles.permissionsHeading}>{copy.activityTitle}</Text>
+          <View style={styles.statGrid}>
+            {[
+              ['users', overview.totals?.users],
+              ['companies', overview.totals?.companies],
+              ['customers', overview.totals?.customers],
+              ['appointments', overview.totals?.appointments],
+              ['orders', overview.totals?.orders],
+              ['products', overview.totals?.products],
+              ['messages', overview.totals?.messages],
+              ['notifications', overview.totals?.notifications],
+              ['activeSubscriptions', overview.totals?.activeSubscriptions],
+              ['capturedPayments', overview.totals?.capturedPayments],
+              ['rewardsAccounts', overview.totals?.rewardsAccounts],
+              ['rewardsPoints', overview.totals?.rewardsAvailablePoints],
+            ].map(([label, value]) => (
+              <View key={label} style={styles.statItem}>
+                <Text style={styles.statValue}>{Number(value || 0).toLocaleString(locale)}</Text>
+                <Text style={styles.statLabel}>{copy[label] || label}</Text>
+              </View>
+            ))}
+          </View>
+          <Text style={styles.permissionsHeading}>{copy.revenueTitle}</Text>
+          {overview.revenueByCurrency?.length ? (
+            <View style={styles.paymentTotalsRow}>
+              {overview.revenueByCurrency.map((total) => (
+                <View key={total.currency} style={styles.paymentTotalChip}>
+                  <Text style={styles.paymentTotalAmount}>{formatPaymentAmount(total.amountMinor, total.currency, locale)}</Text>
+                  <Text style={styles.paymentTotalCount}>{total.count} {copy.capturedPayments.toLowerCase()}</Text>
+                </View>
+              ))}
+            </View>
+          ) : <Text style={styles.itemMeta}>{copy.noRevenue}</Text>}
+          <Text style={styles.permissionsHeading}>{copy.growthTitle}</Text>
+          <View style={styles.statGrid}>
+            {[
+              ['newUsers30Days', overview.totals?.newUsers30Days],
+              ['newCompanies30Days', overview.totals?.newCompanies30Days],
+              ['types', overview.totals?.activeBusinessTypes],
+              ['modules', overview.totals?.activeModules],
+            ].map(([label, value]) => (
+              <View key={label} style={styles.statItem}>
+                <Text style={styles.statValue}>{Number(value || 0).toLocaleString(locale)}</Text>
                 <Text style={styles.statLabel}>{copy[label] || label}</Text>
               </View>
             ))}
@@ -410,6 +732,33 @@ export default function ProAdminCatalogScreen() {
           placeholderTextColor="#8F8980"
           style={styles.searchInput}
         />
+      )}
+
+      {activeSection === 'users' && (
+        <View>
+          <TextInput
+            value={userSearch}
+            onChangeText={setUserSearch}
+            placeholder={copy.userSearch}
+            placeholderTextColor="#8F8980"
+            style={styles.searchInput}
+          />
+          <View style={styles.paymentFilters}>
+            {['all', 'active', 'suspended'].map((filter) => (
+              <TouchableOpacity
+                key={filter}
+                accessibilityRole="button"
+                accessibilityState={{ selected: userAccessFilter === filter }}
+                onPress={() => setUserAccessFilter(filter)}
+                style={[styles.paymentFilter, userAccessFilter === filter && styles.paymentFilterActive]}
+              >
+                <Text style={[styles.paymentFilterText, userAccessFilter === filter && styles.paymentFilterTextActive]}>
+                  {filter === 'all' ? copy.filterAll : filter === 'active' ? copy.filterActive : copy.filterSuspended}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
       )}
 
       {activeSection === 'payments' ? (
@@ -444,18 +793,21 @@ export default function ProAdminCatalogScreen() {
         </View>
       ) : null}
 
-      {isLoading || (activeSection === 'payments' && isLoadingPayments && !restaurantPayments.length) ? (
+      {isLoading || (activeSection === 'payments' && isLoadingPayments && !restaurantPayments.length) || (activeSection === 'users' && isLoadingUsers && !users.length) ? (
         <ActivityIndicator size="large" color={COLORS.accent} style={styles.loader} />
       ) : activeSection !== 'overview' && (
         <FlatList
           key={activeSection}
           data={sectionData}
           keyExtractor={(item) => String(item._id || item.key)}
-          renderItem={activeSection === 'businesses' ? renderBusiness : activeSection === 'types' ? renderBusinessType : activeSection === 'modules' ? renderModule : activeSection === 'payments' ? renderRestaurantPayment : renderAuditLog}
+          renderItem={activeSection === 'users' ? renderUser : activeSection === 'businesses' ? renderBusiness : activeSection === 'types' ? renderBusinessType : activeSection === 'modules' ? renderModule : activeSection === 'payments' ? renderRestaurantPayment : renderAuditLog}
           contentContainerStyle={styles.listContent}
           ItemSeparatorComponent={() => <View style={styles.separator} />}
           ListEmptyComponent={<Text style={styles.empty}>{copy.empty}</Text>}
           onEndReached={() => {
+            if (activeSection === 'users' && !isLoadingUsers && userPagination.page < userPagination.pages) {
+              loadUsers(userPagination.page + 1, true);
+            }
             if (
               activeSection === 'businesses' &&
               !isLoadingBusinesses &&
@@ -469,7 +821,7 @@ export default function ProAdminCatalogScreen() {
           }}
           onEndReachedThreshold={0.4}
           ListFooterComponent={(
-            (activeSection === 'businesses' && isLoadingBusinesses) || (activeSection === 'payments' && isLoadingPayments)
+            (activeSection === 'users' && isLoadingUsers) || (activeSection === 'businesses' && isLoadingBusinesses) || (activeSection === 'payments' && isLoadingPayments)
               ? <ActivityIndicator color={COLORS.accent} style={styles.footerLoader} />
               : null
           )}
@@ -512,6 +864,87 @@ export default function ProAdminCatalogScreen() {
           </View>
         </View>
       </Modal>
+
+      <Modal visible={!!selectedUser} transparent animationType="slide" onRequestClose={() => setSelectedUser(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{copy.userDetails}</Text>
+              <TouchableOpacity accessibilityRole="button" onPress={() => setSelectedUser(null)}><Text style={styles.closeText}>×</Text></TouchableOpacity>
+            </View>
+            {selectedUser && (
+              <ScrollView keyboardShouldPersistTaps="handled">
+                <Text style={styles.detailName}>{selectedUser.name || selectedUser.email}</Text>
+                <Text style={styles.itemMeta}>{selectedUser.email}</Text>
+                <Text style={[styles.status, selectedUser.adminAccessStatus === 'suspended' ? styles.statusInactive : styles.statusActive, styles.detailStatus]}>
+                  {selectedUser.adminAccessStatus === 'suspended' ? copy.accountSuspended : copy.accountActive}
+                </Text>
+                {userDetailLoading ? (
+                  <ActivityIndicator color={COLORS.accent} style={styles.detailLoader} />
+                ) : (
+                  <>
+                    {selectedUser.isCurrentAdmin ? <Text style={styles.detailNote}>{copy.currentAdmin}</Text> : null}
+                    <View style={styles.detailStats}>
+                      {[
+                        [copy.linkedBusinesses, selectedUser.businesses?.length || 0, ''],
+                        [copy.appointmentsStat, (selectedUser.statistics?.appointmentsSent || 0) + (selectedUser.statistics?.appointmentsReceived || 0), `${selectedUser.statistics?.appointmentsSent || 0} ${copy.sent} · ${selectedUser.statistics?.appointmentsReceived || 0} ${copy.received}`],
+                        [copy.messagesStat, (selectedUser.statistics?.messagesSent || 0) + (selectedUser.statistics?.messagesReceived || 0), `${selectedUser.statistics?.messagesSent || 0} ${copy.sent} · ${selectedUser.statistics?.messagesReceived || 0} ${copy.received}`],
+                        [copy.notificationsStat, selectedUser.statistics?.notificationsTotal || 0, `${selectedUser.statistics?.notificationsUnread || 0} ${copy.unread}`],
+                      ].map(([label, value, note]) => (
+                        <View key={label} style={styles.detailStat}>
+                          <Text style={styles.statValue}>{Number(value || 0).toLocaleString(locale)}</Text>
+                          <Text style={styles.statLabel}>{label}</Text>
+                          {!!note && <Text style={styles.detailStatNote}>{note}</Text>}
+                        </View>
+                      ))}
+                    </View>
+                    {(selectedUser.businesses || []).length ? (
+                      <>
+                        <Text style={styles.permissionsHeading}>{copy.linkedBusinesses}</Text>
+                        {selectedUser.businesses.map((business) => (
+                          <View key={String(business._id)} style={styles.detailBusinessRow}>
+                            <Text style={styles.detailBusinessName} numberOfLines={1}>{business.name}</Text>
+                            <Text style={styles.detailBusinessRole}>{business.accessRole === 'Owner' ? copy.owner : business.accessRole || ''}</Text>
+                          </View>
+                        ))}
+                      </>
+                    ) : null}
+                  </>
+                )}
+                {!!notice && <Text style={styles.notice}>{notice}</Text>}
+                {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+                <Text style={styles.permissionsHeading}>{copy.reasonLabel}</Text>
+                <TextInput
+                  style={[styles.input, styles.reasonInput]}
+                  value={userReason}
+                  onChangeText={setUserReason}
+                  placeholder={copy.reasonLabel}
+                  placeholderTextColor="#8F8980"
+                  maxLength={500}
+                  multiline
+                />
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  disabled={isSavingUser || userReason.trim().length < 8 || (selectedUser.isCurrentAdmin && selectedUser.adminAccessStatus !== 'suspended')}
+                  onPress={changeUserAccess}
+                  style={[
+                    styles.saveButton,
+                    selectedUser.adminAccessStatus !== 'suspended' && styles.suspendButton,
+                    (isSavingUser || userReason.trim().length < 8 || (selectedUser.isCurrentAdmin && selectedUser.adminAccessStatus !== 'suspended')) && styles.disabled,
+                  ]}
+                >
+                  <Text style={styles.saveButtonText}>
+                    {isSavingUser ? '…' : selectedUser.adminAccessStatus === 'suspended' ? copy.reactivate : copy.suspend}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.closeModalButton} onPress={() => setSelectedUser(null)} accessibilityRole="button">
+                  <Text style={styles.closeModalButtonText}>{copy.cancel}</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -522,7 +955,8 @@ const styles = StyleSheet.create({
   eyebrow: { color: COLORS.accent, fontSize: 10, fontWeight: '900', marginBottom: 5 },
   title: { color: COLORS.text, fontSize: 24, fontWeight: '900' },
   subtitle: { color: COLORS.textSoft, fontSize: 13, marginTop: 4 },
-  sectionTabs: { flexDirection: 'row', marginHorizontal: 18, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  sectionTabs: { flexGrow: 0 },
+  sectionTabsContent: { flexDirection: 'row', paddingHorizontal: 18, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   sectionTab: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderBottomWidth: 2, borderBottomColor: 'transparent' },
   sectionTabActive: { borderBottomColor: COLORS.accent },
   sectionTabText: { color: COLORS.textSoft, fontSize: 12, fontWeight: '700' },
@@ -545,7 +979,7 @@ const styles = StyleSheet.create({
   separator: { height: 1, backgroundColor: COLORS.border },
   auditRow: { paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   paymentFilterLabel: { color: COLORS.textSoft, fontSize: 11, fontWeight: '700', marginHorizontal: 18, marginTop: 8, marginBottom: 6 },
-  paymentFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginHorizontal: 18 },
+  paymentFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginHorizontal: 18, marginBottom: 8 },
   paymentFilter: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
   paymentFilterActive: { borderColor: COLORS.accent, backgroundColor: '#F1EAFE' },
   paymentFilterText: { color: COLORS.textSoft, fontSize: 11, fontWeight: '600' },
@@ -591,4 +1025,33 @@ const styles = StyleSheet.create({
   saveButton: { minHeight: 46, justifyContent: 'center', alignItems: 'center', marginTop: 16, backgroundColor: COLORS.accent, borderRadius: 9 },
   disabled: { opacity: 0.55 },
   saveButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
+  downloadsHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  refreshButton: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12, marginBottom: 8, borderRadius: 7, borderWidth: 1, borderColor: COLORS.accent, backgroundColor: '#F1EAFE' },
+  refreshButtonText: { color: COLORS.accent, fontSize: 11, fontWeight: '800' },
+  storeCard: { padding: 14, marginBottom: 10, borderRadius: 12, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
+  storeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  storeName: { color: COLORS.text, fontSize: 14, fontWeight: '900' },
+  storeStatus: { fontSize: 10, fontWeight: '800' },
+  storeStatusPending: { color: '#A45D20' },
+  storeValue: { color: COLORS.text, fontSize: 28, fontWeight: '900', marginTop: 8 },
+  storeMeta: { color: COLORS.textSoft, fontSize: 11, lineHeight: 16, marginTop: 3 },
+  configBox: { padding: 12, marginBottom: 10, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
+  configTitle: { color: COLORS.text, fontSize: 13, fontWeight: '900', marginBottom: 4 },
+  configMeta: { color: COLORS.textSoft, fontSize: 11, lineHeight: 16, marginTop: 4 },
+  codeText: { color: COLORS.accent, fontSize: 11, fontWeight: '800', marginTop: 3 },
+  stepText: { color: COLORS.textSoft, fontSize: 11, lineHeight: 16, marginTop: 5 },
+  detailName: { color: COLORS.text, fontSize: 18, fontWeight: '900' },
+  detailStatus: { marginTop: 6 },
+  detailLoader: { marginVertical: 20 },
+  detailNote: { color: COLORS.textSoft, fontSize: 11, marginTop: 8 },
+  detailStats: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
+  detailStat: { width: '48%', minHeight: 76, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
+  detailStatNote: { color: COLORS.textSoft, fontSize: 10, marginTop: 3 },
+  detailBusinessRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  detailBusinessName: { flex: 1, color: COLORS.text, fontSize: 12, fontWeight: '700' },
+  detailBusinessRole: { color: COLORS.textSoft, fontSize: 11 },
+  reasonInput: { minHeight: 78, paddingTop: 10, textAlignVertical: 'top' },
+  suspendButton: { backgroundColor: COLORS.danger },
+  closeModalButton: { minHeight: 42, alignItems: 'center', justifyContent: 'center', marginTop: 8, marginBottom: 8 },
+  closeModalButtonText: { color: COLORS.textSoft, fontSize: 12, fontWeight: '700' },
 });

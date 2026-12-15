@@ -81,7 +81,7 @@ const AUDIT_FIELDS = new Set([
   'name', 'email', 'phone', 'status', 'tags', 'notes', 'description', 'website', 'location', 'latitude', 'longitude',
   'openingHours', 'deliveryZones', 'designPresetId', 'businessExperience', 'businessTypeId', 'categoryId', 'categoryIds',
   'beautyServiceCategories', 'serviceCategories', 'logo', 'backgroundImage', 'carouselImages', 'galleryImages', 'services', 'setupStatus', 'profileValidatedAt', 'isDraft', 'isVerified',
-  'cancellationReason', 'roleKey', 'permissions', 'enabledModules', 'roleId', 'companyIds',
+  'cancellationReason', 'roleKey', 'permissions', 'enabledModules', 'roleId', 'companyIds', 'adminAccessStatus',
   'moduleKeys', 'labels', 'icon', 'active', 'sortOrder',
   'sku', 'barcode', 'category', 'priceMinor', 'currency', 'reorderPoint', 'stockOnHand', 'reason', 'expiresAt',
   'supplierId', 'lines', 'expectedAt', 'unitCostMinor', 'receivedQuantity',

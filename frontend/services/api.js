@@ -746,7 +746,23 @@ export const getAdminCatalog = async () => {
 
 export const getAdminOverview = async () => {
   const res = await api.get('/admin/overview');
-  return res.data?.data || { totals: {}, companiesByType: [] };
+  return res.data?.data || { totals: {}, companiesByType: [], revenueByCurrency: [] };
+};
+export const getAdminStoreDownloads = async (params = {}) => {
+  const res = await api.get('/admin/store-downloads', { params });
+  return res.data?.data || null;
+};
+export const getAdminUsers = async (params = {}) => {
+  const res = await api.get('/admin/users', { params });
+  return res.data;
+};
+export const getAdminUser = async (userId) => {
+  const res = await api.get(`/admin/users/${encodeURIComponent(userId)}`);
+  return res.data?.data || null;
+};
+export const updateAdminUserAccess = async (userId, payload) => {
+  const res = await api.patch(`/admin/users/${encodeURIComponent(userId)}/access`, payload);
+  return res.data?.data || null;
 };
 
 export const getAdminBusinesses = async (params = {}) => {

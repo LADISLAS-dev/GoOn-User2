@@ -6,7 +6,7 @@ import {
   ChevronDown, ChevronLeft, ChevronRight, CircleDashed, Clock3, CreditCard, FileText, Headset, Heart, Home, LayoutDashboard,
   Eye, LockKeyhole, LogOut, MapPin, MessageCircle, Package, RefreshCw, Rocket, Search, Send, ShieldCheck, ShoppingBag, SlidersHorizontal,
   UserCog, UserRound, Users, Wifi, X, ArrowUpRight, Plus, Copy, KeyRound, Save, Paperclip, ShoppingCart, Image, Pencil, Trash2, Gift,
-  Trophy, Sparkles, Layers,
+  Trophy, Sparkles, Layers, Download,
 } from 'lucide-react'
 import { API_BASE, apiRequest, downloadApiFile, queryString, uploadAttachment } from './api'
 import GamificationPanel from './GamificationPanel'
@@ -32,6 +32,7 @@ const previewUser = previewMode ? {
 
 const navigation = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, available: true },
+  { id: 'downloads', label: 'Téléchargements', icon: Download, available: true },
   { id: 'businesses', label: 'Businesses', icon: Building2, available: true },
   { id: 'payments', label: 'Payments', icon: CreditCard, available: true },
   { id: 'catalog', label: 'Catalog', icon: Package, available: true },
@@ -260,6 +261,7 @@ function App() {
         </header>
         <div className="page-content" ref={pageContentRef}>
           {section === 'overview' && <OverviewPage tokenUser={user} onReviewBusinesses={() => { setBusinessVerificationNavigation('unverified'); setSection('businesses') }} onReviewModeration={() => setSection('moderation')} onReviewSupport={() => { setSupportPriorityNavigation('urgent'); setSection('support') }} />}
+          {section === 'downloads' && <StoreDownloadsPage tokenUser={user} />}
           {section === 'businesses' && <BusinessesPage tokenUser={user} initialCompanyId={businessNavigationId} initialVerificationFilter={businessVerificationNavigation} />}
           {section === 'orders' && <OrdersPage tokenUser={user} />}
           {section === 'subscriptions' && <SubscriptionsPage tokenUser={user} />}
@@ -482,6 +484,200 @@ function FilterDropdown({ label, value, options, onChange, disabled = false, cla
 
 function MetricCard({ label, value, note, icon: Icon, tone }) {
   return <article className="metric-card"><div className={`metric-icon ${tone}`}><Icon size={18} /></div><span className="metric-label">{label}</span><strong className="metric-value">{value ?? '—'}</strong><span className="metric-note">{note}</span></article>
+}
+
+const STORE_DOWNLOAD_SETUP = {
+  apple: {
+    title: 'App Store Connect',
+    subtitle: 'API officielle App Store Connect',
+    icon: ShoppingBag,
+    vars: [
+      { name: 'APP_STORE_ISSUER_ID', hint: 'Issuer ID de la clé API (App Store Connect > Utilisateurs et accès > Intégrations).' },
+      { name: 'APP_STORE_KEY_ID', hint: 'Key ID de la clé API.' },
+      { name: 'APP_STORE_PRIVATE_KEY', hint: 'Contenu du fichier .p8, ou utiliser APP_STORE_PRIVATE_KEY_PATH.' },
+      { name: 'APP_STORE_APP_ID', hint: 'ID numérique de l’app. Par défaut : 6783525610.' },
+    ],
+    steps: [
+      'Dans App Store Connect, ouvre Utilisateurs et accès > Intégrations > API App Store Connect.',
+      'Crée une clé avec le rôle Admin. Copie l’Issuer ID, le Key ID et le contenu du fichier .p8.',
+      'Ajoute les variables dans le backend, puis redémarre-le.',
+      'Actualise cette page. Les premiers rapports arrivent sous 24 à 48 h.',
+    ],
+  },
+  google: {
+    title: 'Google Play Console',
+    subtitle: 'Rapports Cloud Storage',
+    icon: Package,
+    vars: [
+      { name: 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON', hint: 'JSON du compte de service, ou utiliser _PATH, ou l’e-mail + la clé privée.' },
+      { name: 'GOOGLE_PLAY_REPORTS_BUCKET', hint: 'Bucket des rapports du Play Console (ex. pubsite_prod_rev_…).' },
+      { name: 'GOOGLE_PLAY_PACKAGE_NAME', hint: 'Nom du package Android. Par défaut : com.notificationapp.test.' },
+    ],
+    steps: [
+      'Dans Google Cloud, active l’API Cloud Storage et crée une clé de compte de service.',
+      'Dans Play Console > Utilisateurs et permissions, invite l’e-mail du compte de service avec l’accès aux rapports en masse.',
+      'Ajoute le JSON du compte de service et le bucket des rapports dans le backend, puis redémarre-le.',
+      'Vérifie le nom du package. Les rapports Google Play sont mensuels.',
+    ],
+  },
+}
+
+function StoreDownloadsPage({ tokenUser }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(!previewMode)
+  const [error, setError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    setLoading(true)
+    setError('')
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/store-downloads?refresh=${reloadKey ? 1 : 0}`, { token }))
+      .then((result) => { if (active) setData(result.data) })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, reloadKey])
+  const apple = data?.apple || {}
+  const google = data?.google || {}
+  const refresh = () => setReloadKey((key) => key + 1)
+  const friendlyError = /not found|404/i.test(error || '')
+    ? 'Route des téléchargements indisponible sur le backend déployé. Déploie le backend avec la route /admin/store-downloads, puis actualise.'
+    : error
+  const stateOf = (platform) => {
+    if (previewMode) return 'not_configured'
+    if (loading && !data) return 'loading'
+    if (!data) return 'unavailable'
+    return platform?.status || 'error'
+  }
+  const statusLabel = (state) => ({
+    ok: 'Connecté', pending: 'En attente', not_configured: 'Non configuré', error: 'Erreur', loading: 'Chargement', unavailable: 'Indisponible',
+  }[state] || 'Erreur')
+  const statusTone = (state) => (
+    state === 'ok' ? 'ok' : state === 'pending' ? 'pending' : state === 'not_configured' || state === 'loading' ? 'idle' : 'danger'
+  )
+  const renderPill = (state) => <span className={`store-dl-pill ${statusTone(state)}`}><i />{statusLabel(state)}</span>
+
+  const renderStoreCard = (key, platform) => {
+    const config = STORE_DOWNLOAD_SETUP[key]
+    const Icon = config.icon
+    const state = stateOf(platform)
+    const isApple = key === 'apple'
+    const meta = isApple ? `App ID ${platform.appId || '6783525610'}` : (platform.packageName || 'com.notificationapp.test')
+    const stateCopy = {
+      pending: { title: 'Rapports en cours de préparation', text: platform.message || 'Les données seront disponibles après le traitement par le store.' },
+      not_configured: { title: 'Identifiants manquants', text: 'Ajoute les variables du guide ci-dessous, puis actualise.' },
+      error: { title: 'Lecture impossible', text: platform.message || 'Vérifie les identifiants et réessaie.' },
+      unavailable: { title: 'Service indisponible', text: 'Déploie le backend avec la nouvelle route, puis actualise.' },
+    }[state] || { title: 'Aucune donnée', text: 'Aucune donnée disponible pour le moment.' }
+    return (
+      <article className={`store-dl-card store-dl-${key}`} key={key}>
+        <div className="store-dl-card-head">
+          <div className="store-dl-identity">
+            <span className={`store-dl-icon ${key}`}><Icon size={19} /></span>
+            <div><h2>{config.title}</h2><span>{meta}</span></div>
+          </div>
+          {renderPill(state)}
+        </div>
+        {state === 'loading' ? (
+          <div className="store-dl-skeleton" aria-label="Chargement">
+            <i className="store-dl-skeleton-value" /><i className="store-dl-skeleton-line" /><i /><i />
+          </div>
+        ) : state === 'ok' ? (
+          <>
+            <div className="store-dl-hero">
+              <strong>{previewMode ? '—' : number(isApple ? platform.totalDownloads : platform.totalInstalls)}</strong>
+              <span>{isApple ? 'téléchargements sur la période' : 'installations sur la période'}</span>
+            </div>
+            <div className="store-dl-breakdown">
+              {isApple ? (
+                <>
+                  <div><span>Premiers téléchargements</span><b>{number(platform.firstTimeDownloads)}</b></div>
+                  <div><span>Retéléchargements</span><b>{number(platform.redownloads)}</b></div>
+                </>
+              ) : (
+                <>
+                  <div><span>Installations utilisateurs</span><b>{number(platform.totalUserInstalls)}</b></div>
+                  <div><span>Désinstallations</span><b>{number(platform.totalUninstalls)}</b></div>
+                </>
+              )}
+            </div>
+            <div className="store-dl-foot">
+              {platform.periodStart ? <span><CalendarDays size={12} /> {platform.periodStart} → {platform.periodEnd}</span> : <span>Période indisponible</span>}
+              <span>{platform.daily?.length ? `${platform.daily.length} jours` : isApple ? '' : `${platform.reportCount || 0} rapport(s)`}</span>
+            </div>
+          </>
+        ) : (
+          <div className="store-dl-state">
+            <b>{stateCopy.title}</b>
+            <p>{stateCopy.text}</p>
+          </div>
+        )}
+      </article>
+    )
+  }
+
+  const renderGuide = (key, platform) => {
+    const config = STORE_DOWNLOAD_SETUP[key]
+    const Icon = config.icon
+    const state = stateOf(platform)
+    const missing = new Set(platform?.missing || [])
+    const open = state === 'not_configured' || state === 'error' || state === 'unavailable'
+    return (
+      <details className="store-dl-guide-card" open={open} key={key}>
+        <summary>
+          <span className="store-dl-identity">
+            <span className={`store-dl-icon ${key}`}><Icon size={18} /></span>
+            <span><b>{config.title}</b><small>{config.subtitle}</small></span>
+          </span>
+          <span className="store-dl-summary-right">{renderPill(state)}<ChevronDown size={15} className="store-dl-chevron" /></span>
+        </summary>
+        <div className="store-dl-guide-body">
+          <div className="store-dl-block">
+            <span className="store-dl-label">Variables backend</span>
+            <div className="store-dl-vars">
+              {config.vars.map((item) => (
+                <div className="store-dl-var" key={item.name}>
+                  <div className="store-dl-var-head">
+                    <code>{item.name}</code>
+                    {missing.has(item.name) && <span className="store-dl-missing">Manquant</span>}
+                  </div>
+                  <p>{item.hint}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="store-dl-block">
+            <span className="store-dl-label">Étapes de connexion</span>
+            <ol className="store-dl-steps">
+              {config.steps.map((step) => <li key={step}>{step}</li>)}
+            </ol>
+          </div>
+        </div>
+      </details>
+    )
+  }
+
+  const showCards = previewMode || loading && !data || Boolean(data)
+
+  return <div className="store-dl-page">
+    <PageHeading eyebrow="DIFFUSION DE L’APP" title="Téléchargements des stores" description="Statistiques App Store et Google Play via les API officielles." action={<button className="secondary-button" onClick={refresh} disabled={loading}><RefreshCw size={15} /> Actualiser</button>} />
+    {friendlyError && !previewMode && <ErrorBanner message={friendlyError} onRetry={refresh} />}
+    {showCards && <div className="store-dl-summary-grid">
+      {renderStoreCard('apple', apple)}
+      {renderStoreCard('google', google)}
+    </div>}
+    <section className="store-dl-guide">
+      <div className="store-dl-section-head">
+        <div><span className="eyebrow">CONFIGURATION</span><h2>Identifiants et étapes de connexion</h2></div>
+        <span className="panel-meta">Variables d’environnement du backend</span>
+      </div>
+      <div className="store-dl-guide-grid">
+        {renderGuide('apple', apple)}
+        {renderGuide('google', google)}
+      </div>
+    </section>
+  </div>
 }
 
 function OverviewPage({ tokenUser, onReviewBusinesses, onReviewModeration, onReviewSupport }) {
