@@ -602,6 +602,32 @@ function StoreDownloadsPage({ tokenUser }) {
                 </>
               )}
             </div>
+            {(() => {
+              const days = Array.isArray(platform.daily) ? platform.daily : []
+              if (!days.length) return null
+              const series = days.map((day) => ({
+                date: day.date,
+                value: Math.max(0, Number(isApple ? (day.downloads ?? (Number(day.firstTimeDownloads || 0) + Number(day.redownloads || 0))) : day.installs) || 0),
+              }))
+              const maxValue = Math.max(1, ...series.map((item) => item.value))
+              const chartTitle = isApple ? 'Téléchargements par jour' : 'Installations par jour'
+              return (
+                <div className="store-dl-chart">
+                  <div className="store-dl-chart-head"><span>{chartTitle}</span><span>Max {number(maxValue)}</span></div>
+                  <div className="store-dl-bars" role="img" aria-label={`${chartTitle} : ${series.map((item) => `${item.date} ${number(item.value)}`).join(', ')}`}>
+                    {series.map((item) => (
+                      <span
+                        key={item.date}
+                        className={`store-dl-bar ${item.value === 0 ? 'is-zero' : ''}`}
+                        style={{ height: `${Math.max(4, Math.round((item.value / maxValue) * 100))}%` }}
+                        title={`${item.date} : ${number(item.value)}`}
+                      />
+                    ))}
+                  </div>
+                  <div className="store-dl-chart-axis"><span>{series[0].date}</span><span>{series[series.length - 1].date}</span></div>
+                </div>
+              )
+            })()}
             <div className="store-dl-foot">
               {platform.periodStart ? <span><CalendarDays size={12} /> {platform.periodStart} → {platform.periodEnd}</span> : <span>Période indisponible</span>}
               <span>{platform.daily?.length ? `${platform.daily.length} jours` : isApple ? '' : `${platform.reportCount || 0} rapport(s)`}</span>

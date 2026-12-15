@@ -95,6 +95,7 @@ export default function ProAdminCatalogScreen() {
         overview: 'Vue globale', downloads: 'Téléchargements', users: 'Utilisateurs', businesses: 'Entreprises', types: 'Domaines', modules: 'Modules', audit: 'Historique', payments: 'Paiements restaurant', addType: 'Nouveau domaine',
         downloadsTitle: 'Téléchargements de l’app', refresh: 'Actualiser', appStore: 'App Store', playStore: 'Play Store', totalDownloads: 'Téléchargements sur la période', installs: 'Installations', configured: 'Configuré',
         firstTime: 'Premiers téléchargements', redownloads: 'Retéléchargements', userInstalls: 'Installations utilisateurs', uninstalls: 'Désinstallations', period: 'Période',
+        downloadsPerDay: 'Téléchargements par jour', installsPerDay: 'Installations par jour', maxPerDay: 'Max',
         statusOk: 'Connecté', pending: 'En attente', notConfigured: 'Non configuré', errorStatus: 'Erreur',
         storeConfigTitle: 'Configuration des identifiants', missingVars: 'Variables backend à définir :',
         appleSteps: [
@@ -143,6 +144,7 @@ export default function ProAdminCatalogScreen() {
         overview: 'Overview', downloads: 'Downloads', users: 'Users', businesses: 'Businesses', types: 'Business types', modules: 'Modules', audit: 'History', payments: 'Restaurant payments', addType: 'New business type',
         downloadsTitle: 'App downloads', refresh: 'Refresh', appStore: 'App Store', playStore: 'Play Store', totalDownloads: 'Downloads in period', installs: 'Installs', configured: 'Configured',
         firstTime: 'First-time downloads', redownloads: 'Redownloads', userInstalls: 'User installs', uninstalls: 'Uninstalls', period: 'Period',
+        downloadsPerDay: 'Downloads per day', installsPerDay: 'Installs per day', maxPerDay: 'Max',
         statusOk: 'Connected', pending: 'Pending', notConfigured: 'Not configured', errorStatus: 'Error',
         storeConfigTitle: 'Credential setup', missingVars: 'Backend variables to set:',
         appleSteps: [
@@ -492,6 +494,36 @@ export default function ProAdminCatalogScreen() {
     status === 'ok' ? copy.statusOk : status === 'pending' ? copy.pending : status === 'not_configured' ? copy.notConfigured : copy.errorStatus
   );
 
+  const renderDailyChart = (platform, isApple) => {
+    const days = Array.isArray(platform?.daily) ? platform.daily : [];
+    if (!days.length) return null;
+    const series = days.map((day) => ({
+      date: day.date,
+      value: Math.max(0, Number(isApple ? (day.downloads ?? ((day.firstTimeDownloads || 0) + (day.redownloads || 0))) : day.installs) || 0),
+    }));
+    const maxValue = Math.max(1, ...series.map((item) => item.value));
+    const chartTitle = isApple ? copy.downloadsPerDay : copy.installsPerDay;
+    return (
+      <View style={styles.dailyChart}>
+        <View style={styles.dailyChartHead}>
+          <Text style={styles.dailyChartTitle}>{chartTitle}</Text>
+          <Text style={styles.dailyChartMax}>{copy.maxPerDay} {maxValue.toLocaleString(locale)}</Text>
+        </View>
+        <View style={styles.dailyBars} accessible accessibilityLabel={`${chartTitle}: ${series.map((item) => `${item.date} ${item.value}`).join(', ')}`}>
+          {series.map((item) => (
+            <View key={item.date} style={styles.dailyBarSlot}>
+              <View style={[styles.dailyBar, isApple ? styles.dailyBarApple : styles.dailyBarGoogle, item.value === 0 && styles.dailyBarZero, { height: Math.max(3, Math.round((item.value / maxValue) * 44)) }]} />
+            </View>
+          ))}
+        </View>
+        <View style={styles.dailyChartAxis}>
+          <Text style={styles.dailyChartAxisLabel}>{series[0].date}</Text>
+          <Text style={styles.dailyChartAxisLabel}>{series[series.length - 1].date}</Text>
+        </View>
+      </View>
+    );
+  };
+
   const renderStoreConfig = (title, platform, steps) => {
     const missing = platform?.missing || [];
     return (
@@ -623,6 +655,7 @@ export default function ProAdminCatalogScreen() {
                     <Text style={styles.storeMeta}>{copy.totalDownloads}</Text>
                     <Text style={styles.storeMeta}>{copy.firstTime}: {Number(storeDownloads.apple.firstTimeDownloads || 0).toLocaleString(locale)} · {copy.redownloads}: {Number(storeDownloads.apple.redownloads || 0).toLocaleString(locale)}</Text>
                     {!!storeDownloads.apple.periodStart && <Text style={styles.storeMeta}>{copy.period}: {storeDownloads.apple.periodStart} → {storeDownloads.apple.periodEnd}</Text>}
+                    {renderDailyChart(storeDownloads.apple, true)}
                   </>
                 ) : <Text style={styles.storeMeta}>{storeDownloads.apple?.message}</Text>}
               </View>
@@ -639,6 +672,7 @@ export default function ProAdminCatalogScreen() {
                     <Text style={styles.storeMeta}>{copy.installs}</Text>
                     <Text style={styles.storeMeta}>{copy.userInstalls}: {Number(storeDownloads.google.totalUserInstalls || 0).toLocaleString(locale)} · {copy.uninstalls}: {Number(storeDownloads.google.totalUninstalls || 0).toLocaleString(locale)}</Text>
                     {!!storeDownloads.google.periodStart && <Text style={styles.storeMeta}>{copy.period}: {storeDownloads.google.periodStart} → {storeDownloads.google.periodEnd}</Text>}
+                    {renderDailyChart(storeDownloads.google, false)}
                   </>
                 ) : <Text style={styles.storeMeta}>{storeDownloads.google?.message}</Text>}
               </View>
@@ -1035,6 +1069,18 @@ const styles = StyleSheet.create({
   storeStatusPending: { color: '#A45D20' },
   storeValue: { color: COLORS.text, fontSize: 28, fontWeight: '900', marginTop: 8 },
   storeMeta: { color: COLORS.textSoft, fontSize: 11, lineHeight: 16, marginTop: 3 },
+  dailyChart: { marginTop: 10, padding: 10, borderRadius: 9, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
+  dailyChartHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 },
+  dailyChartTitle: { color: COLORS.text, fontSize: 10, fontWeight: '800' },
+  dailyChartMax: { color: COLORS.textSoft, fontSize: 9 },
+  dailyBars: { height: 46, flexDirection: 'row', alignItems: 'flex-end', gap: 2 },
+  dailyBarSlot: { flex: 1, height: 46, justifyContent: 'flex-end' },
+  dailyBar: { width: '100%', borderRadius: 2 },
+  dailyBarApple: { backgroundColor: '#3D8393' },
+  dailyBarGoogle: { backgroundColor: '#3E9B65' },
+  dailyBarZero: { opacity: 0.35 },
+  dailyChartAxis: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  dailyChartAxisLabel: { color: COLORS.textSoft, fontSize: 8 },
   configBox: { padding: 12, marginBottom: 10, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
   configTitle: { color: COLORS.text, fontSize: 13, fontWeight: '900', marginBottom: 4 },
   configMeta: { color: COLORS.textSoft, fontSize: 11, lineHeight: 16, marginTop: 4 },

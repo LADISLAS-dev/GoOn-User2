@@ -4260,6 +4260,16 @@
 .store-dl-breakdown div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .store-dl-breakdown span { color: #68636F; font-size: 9px; }
 .store-dl-breakdown b { color: #19171D; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.store-dl-chart { margin-top: 12px; padding: 10px 12px; border: 1px solid #F1EFF4; border-radius: 9px; background: #FFFFFF; }
+.store-dl-chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; color: #68636F; font-size: 9px; }
+.store-dl-chart-head span:first-child { color: #55515D; font-weight: 650; }
+.store-dl-bars { height: 46px; display: flex; align-items: flex-end; justify-content: space-between; gap: 2px; }
+.store-dl-bar { flex: 1 1 0; min-width: 2px; max-width: 24px; display: block; border-radius: 3px 3px 1px 1px; background: #3D8393; transition: background 0.15s ease; }
+.store-dl-bar:hover { background: #245B6A; }
+.store-dl-google .store-dl-bar { background: #3E9B65; }
+.store-dl-google .store-dl-bar:hover { background: #157347; }
+.store-dl-bar.is-zero { opacity: 0.35; }
+.store-dl-chart-axis { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; color: #8A8491; font-size: 8px; font-variant-numeric: tabular-nums; }
 .store-dl-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 12px; color: #68636F; font-size: 10px; }
 .store-dl-foot span:first-child { display: flex; align-items: center; gap: 5px; }
 .store-dl-state { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 10px 0 2px; }
