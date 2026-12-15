@@ -85,6 +85,8 @@ const { startWebhookWorker } = require('./services/webhookService');
 const { registerOrderEventBridge } = require('./services/integrationEventService');
 const { processMessageRetries } = require('./services/integrationMessagingService');
 const { handleEmailBounce } = require('./routes/integrationProviderWebhookRoutes');
+const paymentRoutes = require('./routes/paymentRoutes');
+const { paymentsHealthHandler } = require('./routes/paymentHealthRoutes');
 const { startMerchantCampaignWorker, stopMerchantCampaignWorker } = require('./services/merchantCampaignWorker');
 const gamificationRoutes = require('./routes/gamificationRoutes');
 const gamificationAdminRoutes = require('./routes/gamificationAdminRoutes');
@@ -102,6 +104,7 @@ app.use(compressionMiddleware);
 app.use(corsMiddleware);
 app.use(rateLimiter);
 app.post('/online-payments/webhooks/stripe', express.raw({ type: 'application/json' }), stripeWebhookHandler);
+app.post('/api/payments/stripe/webhook', express.raw({ type: 'application/json' }), stripeWebhookHandler);
 app.post('/subscriptions/webhooks/stripe', express.raw({ type: 'application/json' }), handleSubscriptionWebhook);
 app.post('/integrations/providers/email/bounce', express.raw({ type: 'application/json', limit: '256kb' }), handleEmailBounce);
 app.use(express.json({ limit: '1mb' }));
@@ -162,6 +165,9 @@ app.use('/ai', aiIntelligenceRoutes);
 app.use('/ai', aiAssistantRoutes);
 app.use('/online-payments', onlinePaymentRoutes);
 app.use('/online-payments/webhooks', providerWebhookRoutes);
+// Canonical payment API namespace. Legacy paths stay available above and under /payment-accounts.
+app.use('/api/payments/accounts', paymentAccountRoutes);
+app.use('/api/payments', paymentRoutes);
 
 /* ================= HEALTH AND METRICS ================= */
 app.get('/', (req, res) => {
@@ -187,6 +193,7 @@ app.get('/health', (req, res) => {
 });
 app.get('/health/live', healthLive);
 app.get('/health/ready', healthReady);
+app.get('/health/payments', paymentsHealthHandler);
 app.get('/metrics', metricsEndpoint);
 
 app.use(notFound);

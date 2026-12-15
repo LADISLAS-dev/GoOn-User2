@@ -8,6 +8,7 @@ const {
   authorizePaypalOrder,
   verifyStripeCheckoutSession,
 } = require('../services/onlinePaymentService');
+const paymentLogger = require('../utils/paymentLogger');
 
 const router = express.Router();
 
@@ -28,7 +29,7 @@ function appReturnUrl(recordId, status, isAppointment = false) {
   return url.toString();
 }
 
-router.get('/stripe/return', async (req, res) => {
+async function stripeReturnHandler(req, res) {
   let order;
   let appointment;
   try {
@@ -58,14 +59,15 @@ router.get('/stripe/return', async (req, res) => {
       changedFields: ['paymentStatus'],
     });
     return res.redirect(returnToApp('authorized'));
-  } catch (_) {
+  } catch (error) {
+    paymentLogger.error('return', error, { provider: 'stripe' });
     if (appointment) return res.redirect(appReturnUrl(appointment._id, 'failed', true));
     if (order) return res.redirect(appReturnUrl(order._id, 'failed'));
     return res.status(503).send('Impossible de vérifier le paiement.');
   }
-});
+}
 
-router.get('/paypal/return', async (req, res) => {
+async function paypalReturnHandler(req, res) {
   let order;
   let appointment;
   try {
@@ -95,14 +97,15 @@ router.get('/paypal/return', async (req, res) => {
       changedFields: ['paymentStatus'],
     });
     return res.redirect(returnToApp('authorized'));
-  } catch (_) {
+  } catch (error) {
+    paymentLogger.error('return', error, { provider: 'paypal' });
     if (appointment) return res.redirect(appReturnUrl(appointment._id, 'failed', true));
     if (order) return res.redirect(appReturnUrl(order._id, 'failed'));
     return res.status(503).send('Impossible de vérifier le paiement.');
   }
-});
+}
 
-router.get('/cancel', async (req, res) => {
+async function cancelHandler(req, res) {
   const appointmentId = String(req.query.appointmentId || '').trim();
   if (mongoose.Types.ObjectId.isValid(appointmentId)) {
     try {
@@ -125,6 +128,14 @@ router.get('/cancel', async (req, res) => {
   } catch (_) {
     return res.status(503).send('Impossible de retourner dans GoOn.');
   }
-});
+}
+
+router.get('/stripe/return', stripeReturnHandler);
+router.get('/paypal/return', paypalReturnHandler);
+router.get('/cancel', cancelHandler);
+
+router.stripeReturnHandler = stripeReturnHandler;
+router.paypalReturnHandler = paypalReturnHandler;
+router.cancelHandler = cancelHandler;
 
 module.exports = router;

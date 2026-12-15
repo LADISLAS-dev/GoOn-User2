@@ -10,8 +10,12 @@ const salesOrderPaymentSchema = new mongoose.Schema(
     currency: { type: String, required: true, uppercase: true, minlength: 3, maxlength: 3 },
     method: { type: String, enum: ['cash', 'bank_transfer', 'card_manual', 'mobile_money_manual', 'other', 'stripe', 'paypal'], required: true },
     reference: { type: String, default: '', trim: true, maxlength: 100 },
-    status: { type: String, enum: ['captured', 'refunded'], default: 'captured', index: true },
+    status: { type: String, enum: ['captured', 'partially_refunded', 'refunded'], default: 'captured', index: true },
     providerTransactionId: { type: String, default: '', trim: true },
+    refundedMinor: { type: Number, default: 0, min: 0 },
+    refundedAt: { type: Date, default: null },
+    refundReason: { type: String, default: '', trim: true, maxlength: 300 },
+    lastRefundId: { type: String, default: '', trim: true, maxlength: 200 },
     receivedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }

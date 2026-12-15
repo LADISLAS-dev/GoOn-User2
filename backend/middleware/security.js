@@ -62,6 +62,8 @@ const rateLimiter = rateLimit({
     || req.path.startsWith('/health/')
     || req.path === '/metrics'
     || req.path.startsWith('/online-payments/webhooks/')
+    || req.path.startsWith('/api/payments/stripe/webhook')
+    || req.path.startsWith('/api/payments/paypal/webhook')
     || req.path.startsWith('/subscriptions/webhooks/'),
   message: { error: 'Too many requests. Try again later.' },
 });

@@ -38,6 +38,20 @@ services:
         sync: false
       - key: ONLINE_PAYMENT_API_BASE_URL
         sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: PAYPAL_WEBHOOK_ID
+        sync: false
+      - key: PAYPAL_RETURN_URL
+        sync: false
+      - key: PAYPAL_CANCEL_URL
+        sync: false
+      - key: STRIPE_RETURN_URL
+        sync: false
+      - key: STRIPE_CANCEL_URL
+        sync: false
+      - key: PAYMENT_SESSION_TTL_MINUTES
+        sync: false
       - key: KEEP_ALIVE_URL
         sync: false
 

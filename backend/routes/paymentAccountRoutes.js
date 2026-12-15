@@ -13,7 +13,7 @@ const {
 
 const router = express.Router();
 
-router.get('/stripe/oauth/callback', async (req, res) => {
+async function stripeOAuthCallbackHandler(req, res) {
   const returnUrl = String(process.env.STRIPE_CONNECT_RETURN_URL || process.env.ONLINE_PAYMENT_RETURN_URL || '').trim();
   if (!returnUrl) {
     return res.status(503).send('Le retour Stripe Connect n’est pas configuré.');
@@ -33,7 +33,9 @@ router.get('/stripe/oauth/callback', async (req, res) => {
     destination.searchParams.set('stripeConnect', 'error');
     return res.redirect(destination.toString());
   }
-});
+}
+
+router.get('/stripe/oauth/callback', stripeOAuthCallbackHandler);
 
 router.use(authMiddleware);
 
@@ -99,5 +101,7 @@ router.post('/company/:companyId/paypal/connect', async (req, res) => {
     return res.status(error.status || 502).json({ error: error.message || 'Impossible de démarrer la connexion PayPal.' });
   }
 });
+
+router.stripeOAuthCallbackHandler = stripeOAuthCallbackHandler;
 
 module.exports = router;

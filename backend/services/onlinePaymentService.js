@@ -9,6 +9,17 @@ const { commitCouponReservation } = require('./promotionCouponService');
 const { logAuditEvent } = require('./auditLogService');
 const { getPaypalBaseUrl, getStripeMode, paypalAccessToken } = require('./paymentAccountService');
 const { publishIntegrationEventSafe } = require('./integrationEventService');
+const {
+  getConfiguredPaymentApiBaseUrl,
+  getPaymentsApiBaseUrl,
+  getPaypalReturnUrl,
+  getStripeReturnUrl,
+  getPaypalCancelUrl,
+  getStripeCancelUrl,
+  getStripeWebhookSecret,
+} = require('../utils/paymentConfig');
+const { recordPaymentTransaction, recordCaptureTransaction, updatePaymentTransactionsStatus } = require('./paymentTransactionService');
+const paymentLogger = require('../utils/paymentLogger');
 
 function fail(status, message) {
   return Object.assign(new Error(message), { status });
@@ -21,9 +32,16 @@ function getStripe() {
 }
 
 function getOnlinePaymentApiBaseUrl() {
-  const value = String(process.env.ONLINE_PAYMENT_API_BASE_URL || '').trim().replace(/\/$/, '');
-  if (!/^https:\/\//i.test(value)) throw fail(503, 'Une URL HTTPS publique est requise pour les retours de paiement.');
-  return value;
+  return getPaymentsApiBaseUrl();
+}
+
+function getPaymentTransactionTargets(payment) {
+  const appointment = isAppointmentPayment(payment);
+  return {
+    orderId: appointment ? null : payment._id,
+    appointmentId: appointment ? payment._id : null,
+    customerId: appointment ? (payment.senderId || null) : (payment.createdBy || null),
+  };
 }
 
 function getCompanyPaymentAccount(company, provider) {
@@ -47,9 +65,8 @@ function getPaymentMetadata(payment, company) {
     : { salesOrderId: String(payment._id), companyId: String(company._id) };
 }
 
-function getPaymentCancelUrl(payment) {
-  const key = isAppointmentPayment(payment) ? 'appointmentId' : 'orderId';
-  return `${getOnlinePaymentApiBaseUrl()}/online-payments/cancel?${key}=${encodeURIComponent(payment._id)}`;
+function getPaymentCancelUrl(payment, provider = payment?.paymentMethod) {
+  return provider === 'paypal' ? getPaypalCancelUrl(payment) : getStripeCancelUrl(payment);
 }
 
 function calculateStripeApplicationFee(amountMinor) {
@@ -84,7 +101,7 @@ function assertOnlinePaymentReady(paymentMethod, currency, company) {
   getCompanyPaymentAccount(company, paymentMethod);
   if (paymentMethod === 'stripe') {
     getStripe();
-    if (!process.env.STRIPE_CONNECT_WEBHOOK_SECRET) throw fail(503, 'Le webhook Stripe Connect n’est pas configuré.');
+    if (!getStripeWebhookSecret()) throw fail(503, 'Le webhook Stripe Connect n’est pas configuré.');
   } else {
     if (!process.env.PAYPAL_CLIENT_ID || !process.env.PAYPAL_CLIENT_SECRET || !process.env.PAYPAL_PARTNER_ID) {
       throw fail(503, 'PayPal Commerce Platform n’est pas configuré sur le serveur.');
@@ -94,14 +111,14 @@ function assertOnlinePaymentReady(paymentMethod, currency, company) {
 }
 
 function getPublicPaymentOptions(company) {
-  const apiBase = String(process.env.ONLINE_PAYMENT_API_BASE_URL || '').trim();
+  const apiBase = getConfiguredPaymentApiBaseUrl();
   const appReturn = String(process.env.ONLINE_PAYMENT_RETURN_URL || '').trim();
   const urlsReady = /^https:\/\//i.test(apiBase) && /^https:\/\//i.test(appReturn);
   return {
     stripe: Boolean(
       urlsReady
       && process.env.STRIPE_SECRET_KEY
-      && process.env.STRIPE_CONNECT_WEBHOOK_SECRET
+      && getStripeWebhookSecret()
       && company.paymentAccounts?.stripe?.accountId
       && company.paymentAccounts?.stripe?.mode === getStripeMode()
       && company.paymentAccounts?.stripe?.chargesEnabled
@@ -171,17 +188,37 @@ async function createStripeCheckoutSession(order, company) {
           metadata,
     },
         metadata,
-    success_url: `${apiBase}/online-payments/stripe/return?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: getPaymentCancelUrl(order),
+    success_url: getStripeReturnUrl(),
+        cancel_url: getPaymentCancelUrl(order, 'stripe'),
   }, { stripeAccount: account.accountId, idempotencyKey: `goon_checkout_${order._id}` });
   if (!session.url) throw new Error('Stripe n’a pas retourné de lien de paiement.');
+  const targets = getPaymentTransactionTargets(order);
+  await recordPaymentTransaction({
+    idempotencyKey: `create:stripe:checkout:${order._id}:${session.id}`,
+    provider: 'stripe',
+    externalId: session.payment_intent || session.id,
+    amount: order.totalMinor,
+    currency: order.currency,
+    orderId: targets.orderId,
+    appointmentId: targets.appointmentId,
+    merchantId: company._id,
+    customerId: targets.customerId,
+    status: 'pending',
+  }).catch(() => null);
+  paymentLogger.create('stripe', {
+    orderId: targets.orderId ? String(targets.orderId) : undefined,
+    appointmentId: targets.appointmentId ? String(targets.appointmentId) : undefined,
+    companyId: String(company._id),
+    transactionId: session.id,
+    amountMinor: order.totalMinor,
+    currency: order.currency,
+  });
   return { url: session.url, stripeCheckoutSessionId: session.id, stripePaymentIntentId: session.payment_intent || '' };
 }
 
 async function createPaypalOrder(order, company) {
   assertOnlineOrder(order);
   const account = getCompanyPaymentAccount(company, 'paypal');
-  const apiBase = getOnlinePaymentApiBaseUrl();
   const payload = await paypalRequest('/v2/checkout/orders', {
     method: 'POST',
     merchantId: account.merchantId,
@@ -198,8 +235,8 @@ async function createPaypalOrder(order, company) {
       payment_source: {
         paypal: {
           experience_context: {
-            return_url: `${apiBase}/online-payments/paypal/return`,
-            cancel_url: getPaymentCancelUrl(order),
+            return_url: getPaypalReturnUrl(),
+            cancel_url: getPaymentCancelUrl(order, 'paypal'),
             user_action: 'PAY_NOW',
             shipping_preference: 'NO_SHIPPING',
           },
@@ -209,6 +246,27 @@ async function createPaypalOrder(order, company) {
   });
   const approvalUrl = payload.links?.find((link) => ['payer-action', 'approve'].includes(link.rel))?.href;
   if (!payload.id || !approvalUrl) throw new Error('PayPal n’a pas retourné de lien de validation.');
+  const targets = getPaymentTransactionTargets(order);
+  await recordPaymentTransaction({
+    idempotencyKey: `create:paypal:order:${order._id}:${payload.id}`,
+    provider: 'paypal',
+    externalId: payload.id,
+    amount: order.totalMinor,
+    currency: order.currency,
+    orderId: targets.orderId,
+    appointmentId: targets.appointmentId,
+    merchantId: company._id,
+    customerId: targets.customerId,
+    status: 'pending',
+  }).catch(() => null);
+  paymentLogger.create('paypal', {
+    orderId: targets.orderId ? String(targets.orderId) : undefined,
+    appointmentId: targets.appointmentId ? String(targets.appointmentId) : undefined,
+    companyId: String(company._id),
+    transactionId: payload.id,
+    amountMinor: order.totalMinor,
+    currency: order.currency,
+  });
   return { url: approvalUrl, paypalOrderId: payload.id };
 }
 
@@ -289,6 +347,27 @@ async function authorizeSavedStripeCard(order, company, user, paymentMethodId) {
   order.stripeAccountId = account.accountId;
   order.stripeMode = getStripeMode();
   order.stripeApplicationFeeMinor = applicationFeeAmount;
+  const targets = getPaymentTransactionTargets(order);
+  await recordPaymentTransaction({
+    idempotencyKey: `create:stripe:saved:${order._id}:${paymentIntent.id}`,
+    provider: 'stripe',
+    externalId: paymentIntent.id,
+    amount: order.totalMinor,
+    currency: order.currency,
+    orderId: targets.orderId,
+    appointmentId: targets.appointmentId,
+    merchantId: company._id,
+    customerId: targets.customerId,
+    status: 'authorized',
+  }).catch(() => null);
+  paymentLogger.create('stripe', {
+    orderId: targets.orderId ? String(targets.orderId) : undefined,
+    appointmentId: targets.appointmentId ? String(targets.appointmentId) : undefined,
+    companyId: String(company._id),
+    transactionId: paymentIntent.id,
+    amountMinor: order.totalMinor,
+    currency: order.currency,
+  });
   return paymentIntent.id;
 }
 
@@ -303,6 +382,13 @@ async function captureOnlinePayment(order, company) {
       idempotencyKey: `goon_capture_${order._id}`,
     });
     if (intent.status !== 'succeeded') throw fail(402, 'Stripe n’a pas capturé le paiement.');
+    paymentLogger.capture('stripe', {
+      orderId: isAppointmentPayment(order) ? undefined : String(order._id),
+      appointmentId: isAppointmentPayment(order) ? String(order._id) : undefined,
+      companyId: String(company._id),
+      transactionId: intent.id,
+      amountMinor: intent.amount_received || order.totalMinor,
+    });
     return { transactionId: intent.id, amountMinor: intent.amount_received || order.totalMinor };
   }
 
@@ -314,11 +400,19 @@ async function captureOnlinePayment(order, company) {
     body: { amount: { currency_code: 'USD', value: (order.totalMinor / 100).toFixed(2) }, final_capture: true },
   });
   if (capture.status !== 'COMPLETED') throw fail(402, 'PayPal n’a pas capturé le paiement.');
+  paymentLogger.capture('paypal', {
+    orderId: isAppointmentPayment(order) ? undefined : String(order._id),
+    appointmentId: isAppointmentPayment(order) ? String(order._id) : undefined,
+    companyId: String(company._id),
+    transactionId: capture.id,
+    amountMinor: Math.round(Number(capture.amount?.value || 0) * 100),
+  });
   return { transactionId: capture.id, amountMinor: Math.round(Number(capture.amount?.value || 0) * 100) };
 }
 
 async function voidOnlinePayment(order, company) {
   if (!['stripe', 'paypal'].includes(order.paymentMethod) || order.paymentStatus !== 'authorized') return;
+  const targets = getPaymentTransactionTargets(order);
   if (order.paymentMethod === 'stripe') {
     const stripeAccountId = getStripeAccountIdForOrder(order, company);
     if (!stripeAccountId) throw fail(409, 'Le compte Stripe de cette commande est introuvable.');
@@ -327,6 +421,19 @@ async function voidOnlinePayment(order, company) {
       idempotencyKey: `goon_void_${order._id}`,
     });
     if (intent.status !== 'canceled') throw fail(502, 'Stripe n’a pas libéré l’autorisation.');
+    await updatePaymentTransactionsStatus({
+      provider: 'stripe',
+      orderId: targets.orderId,
+      appointmentId: targets.appointmentId,
+      fromStatuses: ['pending', 'authorized'],
+      status: 'voided',
+    }).catch(() => 0);
+    paymentLogger.voidPayment('stripe', {
+      orderId: targets.orderId ? String(targets.orderId) : undefined,
+      appointmentId: targets.appointmentId ? String(targets.appointmentId) : undefined,
+      companyId: String(company._id),
+      transactionId: order.stripePaymentIntentId,
+    });
     return;
   }
   const account = getCompanyPaymentAccount(company, 'paypal');
@@ -336,6 +443,19 @@ async function voidOnlinePayment(order, company) {
     requestId: `goon_void_${order._id}`,
   });
   if (result.status && result.status !== 'VOIDED') throw fail(502, 'PayPal n’a pas libéré l’autorisation.');
+  await updatePaymentTransactionsStatus({
+    provider: 'paypal',
+    orderId: targets.orderId,
+    appointmentId: targets.appointmentId,
+    fromStatuses: ['pending', 'authorized'],
+    status: 'voided',
+  }).catch(() => 0);
+  paymentLogger.voidPayment('paypal', {
+    orderId: targets.orderId ? String(targets.orderId) : undefined,
+    appointmentId: targets.appointmentId ? String(targets.appointmentId) : undefined,
+    companyId: String(company._id),
+    transactionId: order.paypalAuthorizationId,
+  });
 }
 
 async function recordCapturedAppointment({ appointmentId, companyId, provider, transactionId, amountMinor, currency }) {
@@ -367,6 +487,23 @@ async function recordCapturedAppointment({ appointmentId, companyId, provider, t
     await session.endSession();
   }
   // Points are awarded after the payment is saved: a Rewards failure never fails a valid capture.
+  await recordCaptureTransaction({
+    provider,
+    companyId,
+    orderId: null,
+    appointmentId,
+    customerId: finalAppointment?.senderId || null,
+    transactionId,
+    amountMinor,
+    currency: String(currency || '').toUpperCase(),
+  }).catch(() => null);
+  paymentLogger.capture(provider, {
+    appointmentId: String(appointmentId),
+    companyId: String(companyId),
+    transactionId,
+    amountMinor,
+    currency: String(currency || '').toUpperCase(),
+  });
   await awardGoOnPointsForPaidAppointmentSafely(finalAppointment);
   return finalAppointment;
 }
@@ -424,6 +561,23 @@ async function recordCapturedPayment({ orderId, companyId, provider, transaction
     await session.endSession();
   }
   // Points are awarded after the payment is saved: a Rewards failure never fails a valid capture.
+  await recordCaptureTransaction({
+    provider,
+    companyId,
+    orderId,
+    appointmentId: null,
+    customerId: finalOrder?.createdBy || null,
+    transactionId,
+    amountMinor,
+    currency: String(currency || '').toUpperCase(),
+  }).catch(() => null);
+  paymentLogger.capture(provider, {
+    orderId: String(orderId),
+    companyId: String(companyId),
+    transactionId,
+    amountMinor,
+    currency: String(currency || '').toUpperCase(),
+  });
   await awardGoOnPointsForPaidOrderSafely(finalOrder);
   if (finalOrder?.paymentStatus === 'paid') {
     void publishIntegrationEventSafe({
@@ -458,8 +612,12 @@ module.exports = {
   captureOnlinePayment,
   createPaypalOrder,
   createStripeCheckoutSession,
+  getCompanyPaymentAccount,
+  getPaymentCancelUrl,
   getPublicPaymentOptions,
+  getStripe,
   getStripeAccountIdForOrder,
+  paypalRequest,
   recordCapturedAppointment,
   recordCapturedPayment,
   verifyStripeCheckoutSession,

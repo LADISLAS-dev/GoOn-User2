@@ -57,18 +57,26 @@ Ne pas lancer `dropDatabase`, `deleteMany` ou une migration destructive sans sau
 
 ## 5. Stripe et PayPal
 
+Domaine public de l’API : `https://api.goonapp.com` (domaine personnalisé du service Render `goon-user`).
+Toutes les URLs de retour et de webhook doivent utiliser ce domaine.
+Les anciennes routes `/online-payments/*` et `/payment-accounts/*` restent actives.
+Les nouvelles routes canoniques sont sous `/api/payments/*` (voir `docs/payments/API_REFERENCE.md`).
+
 ### Stripe
 
 - `STRIPE_SECRET_KEY`
 - `STRIPE_CONNECT_CLIENT_ID` / `_TEST` / `_LIVE`
-- `STRIPE_CONNECT_WEBHOOK_SECRET`
+- `STRIPE_WEBHOOK_SECRET` (repli : `STRIPE_CONNECT_WEBHOOK_SECRET`)
 - `STRIPE_SUBSCRIPTION_WEBHOOK_SECRET`
-- URLs de retour : `STRIPE_CONNECT_REDIRECT_URI`, `STRIPE_CONNECT_RETURN_URL`
+- `STRIPE_CONNECT_REDIRECT_URI=https://api.goonapp.com/payment-accounts/stripe/oauth/callback`
+- `STRIPE_CONNECT_RETURN_URL`
+- Optionnels : `STRIPE_RETURN_URL`, `STRIPE_CANCEL_URL`
 
 Webhooks :
 
 ```text
-POST /online-payments/webhooks/stripe
+POST https://api.goonapp.com/api/payments/stripe/webhook
+POST https://api.goonapp.com/online-payments/webhooks/stripe   (ancienne route conservée)
 POST /subscriptions/webhooks/stripe
 ```
 
@@ -78,12 +86,27 @@ POST /subscriptions/webhooks/stripe
 - `PAYPAL_CLIENT_ID`
 - `PAYPAL_CLIENT_SECRET`
 - `PAYPAL_PARTNER_ID`
+- `PAYPAL_PARTNER_ATTRIBUTION_ID`
 - `PAYPAL_CONNECT_RETURN_URL` (repli : `ONLINE_PAYMENT_RETURN_URL`)
 - `PAYPAL_WEBHOOK_ID`
-- `ONLINE_PAYMENT_API_BASE_URL`
-- `ONLINE_PAYMENT_RETURN_URL`
+- `ONLINE_PAYMENT_API_BASE_URL=https://api.goonapp.com`
+- `ONLINE_PAYMENT_RETURN_URL=https://app.goonapp.com/payment-result`
+- Optionnels : `PAYPAL_RETURN_URL`, `PAYPAL_CANCEL_URL`
+
+Webhooks :
+
+```text
+POST https://api.goonapp.com/api/payments/paypal/webhook
+POST https://api.goonapp.com/online-payments/webhooks/paypal   (ancienne route conservée)
+```
+
+### Variables options
+
+- `PAYMENTS_API_BASE_URL` : alias de `ONLINE_PAYMENT_API_BASE_URL`.
+- `PAYMENT_SESSION_TTL_MINUTES` : durée de vie d’une session de paiement (défaut 1440).
 
 Les tests sandbox ne sont pas exécutés par le dépôt. Les valider dans les tableaux de bord fournisseurs avant la production.
+Voir `docs/payments/DEPLOYMENT.md` pour le guide paiements complet.
 
 ## 6. Médias
 

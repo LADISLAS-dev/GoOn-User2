@@ -14,7 +14,7 @@ const AUDIT_ACTIONS = new Set([
   'promotion.create', 'promotion.update', 'promotion.archive',
   'supplier.create', 'supplier.update', 'purchase_order.create', 'purchase_order.receive',
   'invoice.create', 'invoice.update', 'invoice.issue', 'invoice.payment',
-  'sales_order.create', 'sales_order.confirm', 'sales_order.fulfill', 'sales_order.cancel', 'sales_order.payment',
+  'sales_order.create', 'sales_order.confirm', 'sales_order.fulfill', 'sales_order.cancel', 'sales_order.payment', 'payment.refund',
   'sales_order.ready_attempt', 'sales_order.fulfill_attempt', 'sales_order.cancel_attempt', 'sales_order.confirm_attempt',
   'subscription.cancel', 'subscription.resume', 'subscription.cancel_attempt', 'subscription.resume_attempt',
   'subscription.grace_grant', 'subscription.grace_grant_attempt', 'subscription.grace_revoke', 'subscription.grace_revoke_attempt',
