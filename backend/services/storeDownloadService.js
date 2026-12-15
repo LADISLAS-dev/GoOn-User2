@@ -31,12 +31,26 @@ function readSecret(envName, pathEnvName) {
 }
 
 function normalizePrivateKey(value) {
-  let raw = String(value || '').trim();
+  let raw = String(value || '').replace(/^\uFEFF/, '').trim();
   if (!raw) return '';
-  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
-    raw = raw.slice(1, -1);
+  while ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    raw = raw.slice(1, -1).trim();
   }
-  return raw.replace(/\\n/g, '\n').trim();
+  raw = raw.replace(/\\+r\\+n/g, '\n').replace(/\\+n/g, '\n').replace(/\\+r/g, '\n');
+  const pemMatch = raw.match(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/);
+  if (pemMatch) {
+    const label = pemMatch[1];
+    const body = pemMatch[2].replace(/\s+/g, '');
+    if (!body) return raw;
+    const lines = body.match(/.{1,64}/g) || [body];
+    return `-----BEGIN ${label}-----\n${lines.join('\n')}\n-----END ${label}-----`;
+  }
+  const compact = raw.replace(/\s+/g, '');
+  if (/^[A-Za-z0-9+/=]+$/.test(compact) && compact.length > 100) {
+    const lines = compact.match(/.{1,64}/g) || [compact];
+    return `-----BEGIN PRIVATE KEY-----\n${lines.join('\n')}\n-----END PRIVATE KEY-----`;
+  }
+  return raw;
 }
 
 function normalizeBucketName(value) {
@@ -393,8 +407,8 @@ async function fetchAppleDownloads(config, fetchImpl) {
     let message = String(error?.message || 'Impossible de charger les téléchargements App Store.');
     if (status === 401 || status === 403) {
       message = 'Identifiants App Store Connect refusés. Vérifie l’Issuer ID, le Key ID, la clé .p8 et le rôle Admin.';
-    } else if (/invalid|PEM|key/i.test(message) && !status) {
-      message = 'Clé privée Apple invalide. Vérifie APP_STORE_PRIVATE_KEY.';
+    } else if (/invalid|PEM|key|DECODER|unsupported|routines|asn1|base64|ERR_OSSL/i.test(message) && !status) {
+      message = 'Clé privée Apple invalide. Copie tout le contenu du fichier .p8 (lignes BEGIN et END incluses) dans APP_STORE_PRIVATE_KEY.';
     }
     return {
       status: 'error',
@@ -596,6 +610,7 @@ module.exports = {
   decodeReportBuffer,
   getStoreDownloadConfig,
   getStoreDownloads,
+  normalizePrivateKey,
   parseAppleDownloads,
   parseDelimited,
   parseGoogleInstalls,

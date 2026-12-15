@@ -6,6 +6,7 @@ const {
   clearStoreDownloadsCache,
   getStoreDownloadConfig,
   getStoreDownloads,
+  normalizePrivateKey,
   parseAppleDownloads,
   parseGoogleInstalls,
 } = require('../services/storeDownloadService');
@@ -80,6 +81,26 @@ test('store configuration reports missing credentials without exposing secrets',
   assert.deepEqual(config.apple.missing, ['APP_STORE_ISSUER_ID', 'APP_STORE_KEY_ID', 'APP_STORE_PRIVATE_KEY']);
   assert.equal(config.google.configured, false);
   assert.deepEqual(config.google.missing, ['GOOGLE_PLAY_SERVICE_ACCOUNT_JSON', 'GOOGLE_PLAY_REPORTS_BUCKET']);
+});
+
+test('private key normalization accepts escaped newlines, spaces and body-only keys', () => {
+  const { privateKey } = appleKeyPair();
+  const bodyOnly = privateKey.split('\n').filter((line) => !line.includes('-----')).join('');
+  const variants = [
+    privateKey,
+    privateKey.replace(/\n/g, '\\n'),
+    `"${privateKey.replace(/\n/g, '\\n')}"`,
+    privateKey.replace(/\n/g, ' '),
+    privateKey.replace(/\n/g, '\\r\\n'),
+    bodyOnly,
+    `\uFEFF${privateKey}`,
+    `Préambule\n${privateKey}\nFin`,
+  ];
+  for (const variant of variants) {
+    const normalized = normalizePrivateKey(variant);
+    assert.match(normalized, /^-----BEGIN PRIVATE KEY-----\n/);
+    assert.doesNotThrow(() => crypto.sign('sha256', Buffer.from('test'), { key: normalized, dsaEncoding: 'ieee-p1363' }));
+  }
 });
 
 test('Apple integration reads the App Downloads analytics report with an ES256 token', async (context) => {
