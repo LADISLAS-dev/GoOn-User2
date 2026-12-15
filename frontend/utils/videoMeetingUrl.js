@@ -1,5 +1,7 @@
-const defaultOrigins = ['https://framatalk.org', 'https://talky.io', 'https://meet.jit.si'];
-const ROOM_HOSTS = new Set(['https://framatalk.org', 'https://talky.io', 'https://meet.jit.si']);
+// Public Jitsi instance that lets guests open a room without an account.
+const PRIMARY_MEETING_ORIGIN = 'https://meet.ffmuc.net';
+const defaultOrigins = [PRIMARY_MEETING_ORIGIN, 'https://framatalk.org', 'https://talky.io', 'https://meet.jit.si'];
+const ROOM_HOSTS = new Set(defaultOrigins);
 // Skip Jitsi's "Join in app / Join in browser" interstitial inside the app WebView.
 const JITSI_JOIN_OPTIONS = '#config.disableDeepLinking=true';
 
@@ -35,7 +37,7 @@ export function normalizeMeetingUrl(value, extraOrigins = configuredOrigins()) {
   if (ROOM_HOSTS.has(parsed.origin)) {
     const room = parsed.pathname.split('/').filter(Boolean).pop() || '';
     const safeRoom = room.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 90);
-    return safeRoom ? `https://framatalk.org/${safeRoom}${JITSI_JOIN_OPTIONS}` : '';
+    return safeRoom ? `${PRIMARY_MEETING_ORIGIN}/${safeRoom}${JITSI_JOIN_OPTIONS}` : '';
   }
   return parsed.href;
 }
@@ -54,7 +56,7 @@ export function applyCallTypeOptions(value, callType) {
 const CALL_ROOM_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
 const CALL_ROOM_SUFFIX_LENGTH = 8;
 
-/** Builds a private Framatalk room for a one-to-one call in a conversation. */
+/** Builds a private Jitsi room for a one-to-one call in a conversation. */
 export function createCallRoomUrl(companyId, random = Math.random) {
   const companyKey = String(companyId || '').toLowerCase().replace(/[^a-f0-9]/g, '').slice(0, 24) || '0';
   let suffix = '';
@@ -63,5 +65,5 @@ export function createCallRoomUrl(companyId, random = Math.random) {
     const bounded = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999) : 0;
     suffix += CALL_ROOM_ALPHABET[Math.floor(bounded * CALL_ROOM_ALPHABET.length)];
   }
-  return `https://framatalk.org/goon-${companyKey}-${suffix}`;
+  return `${PRIMARY_MEETING_ORIGIN}/goon-${companyKey}-${suffix}`;
 }

@@ -15,7 +15,7 @@ const { businessEventEngine } = require('../services/businessEventEngine');
 const { buildMessageReceivedEvent } = require('../services/businessEventPayloads');
 
 
-const CALL_URL_PATTERN = /^https:\/\/framatalk\.org\/goon-[a-f0-9]{1,24}-[a-z0-9]{8}$/;
+const CALL_URL_PATTERN = /^https:\/\/(?:framatalk\.org|meet\.ffmuc\.net)\/goon-[a-f0-9]{1,24}-[a-z0-9]{8}$/;
 const normalizeLanguage = (value) => (String(value || '').toLowerCase().startsWith('fr') ? 'fr' : 'en');
 
 const typingMap = new Map();

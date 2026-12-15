@@ -25,7 +25,7 @@ test('team call room code uses the company id and 8 safe characters', () => {
     assert.equal(ROOM_CODE_ALPHABET.includes(char), true);
   }
   assert.equal(isValidRoomCode(code), true);
-  assert.equal(buildTeamCallUrl(code), `https://framatalk.org/${code}`);
+  assert.equal(buildTeamCallUrl(code), `https://meet.ffmuc.net/${code}`);
 });
 
 test('team call room code changes on each generation', () => {
@@ -51,7 +51,7 @@ test('team call room serialization keeps only trusted Framatalk links', () => {
     meetingUrl: 'https://evil.example/room',
     createdBy: 'user-1',
   });
-  assert.equal(payload.meetingUrl, `https://framatalk.org/${code}`);
+  assert.equal(payload.meetingUrl, `https://meet.ffmuc.net/${code}`);
   assert.equal(payload.roomCode, code);
   assert.equal(serializeTeamCallRoom(null), null);
   assert.equal(serializeTeamCallRoom({ _id: 'room-2', roomCode: 'bad', meetingUrl: '' }), null);
