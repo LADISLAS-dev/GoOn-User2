@@ -4,7 +4,7 @@ const TeamCallRoom = require('../models/TeamCallRoom');
 
 const ROOM_CODE_LENGTH = 8;
 const ROOM_CODE_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
-const ROOM_URL_PREFIX = 'https://meet.ffmuc.net/';
+const ROOM_URL_PREFIX = 'https://meet.systemli.org/';
 const ROOM_CODE_PATTERN = /^goon-[a-f0-9]{1,24}-[a-z0-9]{8}$/;
 
 function normalizeRoomCode(value) {

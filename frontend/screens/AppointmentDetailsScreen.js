@@ -114,7 +114,7 @@ function buildDefaultVideoUrl(appointmentId) {
   const safeId = String(appointmentId || 'room')
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 48);
-  return `https://meet.ffmuc.net/goone6-${safeId || 'room'}`;
+  return `https://meet.systemli.org/goone6-${safeId || 'room'}`;
 }
 
 function convertMeetingUrlToJitsi(value) {
@@ -129,14 +129,14 @@ function convertMeetingUrlToJitsi(value) {
     const parsed = new URL(normalized);
     const host = String(parsed.hostname || '').toLowerCase();
 
-    if (host === 'framatalk.org' || host === 'meet.ffmuc.net' || host === 'meet.jit.si' || host.endsWith('.jit.si') || (host === 'talky.io' && parsed.pathname.startsWith('/room/'))) {
+    if (host === 'framatalk.org' || host === 'meet.systemli.org' || host === 'meet.ffmuc.net' || host === 'meet.jit.si' || host.endsWith('.jit.si') || (host === 'talky.io' && parsed.pathname.startsWith('/room/'))) {
       const segments = String(parsed.pathname || '').split('/').filter(Boolean);
       const room = String(segments[segments.length - 1] || '')
         .replace(/[^a-zA-Z0-9_-]/g, '')
         .slice(0, 90);
 
       if (!room) return '';
-      return `https://meet.ffmuc.net/${room}`;
+      return `https://meet.systemli.org/${room}`;
     }
 
     return parsed.toString();

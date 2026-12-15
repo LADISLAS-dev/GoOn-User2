@@ -325,12 +325,13 @@ test('video meetings require trusted HTTPS origins and move legacy Talky and Jit
   vm.runInNewContext(code, { module: meetingModule, exports: meetingModule.exports, URL, Math, process: { env: {} } });
   const { normalizeMeetingUrl, isAllowedMeetingNavigation, isTrustedMeetingUrl, createCallRoomUrl } = meetingModule.exports;
   const joinOptions = '#config.disableDeepLinking=true';
-  assert.equal(normalizeMeetingUrl('https://framatalk.org/goon-room'), `https://meet.ffmuc.net/goon-room${joinOptions}`);
-  assert.equal(normalizeMeetingUrl('https://meet.ffmuc.net/goon-room'), `https://meet.ffmuc.net/goon-room${joinOptions}`);
-  assert.equal(normalizeMeetingUrl('https://meet.jit.si/goon-room'), `https://meet.ffmuc.net/goon-room${joinOptions}`);
-  assert.equal(normalizeMeetingUrl('org.jitsi.meet://goon-room'), `https://meet.ffmuc.net/goon-room${joinOptions}`);
-  assert.equal(normalizeMeetingUrl('talky.io/room/goon-room'), `https://meet.ffmuc.net/goon-room${joinOptions}`);
-  assert.equal(normalizeMeetingUrl('https://talky.io/room/goon-room'), `https://meet.ffmuc.net/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('https://framatalk.org/goon-room'), `https://meet.systemli.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('https://meet.ffmuc.net/goon-room'), `https://meet.systemli.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('https://meet.systemli.org/goon-room'), `https://meet.systemli.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('https://meet.jit.si/goon-room'), `https://meet.systemli.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('org.jitsi.meet://goon-room'), `https://meet.systemli.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('talky.io/room/goon-room'), `https://meet.systemli.org/goon-room${joinOptions}`);
+  assert.equal(normalizeMeetingUrl('https://talky.io/room/goon-room'), `https://meet.systemli.org/goon-room${joinOptions}`);
   for (const value of ['http://talky.io/room/test', 'https://talky.io.evil.test/room/test', 'https://evil.test/', 'https://user:password@talky.io/', 'javascript:alert(1)', 'file:///etc/passwd']) {
     assert.equal(normalizeMeetingUrl(value), '', value);
     assert.equal(isAllowedMeetingNavigation(value), false, value);
@@ -339,7 +340,7 @@ test('video meetings require trusted HTTPS origins and move legacy Talky and Jit
   assert.equal(isTrustedMeetingUrl('https://calls.example.test/room', ['https://calls.example.test']), true);
   assert.equal(isTrustedMeetingUrl('http://calls.example.test/room', ['http://calls.example.test']), false);
   const roomUrl = createCallRoomUrl('507f1f77bcf86cd799439011', () => 0);
-  assert.equal(roomUrl, 'https://meet.ffmuc.net/goon-507f1f77bcf86cd799439011-aaaaaaaa');
+  assert.equal(roomUrl, 'https://meet.systemli.org/goon-507f1f77bcf86cd799439011-aaaaaaaa');
   assert.equal(normalizeMeetingUrl(roomUrl), `${roomUrl}${joinOptions}`);
 });
 

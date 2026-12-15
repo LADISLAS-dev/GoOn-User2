@@ -1,6 +1,12 @@
 // Public Jitsi instance that lets guests open a room without an account.
-const PRIMARY_MEETING_ORIGIN = 'https://meet.ffmuc.net';
-const defaultOrigins = [PRIMARY_MEETING_ORIGIN, 'https://framatalk.org', 'https://talky.io', 'https://meet.jit.si'];
+const PRIMARY_MEETING_ORIGIN = 'https://meet.systemli.org';
+const defaultOrigins = [
+  PRIMARY_MEETING_ORIGIN,
+  'https://meet.ffmuc.net',
+  'https://framatalk.org',
+  'https://talky.io',
+  'https://meet.jit.si',
+];
 const ROOM_HOSTS = new Set(defaultOrigins);
 // Skip Jitsi's "Join in app / Join in browser" interstitial inside the app WebView.
 const JITSI_JOIN_OPTIONS = '#config.disableDeepLinking=true';

@@ -819,7 +819,7 @@ function buildVideoMeetingUrl({ companyId, senderId, receiverId, date }) {
     .join('-')
     .slice(0, 64);
 
-  return `https://meet.ffmuc.net/goone6-${base || 'room'}`;
+  return `https://meet.systemli.org/goone6-${base || 'room'}`;
 }
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
