@@ -44,6 +44,13 @@ export function isAllowedMeetingNavigation(value) {
   return value === 'about:blank' || isTrustedMeetingUrl(value);
 }
 
+/** Starts the room with the camera off for an audio-only call. */
+export function applyCallTypeOptions(value, callType) {
+  if (!value || callType !== 'audio') return value;
+  const flag = 'config.startWithVideoMuted=true';
+  return value.includes('#') ? `${value}&${flag}` : `${value}#${flag}`;
+}
+
 const CALL_ROOM_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
 const CALL_ROOM_SUFFIX_LENGTH = 8;
 

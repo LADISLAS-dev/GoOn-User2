@@ -61,7 +61,7 @@ const isTypeAllowedByPreferences = (preferences, type) => {
   if (!preferences?.masterEnabled) return false;
 
   const normalizedType = String(type || '').toLowerCase();
-  if (normalizedType === 'message' || normalizedType === 'video_call') return Boolean(preferences.allowMessages);
+  if (normalizedType === 'message' || normalizedType === 'video_call' || normalizedType === 'audio_call') return Boolean(preferences.allowMessages);
   if (normalizedType === 'appointment' || normalizedType === 'booking') {
     return Boolean(preferences.allowBookings);
   }

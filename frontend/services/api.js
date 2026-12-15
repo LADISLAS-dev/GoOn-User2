@@ -1459,12 +1459,13 @@ export const sendMessageApi = async (payload = {}) => {
   if (typeof FormData !== 'undefined' && payload instanceof FormData) {
     formData = payload;
   } else {
-    const { companyId, receiverId, text, callUrl, language, attachment } = payload || {};
+    const { companyId, receiverId, text, callUrl, callType, language, attachment } = payload || {};
     formData = new FormData();
     formData.append('companyId', String(companyId || ''));
     formData.append('receiverId', String(receiverId || ''));
     formData.append('text', String(text || ''));
     if (callUrl) formData.append('callUrl', String(callUrl));
+    if (callUrl && callType) formData.append('callType', String(callType));
     if (language) formData.append('language', String(language));
     if (attachment?.uri) {
       formData.append('attachment', {

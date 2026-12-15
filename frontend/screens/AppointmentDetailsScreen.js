@@ -61,6 +61,7 @@ const STATUS_CONFIG = {
 const TYPE_CONFIG = {
   appointment: { labelKey: 'appointment', icon: '📅' },
   video:     { labelKey: 'typeVideo',     icon: '📹' },
+  audio:     { labelKey: 'typeAudio',     icon: '🎧' },
   in_person: { labelKey: 'typeInPerson',  icon: '🏢' },
   phone:     { labelKey: 'typePhone',     icon: '📞' },
   message:   { labelKey: 'typeMessage',   icon: '💬' },
@@ -542,10 +543,11 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
 
   const detectedVideoUrl = extractFirstHttpUrl(data.location, data.note, data.message);
   const detectedUniversalUrl = convertMeetingUrlToJitsi(detectedVideoUrl);
-  const videoMeetingUrl = data.type === 'video'
+  const isAudioCall = data.type === 'audio';
+  const videoMeetingUrl = (data.type === 'video' || isAudioCall)
     ? (detectedUniversalUrl || buildDefaultVideoUrl(id))
     : detectedUniversalUrl;
-  const companyPhone = normalizePhone(companyContactPhone || data.location);
+  const companyPhone = normalizePhone(companyContactPhone || ((isAudioCall || data.type === 'video') ? '' : data.location));
 
   const notifyParticipantWithMeetLink = async () => {
     if (!videoMeetingUrl || !companyIdValue || !otherParticipantId) return;
@@ -554,8 +556,10 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     try {
       const inviterName = String(user?.name || t('aParticipant'));
       const inviteText = t(
-      'videoInviteText',
-      '🎥 {user} vous invite à rejoindre la visioconférence : {url}'
+      isAudioCall ? 'audioInviteText' : 'videoInviteText',
+      isAudioCall
+        ? '🎧 {user} vous invite à rejoindre un appel audio : {url}'
+        : '🎥 {user} vous invite à rejoindre la visioconférence : {url}'
     )
       .replace('{user}', inviterName)
       .replace('{url}', videoMeetingUrl);
@@ -579,7 +583,9 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
 
     await notifyParticipantWithMeetLink();
 
-    const roomLabel = data?.title ? String(data.title) : t('videoRoomLabel');
+    const roomLabel = data?.title
+      ? String(data.title)
+      : (isAudioCall ? t('audioCallTitle') : t('videoRoomLabel'));
     const parentNav = navigation.getParent?.();
     const rootNav = parentNav?.getParent?.() || parentNav || navigation;
 
@@ -591,16 +597,27 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     rootNav.navigate('VideoCall', {
       meetingUrl: videoMeetingUrl,
       roomLabel,
+      callType: isAudioCall ? 'audio' : 'video',
     });
   };
 
   const quickActions = [
     {
       key: 'video',
-      visible: data.type === 'video' || Boolean(videoMeetingUrl),
+      visible: !isAudioCall && (data.type === 'video' || Boolean(videoMeetingUrl)),
       icon: '📹',
       label: t('joinVideoLabel'),
       sublabel: videoMeetingUrl ? t('openInApp') : t('videoLinkUnavailableShort'),
+      tone: 'primary',
+      disabled: !videoMeetingUrl,
+      onPress: openVideoCallInApp,
+    },
+    {
+      key: 'audio',
+      visible: isAudioCall,
+      icon: '🎧',
+      label: t('joinAudioLabel'),
+      sublabel: videoMeetingUrl ? t('openAudioInApp', t('openInApp')) : t('videoLinkUnavailableShort'),
       tone: 'primary',
       disabled: !videoMeetingUrl,
       onPress: openVideoCallInApp,
@@ -664,7 +681,11 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     },
   ].filter((action) => action.visible);
 
-  const canJoinVideoCall = data.type === 'video' && !isCancelled && !isRejected;
+  const canJoinVideoCall = (data.type === 'video' || isAudioCall) && !isCancelled && !isRejected;
+  const joinCallIcon = isAudioCall ? '🎧' : '📹';
+  const joinCallLabel = isAudioCall
+    ? t('joinAudioBtn', "Passer en appel audio")
+    : t('joinVideoBtn', "Passer en appel vidéo");
   const handleJoinVideoCall = () => {
     openVideoCallInApp();
   };
@@ -998,7 +1019,7 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                   disabled={updating}
                   activeOpacity={0.75}
                 >
-                  <Text style={styles.actionBtnText}>📹{'  '}{t('joinVideoBtn', "Passer en appel vidéo")}</Text>
+                  <Text style={styles.actionBtnText}>{joinCallIcon}{'  '}{joinCallLabel}</Text>
                 </TouchableOpacity>
               )}
             </>
@@ -1015,7 +1036,7 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                   disabled={updating}
                   activeOpacity={0.75}
                 >
-                  <Text style={styles.actionBtnText}>📹{'  '}{t('joinVideoBtn', "Passer en appel vidéo")}</Text>
+                  <Text style={styles.actionBtnText}>{joinCallIcon}{'  '}{joinCallLabel}</Text>
                 </TouchableOpacity>
               )}
               <TouchableOpacity

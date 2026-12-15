@@ -28,6 +28,11 @@ const messageSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    callType: {
+      type: String,
+      enum: ['video', 'audio'],
+      default: 'video',
+    },
     attachmentUrl: {
       type: String,
       default: null,

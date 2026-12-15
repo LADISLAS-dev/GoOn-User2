@@ -453,13 +453,15 @@ export const NotificationProvider = ({ children }) => {
       return;
     }
 
-    if (notificationType === 'team_call' || notificationType === 'video_call') {
+    if (notificationType === 'team_call' || notificationType === 'video_call' || notificationType === 'audio_call') {
       const meetingUrl = String(data.metadata?.meetingUrl || data.meetingUrl || '').trim();
       const roomLabel = String(data.metadata?.roomLabel || data.roomLabel || data.title || '').trim();
       if (meetingUrl) {
         const callNotificationId = normalizeEntityId(data.notificationId || data._id);
         if (callNotificationId) markOneAsRead(callNotificationId);
-        navigate('VideoCall', { meetingUrl, roomLabel });
+        const rawCallType = String(data.metadata?.callType || data.callType || '').toLowerCase();
+        const callType = notificationType === 'audio_call' || rawCallType === 'audio' ? 'audio' : 'video';
+        navigate('VideoCall', { meetingUrl, roomLabel, callType });
         return;
       }
     }

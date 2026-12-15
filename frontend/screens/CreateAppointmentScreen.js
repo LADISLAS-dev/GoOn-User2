@@ -49,6 +49,7 @@ const C = {
 
 const APPOINTMENT_TYPES = [
   { id: 'video', icon: '📹' },
+  { id: 'audio', icon: '🎧' },
   { id: 'in_person', icon: '🏢' },
   { id: 'phone', icon: '📞' },
   { id: 'message', icon: '💬' },
@@ -104,6 +105,7 @@ const APPOINTMENT_COPY = {
     impossibleTitle: 'Rendez-vous impossible',
     impossibleBody: 'Tu ne peux pas creer un rendez-vous avec ta propre entreprise. Connecte-toi avec un autre compte client pour tester ce flux.',
     videoLinkPrefix: 'Lien visio',
+    audioLinkPrefix: 'Lien audio',
     messageAt: 'a',
     back: 'Retour',
     navTitle: 'Nouveau rendez-vous',
@@ -140,6 +142,8 @@ const APPOINTMENT_COPY = {
     confirm: 'Confirmer le rendez-vous',
     typeVideoLabel: 'Visio',
     typeVideoSub: 'Lien auto-genere',
+    typeAudioLabel: 'Appel audio',
+    typeAudioSub: 'Lien audio auto-genere',
     typeInPersonLabel: 'Presentiel',
     typeInPersonSub: 'Lieu a preciser',
     typePhoneLabel: 'Telephone',
@@ -163,7 +167,7 @@ const APPOINTMENT_COPY = {
     defaultUser: 'User', autoRecipient: 'Automatic recipient', reservationPrefix: 'Booking', servicePrefix: 'Service', pricePrefix: 'Price',
     repeatTitle: 'Repeat', repeatSubtitle: 'Choose a frequency', privacyTitle: 'Privacy', privacySubtitle: 'Choose visibility',
     impossibleTitle: 'Appointment not allowed', impossibleBody: 'You cannot create an appointment with your own company. Sign in with another client account to test this flow.',
-    videoLinkPrefix: 'Video link', messageAt: 'at', back: 'Back', navTitle: 'New appointment', sending: 'Sending...', send: 'Send',
+    videoLinkPrefix: 'Video link', audioLinkPrefix: 'Audio link', messageAt: 'at', back: 'Back', navTitle: 'New appointment', sending: 'Sending...', send: 'Send',
     planning: 'Planning', heroSub: 'Create a clear and professional appointment.', chooseDate: 'Choose date', recipient: 'Recipient',
     noOwner: 'No owner found for this company.', selfHint: 'You are signed in with the owner account of this company. Appointments must be created from another account.',
     typeSection: 'Appointment type', dateTimeSection: 'Date and time', datePlaceholder: 'Choose date (day/month/year)', timePlaceholder: 'Choose time',
@@ -171,7 +175,7 @@ const APPOINTMENT_COPY = {
     priority: 'Priority', notes: 'Notes', notePlaceholder: 'Agenda, documents to prepare...', options: 'Options', reminder: 'Reminder',
     reminderSub: '15 min before', repetition: 'Repeat', privacy: 'Privacy', missingPrefix: 'Missing: ', missingDifferentAccount: 'a different client account',
     missingRecipient: 'recipient', missingTitle: 'title', missingDateTime: 'date and time', creating: 'Creating...', confirm: 'Confirm appointment',
-    typeVideoLabel: 'Video', typeVideoSub: 'Auto-generated link', typeInPersonLabel: 'In person', typeInPersonSub: 'Location required',
+    typeVideoLabel: 'Video', typeVideoSub: 'Auto-generated link', typeAudioLabel: 'Audio call', typeAudioSub: 'Auto-generated audio link', typeInPersonLabel: 'In person', typeInPersonSub: 'Location required',
     typePhoneLabel: 'Phone', typePhoneSub: 'Audio only', typeMessageLabel: 'Message', typeMessageSub: 'Push notification',
     priorityLow: 'Low', priorityNormal: 'Normal', priorityHigh: 'Urgent', repeatNever: 'Never', repeatDaily: 'Every day',
     repeatWeekly: 'Every week', repeatMonthly: 'Every month', privacyShared: 'Shared with recipient', privacyPrivate: 'Private (visible to me)', cancel: 'Cancel', datePickerConfirm: 'Confirm', datePickerCancel: 'Cancel',
@@ -180,7 +184,7 @@ const APPOINTMENT_COPY = {
     defaultUser: 'Usuario', autoRecipient: 'Destinatario automatico', reservationPrefix: 'Reserva', servicePrefix: 'Servicio', pricePrefix: 'Precio',
     repeatTitle: 'Repeticion', repeatSubtitle: 'Elige una frecuencia', privacyTitle: 'Privacidad', privacySubtitle: 'Elige la visibilidad',
     impossibleTitle: 'Cita no permitida', impossibleBody: 'No puedes crear una cita con tu propia empresa. Inicia sesion con otra cuenta cliente para probar este flujo.',
-    videoLinkPrefix: 'Enlace de video', messageAt: 'a las', back: 'Atras', navTitle: 'Nueva cita', sending: 'Enviando...', send: 'Enviar',
+    videoLinkPrefix: 'Enlace de video', audioLinkPrefix: 'Enlace de audio', messageAt: 'a las', back: 'Atras', navTitle: 'Nueva cita', sending: 'Enviando...', send: 'Enviar',
     planning: 'Planificacion', heroSub: 'Crea una cita clara y profesional.', chooseDate: 'Elegir fecha', recipient: 'Destinatario',
     noOwner: 'No se encontro propietario para esta empresa.', selfHint: 'Estas conectado con la cuenta propietaria de esta empresa. Las citas deben crearse desde otra cuenta.',
     typeSection: 'Tipo de cita', dateTimeSection: 'Fecha y hora', datePlaceholder: 'Elegir fecha (dia/mes/ano)', timePlaceholder: 'Elegir hora',
@@ -188,7 +192,7 @@ const APPOINTMENT_COPY = {
     priority: 'Prioridad', notes: 'Notas', notePlaceholder: 'Agenda, documentos para preparar...', options: 'Opciones', reminder: 'Recordatorio',
     reminderSub: '15 min antes', repetition: 'Repeticion', privacy: 'Privacidad', missingPrefix: 'Falta: ', missingDifferentAccount: 'una cuenta cliente diferente',
     missingRecipient: 'destinatario', missingTitle: 'titulo', missingDateTime: 'fecha y hora', creating: 'Creando...', confirm: 'Confirmar cita',
-    typeVideoLabel: 'Video', typeVideoSub: 'Enlace autogenerado', typeInPersonLabel: 'Presencial', typeInPersonSub: 'Lugar por definir',
+    typeVideoLabel: 'Video', typeVideoSub: 'Enlace autogenerado', typeAudioLabel: 'Llamada de audio', typeAudioSub: 'Enlace de audio autogenerado', typeInPersonLabel: 'Presencial', typeInPersonSub: 'Lugar por definir',
     typePhoneLabel: 'Telefono', typePhoneSub: 'Solo audio', typeMessageLabel: 'Mensaje', typeMessageSub: 'Notificacion push',
     priorityLow: 'Baja', priorityNormal: 'Normal', priorityHigh: 'Urgente', repeatNever: 'Nunca', repeatDaily: 'Todos los dias',
     repeatWeekly: 'Cada semana', repeatMonthly: 'Cada mes', privacyShared: 'Compartido con el destinatario', privacyPrivate: 'Privado (visible para mi)', cancel: 'Cancelar', datePickerConfirm: 'Confirmar', datePickerCancel: 'Cancelar',
@@ -197,7 +201,7 @@ const APPOINTMENT_COPY = {
     defaultUser: 'Usuario', autoRecipient: 'Destinatario automatico', reservationPrefix: 'Reserva', servicePrefix: 'Servico', pricePrefix: 'Preco',
     repeatTitle: 'Repeticao', repeatSubtitle: 'Escolha uma frequencia', privacyTitle: 'Privacidade', privacySubtitle: 'Escolha a visibilidade',
     impossibleTitle: 'Agendamento nao permitido', impossibleBody: 'Voce nao pode criar um agendamento para a propria empresa. Entre com outra conta de cliente para testar este fluxo.',
-    videoLinkPrefix: 'Link de video', messageAt: 'as', back: 'Voltar', navTitle: 'Novo agendamento', sending: 'Enviando...', send: 'Enviar',
+    videoLinkPrefix: 'Link de video', audioLinkPrefix: 'Link de audio', messageAt: 'as', back: 'Voltar', navTitle: 'Novo agendamento', sending: 'Enviando...', send: 'Enviar',
     planning: 'Planejamento', heroSub: 'Monte um agendamento claro e profissional.', chooseDate: 'Escolher data', recipient: 'Destinatario',
     noOwner: 'Nenhum proprietario encontrado para esta empresa.', selfHint: 'Voce esta conectado com a conta proprietaria desta empresa. Os agendamentos devem ser criados por outra conta.',
     typeSection: 'Tipo de agendamento', dateTimeSection: 'Data e hora', datePlaceholder: 'Escolher data (dia/mes/ano)', timePlaceholder: 'Escolher horario',
@@ -205,7 +209,7 @@ const APPOINTMENT_COPY = {
     priority: 'Prioridade', notes: 'Notas', notePlaceholder: 'Agenda, documentos para preparar...', options: 'Opcoes', reminder: 'Lembrete',
     reminderSub: '15 min antes', repetition: 'Repeticao', privacy: 'Privacidade', missingPrefix: 'Faltando: ', missingDifferentAccount: 'uma conta de cliente diferente',
     missingRecipient: 'destinatario', missingTitle: 'titulo', missingDateTime: 'data e hora', creating: 'Criando...', confirm: 'Confirmar agendamento',
-    typeVideoLabel: 'Video', typeVideoSub: 'Link gerado automaticamente', typeInPersonLabel: 'Presencial', typeInPersonSub: 'Local a definir',
+    typeVideoLabel: 'Video', typeVideoSub: 'Link gerado automaticamente', typeAudioLabel: 'Chamada de audio', typeAudioSub: 'Link de audio gerado automaticamente', typeInPersonLabel: 'Presencial', typeInPersonSub: 'Local a definir',
     typePhoneLabel: 'Telefone', typePhoneSub: 'Somente audio', typeMessageLabel: 'Mensagem', typeMessageSub: 'Notificacao push',
     priorityLow: 'Baixa', priorityNormal: 'Normal', priorityHigh: 'Urgente', repeatNever: 'Nunca', repeatDaily: 'Todos os dias',
     repeatWeekly: 'Toda semana', repeatMonthly: 'Todo mes', privacyShared: 'Compartilhado com o destinatario', privacyPrivate: 'Privado (visivel para mim)', cancel: 'Cancelar', datePickerConfirm: 'Confirmar', datePickerCancel: 'Cancelar',
@@ -762,6 +766,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
       privacy: base.privacy,
       cancel: t('cancel', base.cancel),
       typeVideoLabel: t('typeVideo', base.typeVideoLabel),
+      typeAudioLabel: t('typeAudio', base.typeAudioLabel || 'Appel audio'),
       typeInPersonLabel: t('typeInPerson', base.typeInPersonLabel),
       typePhoneLabel: t('typePhone', base.typePhoneLabel),
       typeMessageLabel: t('typeMessage', base.typeMessageLabel),
@@ -1050,6 +1055,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
 
   const typeLabels = {
     video: { label: copy.typeVideoLabel, sublabel: copy.typeVideoSub },
+    audio: { label: copy.typeAudioLabel || copy.typeVideoLabel, sublabel: copy.typeAudioSub || copy.audioLinkPrefix || copy.typeVideoSub },
     in_person: { label: copy.typeInPersonLabel, sublabel: copy.typeInPersonSub },
     phone: { label: copy.typePhoneLabel, sublabel: copy.typePhoneSub },
     message: { label: copy.typeMessageLabel, sublabel: copy.typeMessageSub },
@@ -1171,7 +1177,8 @@ export default function CreateAppointmentScreen({ navigation, route }) {
 
     setLoading(true);
     try {
-      const shouldAttachVideoLink = appointmentType === 'video';
+      const isAudioAppointment = appointmentType === 'audio';
+      const shouldAttachVideoLink = appointmentType === 'video' || isAudioAppointment;
       const generatedVideoLink = shouldAttachVideoLink
         ? buildVideoMeetingUrl({
             companyId,
@@ -1191,9 +1198,12 @@ export default function CreateAppointmentScreen({ navigation, route }) {
             `${rentalDurationDays} ${paymentCopy.days}`,
           ].join('\n')
         : '';
+      const callLinkPrefix = isAudioAppointment
+        ? (copy.audioLinkPrefix || copy.typeAudioLabel || 'Audio link')
+        : copy.videoLinkPrefix;
       const finalNote = [
         note.trim(),
-        shouldAttachVideoLink ? `${copy.videoLinkPrefix}: ${generatedVideoLink}` : '',
+        shouldAttachVideoLink ? `${callLinkPrefix}: ${generatedVideoLink}` : '',
         rentalSummary,
       ].filter(Boolean).join('\n\n');
 

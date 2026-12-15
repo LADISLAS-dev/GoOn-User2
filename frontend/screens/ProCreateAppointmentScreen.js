@@ -35,6 +35,7 @@ const C = {
 
 const APPOINTMENT_TYPES = [
   { id: 'video', icon: '📹' },
+  { id: 'audio', icon: '🎧' },
   { id: 'in_person', icon: '🏢' },
   { id: 'phone', icon: '📞' },
   { id: 'message', icon: '💬' },
@@ -73,6 +74,7 @@ const UI_TEXT = {
     impossibleTitle: 'Rendez-vous impossible',
     impossibleBody: 'Tu ne peux pas creer un rendez-vous avec ta propre entreprise. Connecte-toi avec un autre compte client pour tester ce flux.',
     videoLinkLabel: 'Lien visio',
+    audioLinkLabel: 'Lien audio',
     atLabel: 'a',
     planning: 'Planification',
     newAppointment: 'Nouveau rendez-vous',
@@ -118,6 +120,7 @@ const UI_TEXT = {
     impossibleTitle: 'Appointment not allowed',
     impossibleBody: 'You cannot create an appointment with your own company. Sign in with a different client account to test this flow.',
     videoLinkLabel: 'Video link',
+    audioLinkLabel: 'Audio link',
     atLabel: 'at',
     planning: 'Planning',
     newAppointment: 'New appointment',
@@ -650,6 +653,7 @@ const UI_TEXT = {
 
 const TYPE_LABEL_KEYS = {
   video: 'typeVideo',
+  audio: 'typeAudio',
   in_person: 'typeInPerson',
   phone: 'typePhone',
   message: 'typeMessage',
@@ -658,12 +662,14 @@ const TYPE_LABEL_KEYS = {
 const TYPE_SUBLABELS = {
   fr: {
     video: 'Lien auto-genere',
+    audio: 'Lien audio auto-genere',
     in_person: 'Lieu a preciser',
     phone: 'Audio uniquement',
     message: 'Notification push',
   },
   en: {
     video: 'Auto-generated link',
+    audio: 'Auto-generated audio link',
     in_person: 'Location to define',
     phone: 'Audio only',
     message: 'Push notification',
@@ -949,7 +955,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     return APPOINTMENT_TYPES.map((item) => ({
       ...item,
       label: t(TYPE_LABEL_KEYS[item.id], item.id),
-      sublabel: sublabels[item.id] || '',
+      sublabel: sublabels[item.id] || TYPE_SUBLABELS.en[item.id] || '',
     }));
   }, [language, t]);
 
@@ -1197,7 +1203,8 @@ export default function CreateAppointmentScreen({ navigation, route }) {
 
     setLoading(true);
     try {
-      const shouldAttachVideoLink = appointmentType === 'video';
+      const isAudioAppointment = appointmentType === 'audio';
+      const shouldAttachVideoLink = appointmentType === 'video' || isAudioAppointment;
       const generatedVideoLink = shouldAttachVideoLink
         ? buildVideoMeetingUrl({
             companyId,
@@ -1209,8 +1216,11 @@ export default function CreateAppointmentScreen({ navigation, route }) {
       const finalLocation = shouldAttachVideoLink
         ? (location.trim() || generatedVideoLink)
         : location;
+      const callLinkLabel = isAudioAppointment
+        ? (ui.audioLinkLabel || (language === 'fr' ? 'Lien audio' : 'Audio link'))
+        : ui.videoLinkLabel;
       const finalNote = shouldAttachVideoLink
-        ? [note.trim(), `${ui.videoLinkLabel}: ${generatedVideoLink}`].filter(Boolean).join('\n')
+        ? [note.trim(), `${callLinkLabel}: ${generatedVideoLink}`].filter(Boolean).join('\n')
         : note;
 
       await createAppointment({

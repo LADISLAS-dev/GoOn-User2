@@ -81,6 +81,7 @@ const STATUS_CONFIG = {
 
 const TYPE_CONFIG = {
   video:     { labelKey: 'typeVideo',     Icon: Video },
+  audio:     { labelKey: 'typeAudio',     Icon: Phone },
   in_person: { labelKey: 'typeInPerson',  Icon: Building2 },
   phone:     { labelKey: 'typePhone',     Icon: Phone },
   message:   { labelKey: 'typeMessage',   Icon: MessageCircle },
@@ -617,10 +618,11 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
 
   const detectedVideoUrl = extractFirstHttpUrl(data.location, data.note, data.message);
   const detectedUniversalUrl = convertMeetingUrlToJitsi(detectedVideoUrl);
-  const videoMeetingUrl = data.type === 'video'
+  const isAudioCall = data.type === 'audio';
+  const videoMeetingUrl = (data.type === 'video' || isAudioCall)
     ? (detectedUniversalUrl || buildDefaultVideoUrl(id))
     : detectedUniversalUrl;
-  const companyPhone = normalizePhone(companyContactPhone || data.location);
+  const companyPhone = normalizePhone(companyContactPhone || ((isAudioCall || data.type === 'video') ? '' : data.location));
 
   const notifyParticipantWithMeetLink = async () => {
     if (!videoMeetingUrl || !companyIdValue || !otherParticipantId) return;
@@ -628,7 +630,9 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
 
     try {
       const inviterName = String(user?.name || tr('aParticipant', { fr: 'Un participant', en: 'A participant', es: 'Un participante', pt: 'Um participante', zh: '一位参与者', hi: 'एक प्रतिभागी', ar: 'أحد المشاركين', bn: 'একজন অংশগ্রহণকারী', ru: 'Участник', ja: '参加者', de: 'Ein Teilnehmer', id: 'Seorang peserta', ur: 'ایک شریک' }));
-      const inviteText = `🎥 ${inviterName} vous invite a rejoindre la visioconference: ${videoMeetingUrl}`;
+      const inviteText = isAudioCall
+        ? `🎧 ${inviterName} vous invite a rejoindre un appel audio: ${videoMeetingUrl}`
+        : `🎥 ${inviterName} vous invite a rejoindre la visioconference: ${videoMeetingUrl}`;
 
       await sendMessageApi({
         companyId: companyIdValue,
@@ -651,7 +655,9 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
 
     const roomLabel = data?.title
       ? String(data.title)
-      : tr('videoAppointmentLabel', { fr: 'Rendez-vous video', en: 'Video appointment', es: 'Cita en video', pt: 'Consulta em video', zh: '视频预约', hi: 'वीडियो अपॉइंटमेंट', ar: 'موعد فيديو', bn: 'ভিডিও অ্যাপয়েন্টমেন্ট', ru: 'Видео-встреча', ja: 'ビデオ予約', de: 'Video-Termin', id: 'Janji video', ur: 'ویڈیو اپائنٹمنٹ' });
+      : (isAudioCall
+        ? t('audioCallTitle', 'Audio call')
+        : tr('videoAppointmentLabel', { fr: 'Rendez-vous video', en: 'Video appointment', es: 'Cita en video', pt: 'Consulta em video', zh: '视频预约', hi: 'वीडियो अपॉइंटमेंट', ar: 'موعد فيديو', bn: 'ভিডিও অ্যাপয়েন্টমেন্ট', ru: 'Видео-встреча', ja: 'ビデオ予約', de: 'Video-Termin', id: 'Janji video', ur: 'ویڈیو اپائنٹمنٹ' }));
     const parentNav = navigation.getParent?.();
     const rootNav = parentNav?.getParent?.() || parentNav || navigation;
 
@@ -663,16 +669,27 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     rootNav.navigate('VideoCall', {
       meetingUrl: videoMeetingUrl,
       roomLabel,
+      callType: isAudioCall ? 'audio' : 'video',
     });
   };
 
   const quickActions = [
     {
       key: 'video',
-      visible: data.type === 'video' || Boolean(videoMeetingUrl),
+      visible: !isAudioCall && (data.type === 'video' || Boolean(videoMeetingUrl)),
       Icon: Video,
       label: t('joinVideoCall', 'Join video call'),
       sublabel: videoMeetingUrl ? t('openVideoCallInApp', 'Open the video conference in the app') : t('videoLinkUnavailable', 'Link unavailable'),
+      tone: 'primary',
+      disabled: !videoMeetingUrl,
+      onPress: openVideoCallInApp,
+    },
+    {
+      key: 'audio',
+      visible: isAudioCall,
+      Icon: Phone,
+      label: t('joinAudioLabel', 'Join audio call'),
+      sublabel: videoMeetingUrl ? t('openAudioInApp', 'Opens the audio call in the app') : t('videoLinkUnavailable', 'Link unavailable'),
       tone: 'primary',
       disabled: !videoMeetingUrl,
       onPress: openVideoCallInApp,
@@ -736,7 +753,10 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     },
   ].filter((action) => action.visible);
 
-  const canJoinVideoCall = data.type === 'video' && !isCancelled && !isRejected;
+  const canJoinVideoCall = (data.type === 'video' || isAudioCall) && !isCancelled && !isRejected;
+  const joinCallLabel = isAudioCall
+    ? tr('joinAudioBtn', { fr: 'Passer en appel audio', en: 'Join audio call', ja: '音声通話に参加' })
+    : tr('joinVideoCall', { fr: 'Passer en appel video', en: 'Join video call', ja: 'ビデオ通話に参加' });
   const handleJoinVideoCall = () => {
     openVideoCallInApp();
   };
@@ -1164,8 +1184,10 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                   activeOpacity={0.75}
                 >
                   <View style={styles.actionBtnInner}>
-                    <Video size={18} color="#FFFFFF" strokeWidth={2.2} />
-                    <Text style={styles.actionBtnText}>{tr('joinVideoCall', { fr: 'Passer en appel video', en: 'Join video call', ja: 'ビデオ通話に参加' })}</Text>
+                    {isAudioCall
+                      ? <Phone size={18} color="#FFFFFF" strokeWidth={2.2} />
+                      : <Video size={18} color="#FFFFFF" strokeWidth={2.2} />}
+                    <Text style={styles.actionBtnText}>{joinCallLabel}</Text>
                   </View>
                 </TouchableOpacity>
               )}
@@ -1184,8 +1206,10 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                   activeOpacity={0.75}
                 >
                   <View style={styles.actionBtnInner}>
-                    <Video size={18} color="#FFFFFF" strokeWidth={2.2} />
-                    <Text style={styles.actionBtnText}>{tr('joinVideoCall', { fr: 'Passer en appel video', en: 'Join video call', ja: 'ビデオ通話に参加' })}</Text>
+                    {isAudioCall
+                      ? <Phone size={18} color="#FFFFFF" strokeWidth={2.2} />
+                      : <Video size={18} color="#FFFFFF" strokeWidth={2.2} />}
+                    <Text style={styles.actionBtnText}>{joinCallLabel}</Text>
                   </View>
                 </TouchableOpacity>
               )}

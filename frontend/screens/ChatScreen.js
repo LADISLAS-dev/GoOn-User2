@@ -14,7 +14,7 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Check, ChevronLeft, Image as ImageIcon, Lock, MessageCircle, Paperclip, Send, Users, Video } from 'lucide-react-native';
+import { Check, ChevronLeft, Image as ImageIcon, Lock, MessageCircle, Paperclip, Phone, Send, Users, Video } from 'lucide-react-native';
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -155,7 +155,8 @@ export default function ChatScreen(props) {
   const [sending, setSending]   = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  const [startingCall, setStartingCall] = useState(false);
+  const [startingCallType, setStartingCallType] = useState(null);
+  const startingCall = Boolean(startingCallType);
   const [activeOwnMessageId, setActiveOwnMessageId] = useState(null);
   const [editingMessageId, setEditingMessageId] = useState(null);
   const flatListRef = useRef(null);
@@ -524,20 +525,23 @@ export default function ChatScreen(props) {
       setSending(false);
     }
   };
-  const joinVideoCall = useCallback((callUrl) => {
+  const joinVideoCall = useCallback((callUrl, callType = 'video') => {
     if (!callUrl) return;
+    const isAudioCall = callType === 'audio';
     navigateRoot('VideoCall', {
       meetingUrl: callUrl,
-      roomLabel: selectedUser?.name || t('videoCallTitle'),
+      roomLabel: selectedUser?.name || t(isAudioCall ? 'audioCallTitle' : 'videoCallTitle'),
+      callType: isAudioCall ? 'audio' : 'video',
     });
   }, [selectedUser?.name, t]);
-  const startVideoCall = async () => {
+  const startCall = async (callType = 'video') => {
+    const isAudioCall = callType === 'audio';
     if (!companyId || !selectedUser?._id || startingCall || sending) return;
     if (isGuest || !user?._id) {
       setShowAuthPrompt(true);
       return;
     }
-    setStartingCall(true);
+    setStartingCallType(callType);
     setAttachMenuOpen(false);
     setActiveOwnMessageId(null);
     const callUrl = createCallRoomUrl(companyId);
@@ -545,6 +549,7 @@ export default function ChatScreen(props) {
       _id: `temp_call_${Date.now()}`,
       text: '',
       callUrl,
+      callType,
       senderId: user._id,
       receiverId: selectedUser._id,
       createdAt: new Date().toISOString(),
@@ -556,19 +561,22 @@ export default function ChatScreen(props) {
         receiverId: selectedUser._id,
         text: '',
         callUrl,
+        callType,
         language: activeLanguage,
       });
       setMessages((prev) => prev.map((m) => (m._id === tempMsg._id ? created : m)));
       stopTyping();
-      joinVideoCall(callUrl);
+      joinVideoCall(callUrl, callType);
     } catch (err) {
-      console.warn('Start video call failed:', err);
+      console.warn(`Start ${isAudioCall ? 'audio' : 'video'} call failed:`, err);
       setMessages((prev) => prev.filter((m) => m._id !== tempMsg._id));
-      Alert.alert(t('videoCallFailedTitle'), err?.response?.data?.error || t('videoCallFailedBody'));
+      Alert.alert(t(isAudioCall ? 'audioCallFailedTitle' : 'videoCallFailedTitle'), err?.response?.data?.error || t('videoCallFailedBody'));
     } finally {
-      setStartingCall(false);
+      setStartingCallType(null);
     }
   };
+  const startVideoCall = () => startCall('video');
+  const startAudioCall = () => startCall('audio');
   const openAttachment = async (url) => {
     const target = fileUrl(url);
     if (!target) return;
@@ -725,19 +733,34 @@ export default function ChatScreen(props) {
           )}
         </View>
         {selectedUser ? (
-          <TouchableOpacity
-            style={[styles.callHeaderBtn, (startingCall || sending) && styles.callHeaderBtnDisabled]}
-            onPress={startVideoCall}
-            disabled={startingCall || sending}
-            activeOpacity={0.82}
-            accessibilityRole="button"
-            accessibilityLabel={t('videoCallAction')}
-          >
-            {startingCall
-              ? <ActivityIndicator size="small" color="#FFFFFF" />
-              : <Video size={19} color="#FFFFFF" strokeWidth={2.4} />
-            }
-          </TouchableOpacity>
+          <>
+            <TouchableOpacity
+              style={[styles.callHeaderBtn, (startingCall || sending) && styles.callHeaderBtnDisabled]}
+              onPress={startAudioCall}
+              disabled={startingCall || sending}
+              activeOpacity={0.82}
+              accessibilityRole="button"
+              accessibilityLabel={t('audioCallAction')}
+            >
+              {startingCallType === 'audio'
+                ? <ActivityIndicator size="small" color="#FFFFFF" />
+                : <Phone size={18} color="#FFFFFF" strokeWidth={2.4} />
+              }
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.callHeaderBtn, (startingCall || sending) && styles.callHeaderBtnDisabled]}
+              onPress={startVideoCall}
+              disabled={startingCall || sending}
+              activeOpacity={0.82}
+              accessibilityRole="button"
+              accessibilityLabel={t('videoCallAction')}
+            >
+              {startingCallType === 'video'
+                ? <ActivityIndicator size="small" color="#FFFFFF" />
+                : <Video size={19} color="#FFFFFF" strokeWidth={2.4} />
+              }
+            </TouchableOpacity>
+          </>
         ) : null}
         {selectedUser ? (
           <Avatar
@@ -832,6 +855,7 @@ export default function ChatScreen(props) {
             onScrollBeginDrag={() => setActiveOwnMessageId(null)}
             renderItem={({ item }) => {
               const isMe = entityId(item.senderId) === entityId(user?._id);
+              const isAudioCall = item.callType === 'audio';
               const senderEntity = senderEntityFromMessage(item);
               const isFromSelectedUser = entityId(item?.senderId) === entityId(selectedUser?._id);
               const bubbleUser = isMe
@@ -857,24 +881,29 @@ export default function ChatScreen(props) {
                         }}
                         onPress={() => {
                           setActiveOwnMessageId(null);
-                          joinVideoCall(item.callUrl);
+                          joinVideoCall(item.callUrl, isAudioCall ? 'audio' : 'video');
                         }}
                         style={styles.callCard}
                         accessibilityRole="button"
-                        accessibilityLabel={t('videoCallJoin')}
+                        accessibilityLabel={t(isAudioCall ? 'audioCallJoin' : 'videoCallJoin')}
                       >
                         <View pointerEvents="none" style={styles.callCardGlowOne} />
                         <View pointerEvents="none" style={styles.callCardGlowTwo} />
                         <View style={styles.callCardTop}>
                           <View style={styles.callCardIconRing}>
                             <View style={styles.callCardIconWrap}>
-                              <Video size={18} color="#FFFFFF" strokeWidth={2.4} />
+                              {isAudioCall
+                                ? <Phone size={18} color="#FFFFFF" strokeWidth={2.4} />
+                                : <Video size={18} color="#FFFFFF" strokeWidth={2.4} />
+                              }
                             </View>
                           </View>
                           <View style={styles.callCardCopy}>
-                            <Text style={styles.callCardTitle}>{t('videoCallTitle')}</Text>
+                            <Text style={styles.callCardTitle}>{t(isAudioCall ? 'audioCallTitle' : 'videoCallTitle')}</Text>
                             <Text style={styles.callCardSubtitle} numberOfLines={2}>
-                              {isMe ? t('videoCallSent') : t('videoCallReceived')}
+                              {isAudioCall
+                                ? (isMe ? t('audioCallSent') : t('audioCallReceived'))
+                                : (isMe ? t('videoCallSent') : t('videoCallReceived'))}
                             </Text>
                           </View>
                         </View>
@@ -883,8 +912,11 @@ export default function ChatScreen(props) {
                           <Text style={styles.callCardSecureText}>{t('videoCallPrivateRoom')}</Text>
                         </View>
                         <View style={styles.callCardBtn}>
-                          <Video size={16} color="#FFFFFF" strokeWidth={2.5} />
-                          <Text style={styles.callCardBtnText}>{t('videoCallJoin')}</Text>
+                          {isAudioCall
+                            ? <Phone size={16} color="#FFFFFF" strokeWidth={2.5} />
+                            : <Video size={16} color="#FFFFFF" strokeWidth={2.5} />
+                          }
+                          <Text style={styles.callCardBtnText}>{t(isAudioCall ? 'audioCallJoin' : 'videoCallJoin')}</Text>
                         </View>
                       </TouchableOpacity>
                     ) : (

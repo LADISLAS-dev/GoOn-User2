@@ -285,13 +285,19 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
     const hasAttachment = !!req.file;
     const callUrl = String(req.body?.callUrl || '').trim();
     const hasCall = !!callUrl;
+    const requestedCallType = String(req.body?.callType || '').trim().toLowerCase();
+    const callType = requestedCallType === 'audio' ? 'audio' : 'video';
 
     if (!companyId || !receiverId) {
       return res.status(400).json({ error: 'companyId and receiverId are required' });
     }
 
     if (callUrl && !CALL_URL_PATTERN.test(callUrl)) {
-      return res.status(400).json({ error: 'Invalid video call URL' });
+      return res.status(400).json({ error: 'Invalid call URL' });
+    }
+
+    if (hasCall && requestedCallType && !['video', 'audio'].includes(requestedCallType)) {
+      return res.status(400).json({ error: 'Invalid call type' });
     }
 
     if (!cleanedText && !hasAttachment && !hasCall) {
@@ -351,6 +357,7 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
       receiverId: String(receiver._id),
       text: cleanedText,
       callUrl: hasCall ? callUrl : null,
+      ...(hasCall ? { callType } : {}),
       attachmentUrl: hasAttachment ? `/uploads/messages-media/${req.file.filename}` : null,
       attachmentName: hasAttachment ? req.file.originalname : null,
       attachmentMime: hasAttachment ? req.file.mimetype : null,
@@ -364,8 +371,11 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
     }
 
     const isFrenchPreview = normalizeLanguage(receiver?.language || req.body?.language) === 'fr';
+    const isAudioCall = hasCall && callType === 'audio';
     const previewMessage = hasCall
-      ? (isFrenchPreview ? 'Appel vidéo' : 'Video call')
+      ? (isAudioCall
+        ? (isFrenchPreview ? 'Appel audio' : 'Audio call')
+        : (isFrenchPreview ? 'Appel vidéo' : 'Video call'))
       : hasAttachment
         ? `${req.file.mimetype?.startsWith('image/') ? 'Photo' : 'Document'}: ${req.file.originalname}`
         : cleanedText;
@@ -384,10 +394,10 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
         senderId: currentUser._id,
         title: currentUser.name,
         message: previewMessage,
-        type: hasCall ? 'video_call' : 'message',
+        type: hasCall ? (isAudioCall ? 'audio_call' : 'video_call') : 'message',
         ...(hasCall ? {
           priority: 'high',
-          metadata: { meetingUrl: callUrl, roomLabel: currentUser.name || 'GoOn' },
+          metadata: { meetingUrl: callUrl, roomLabel: currentUser.name || 'GoOn', callType },
         } : {}),
         read: false,
         status: 'pending',
@@ -398,7 +408,7 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
         companyId: String(company._id),
         senderId: String(currentUser._id),
         senderName: currentUser.name,
-        ...(hasCall ? { meetingUrl: callUrl, roomLabel: currentUser.name || 'GoOn' } : {}),
+        ...(hasCall ? { meetingUrl: callUrl, roomLabel: currentUser.name || 'GoOn', callType } : {}),
       },
       pushOptions: { tokens: targetTokens },
       legacyDeliveryStatus: true,

@@ -113,7 +113,7 @@ export function shouldAllowNotificationType(preferences, type) {
   if (!prefs.masterEnabled) return false;
 
   const normalizedType = String(type || '').toLowerCase();
-  if (normalizedType === 'message') return prefs.allowMessages;
+  if (normalizedType === 'message' || normalizedType === 'video_call' || normalizedType === 'audio_call') return prefs.allowMessages;
   if (normalizedType === 'appointment' || normalizedType === 'booking') return prefs.allowBookings;
   if (normalizedType === 'product_created' || normalizedType === 'product_restocked') {
     return prefs.allowGeneral && prefs.allowNewProducts;

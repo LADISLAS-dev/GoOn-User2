@@ -15,7 +15,7 @@ import { WebView } from 'react-native-webview';
 import { X } from 'lucide-react-native';
 import * as Device from 'expo-device';
 import { useLanguage } from '../context/LanguageContext';
-import { normalizeMeetingUrl, isAllowedMeetingNavigation } from '../utils/videoMeetingUrl';
+import { normalizeMeetingUrl, isAllowedMeetingNavigation, applyCallTypeOptions } from '../utils/videoMeetingUrl';
 
 const TEXT_SELECTION_SCRIPT = `
 (function () {
@@ -31,7 +31,9 @@ export default function VideoCallScreen({ route, navigation }) {
   const isFrench = activeLanguage === 'fr';
   const isSimulator = Device.isDevice === false;
   const meetingUrl = route?.params?.meetingUrl || '';
-  const roomLabel = route?.params?.roomLabel || t('videoRoomLabel');
+  const callType = route?.params?.callType === 'audio' ? 'audio' : 'video';
+  const isAudioCall = callType === 'audio';
+  const roomLabel = route?.params?.roomLabel || t(isAudioCall ? 'audioRoomLabel' : 'videoRoomLabel');
   const [linkCopied, setLinkCopied] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [webviewKey, setWebviewKey] = useState(0);
@@ -41,7 +43,7 @@ export default function VideoCallScreen({ route, navigation }) {
   const [loadProgress, setLoadProgress] = useState(0);
   const hasUsablePageRef = useRef(false);
 
-  const finalUrl = useMemo(() => normalizeMeetingUrl(meetingUrl), [meetingUrl]);
+  const finalUrl = useMemo(() => applyCallTypeOptions(normalizeMeetingUrl(meetingUrl), callType), [meetingUrl, callType]);
 
   useEffect(() => {
     setLoadedOnce(false);
@@ -104,10 +106,16 @@ export default function VideoCallScreen({ route, navigation }) {
     }
   };
 
-  const simulatorTitle = isFrench ? 'Visio indisponible sur le simulateur' : 'Video call unavailable on the simulator';
+  const simulatorTitle = isFrench
+    ? (isAudioCall ? 'Appel audio indisponible sur le simulateur' : 'Visio indisponible sur le simulateur')
+    : (isAudioCall ? 'Audio call unavailable on the simulator' : 'Video call unavailable on the simulator');
   const simulatorBody = isFrench
-    ? 'Le simulateur iPhone ferme l’application quand la visio active le micro. Copie le lien de la salle ou ouvre GoOn sur un vrai iPhone pour lancer l’appel.'
-    : 'The iPhone simulator closes the app when the call turns on the microphone. Copy the room link or open GoOn on a real iPhone to start the call.';
+    ? (isAudioCall
+      ? 'Le simulateur iPhone ferme l’application quand l’appel audio active le micro. Copie le lien de la salle ou ouvre GoOn sur un vrai iPhone pour lancer l’appel.'
+      : 'Le simulateur iPhone ferme l’application quand la visio active le micro. Copie le lien de la salle ou ouvre GoOn sur un vrai iPhone pour lancer l’appel.')
+    : (isAudioCall
+      ? 'The iPhone simulator closes the app when the audio call turns on the microphone. Copy the room link or open GoOn on a real iPhone to start the call.'
+      : 'The iPhone simulator closes the app when the call turns on the microphone. Copy the room link or open GoOn on a real iPhone to start the call.');
   const copyLinkLabel = isFrench ? 'Copier le lien' : 'Copy link';
   const copiedLabel = isFrench ? 'Lien copié' : 'Link copied';
 
@@ -136,7 +144,7 @@ export default function VideoCallScreen({ route, navigation }) {
         {header}
         <View style={styles.centered}>
           <View style={styles.errorCard}>
-            <Text style={styles.errorTitle}>{t('videoMissingLinkTitle')}</Text>
+            <Text style={styles.errorTitle}>{t(isAudioCall ? 'audioMissingLinkTitle' : 'videoMissingLinkTitle')}</Text>
             <Text selectable style={styles.errorSub}>{t('videoMissingLinkBody')}</Text>
           </View>
         </View>
@@ -164,7 +172,7 @@ export default function VideoCallScreen({ route, navigation }) {
       ) : loadError ? (
         <View style={styles.centered}>
           <View style={styles.errorCard}>
-            <Text style={styles.errorTitle}>{t('videoConnectionFailedTitle')}</Text>
+            <Text style={styles.errorTitle}>{t(isAudioCall ? 'audioConnectionFailedTitle' : 'videoConnectionFailedTitle')}</Text>
             <Text selectable style={styles.errorSub}>{t('videoConnectionFailedBody')}</Text>
             <TouchableOpacity style={styles.retryBtn} onPress={handleOpenExternally} activeOpacity={0.85}>
               <Text style={styles.retryText}>{t('videoOpenBrowser')}</Text>
@@ -190,7 +198,7 @@ export default function VideoCallScreen({ route, navigation }) {
               <View style={styles.loadingBadge}>
                 <ActivityIndicator size="large" color="#F47732" />
               </View>
-              <Text style={styles.loadingText}>{t('videoLoading')}</Text>
+              <Text style={styles.loadingText}>{t(isAudioCall ? 'audioLoading' : 'videoLoading')}</Text>
             </View>
           )}
           onError={() => setLoadError(true)}
