@@ -14,7 +14,7 @@ import {
   Image,
 } from 'react-native';
 import GoonSwitch from '../components/GoonSwitch';
-import { Sparkles } from 'lucide-react-native';
+import { Building2, Camera, CheckCircle2, FileText, Globe, Image as ImageIcon, Mail, MapPin, Phone, Sparkles, X } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { createCompany, generateBusinessDraft, getBusinessTypes } from '../services/api';
@@ -39,10 +39,12 @@ const C = {
   purple:       '#8B2FC9',
   purpleLight:  '#F3E8FF',
   purpleDark:   '#6A1FA0',
+  orange:       '#F47732',
+  orangeLight:  '#FFF1E8',
   white:        '#FFFFFF',
-  bg:           '#F6F5F7',
+  bg:           '#F8F4FC',
   card:         '#FFFFFF',
-  separator:    '#E3E0E7',
+  separator:    '#EFE7F8',
   success:      '#27AE60',
   danger:       '#E74C3C',
   textPrimary:  '#1A1A2E',
@@ -132,7 +134,12 @@ const CREATE_COMPANY_UI = {
 
 // ─── Sous-composants ──────────────────────────────────────────────────────────
 function SectionLabel({ text }) {
-  return <Text style={styles.sectionLabel}>{text}</Text>;
+  return (
+    <View style={styles.sectionLabelRow}>
+      <View style={styles.sectionLabelBar} />
+      <Text style={styles.sectionLabel}>{text}</Text>
+    </View>
+  );
 }
 
 function FieldCard({ children }) {
@@ -140,10 +147,11 @@ function FieldCard({ children }) {
 }
 
 function Field({ icon, label, placeholder, value, onChangeText, multiline, keyboardType, maxLength, editable = true }) {
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={styles.field}>
+    <View style={[styles.field, focused && styles.fieldFocused]}>
       <View style={styles.fieldHeader}>
-        <Text style={styles.fieldIcon}>{icon}</Text>
+        {icon ? <View style={styles.fieldIconWrap}>{icon}</View> : null}
         <Text style={styles.fieldLabel}>{label}</Text>
       </View>
       <TextInput
@@ -157,6 +165,9 @@ function Field({ icon, label, placeholder, value, onChangeText, multiline, keybo
         keyboardType={keyboardType || 'default'}
         maxLength={maxLength}
         returnKeyType={multiline ? 'default' : 'next'}
+        selectionColor={C.purple}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
       />
       {maxLength && value.length > 0 && (
         <Text style={styles.charCount}>{value.length}/{maxLength}</Text>
@@ -624,20 +635,32 @@ export default function CreateCompanyScreen() {
         <StatusBar barStyle="light-content" backgroundColor={C.purple} />
 
         <SafeAreaView style={styles.header}>
+          <View pointerEvents="none" style={styles.headerOrbOne} />
+          <View pointerEvents="none" style={styles.headerOrbTwo} />
           <View style={styles.navRow}>
-            <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Text style={styles.navCancel}>{t('cancelLabel', 'Annuler')}</Text>
-            </TouchableOpacity>
-            <Text style={styles.navTitle}>{t('newCompany', 'Nouvelle entreprise')}</Text>
             <TouchableOpacity
+              style={styles.navCancelBtn}
+              onPress={() => navigation.goBack()}
+              activeOpacity={0.82}
+              accessibilityRole="button"
+              accessibilityLabel={t('cancelLabel', 'Annuler')}
+            >
+              <X size={15} color="#FFFFFF" strokeWidth={2.6} />
+              <Text style={styles.navCancel} numberOfLines={1}>{t('cancelLabel', 'Annuler')}</Text>
+            </TouchableOpacity>
+            <Text style={styles.navTitle} numberOfLines={1}>{t('newCompany', 'Nouvelle entreprise')}</Text>
+            <TouchableOpacity
+              style={[styles.navCreateBtn, (!isValid || loading || uploadingImage || locating) && styles.navCreateBtnDisabled]}
               onPress={handleCreate}
               disabled={!isValid || loading || uploadingImage || locating}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={t('createLabel', 'Créer')}
             >
               {loading || uploadingImage ? (
                 <ActivityIndicator color={C.white} size="small" />
               ) : (
-                <Text style={[styles.navCreate, (!isValid) && styles.navCreateDisabled]}>{t('createLabel', 'Créer')}</Text>
+                <Text style={styles.navCreate}>{t('createLabel', 'Créer')}</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -652,22 +675,34 @@ export default function CreateCompanyScreen() {
           {/* SECTION LOGO */}
           <SectionLabel text={ui.sectionCompanyLogo} />
           <View style={styles.logoSection}>
-            <TouchableOpacity style={styles.logoPicker} onPress={pickLogo} disabled={uploadingImage}>
-              {logo ? (
-                <View style={styles.logoPreviewContainer}>
-                  <Image source={{ uri: logo }} style={styles.logoPreview} />
-                  <TouchableOpacity style={styles.removeLogoBtn} onPress={removeLogo}>
-                    <Text style={styles.removeLogoText}>✕</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <View style={styles.logoPlaceholder}>
-                  <Text style={styles.logoPlaceholderIcon}>📷</Text>
-                  <Text style={styles.logoPlaceholderText}>{t('addLogoLabel', 'Ajouter un logo')}</Text>
-                  <Text style={styles.logoPlaceholderSub}>{t('squareFormatHint', 'Format carré recommandé')}</Text>
-                </View>
-              )}
-            </TouchableOpacity>
+            <View style={styles.logoOuter}>
+              <TouchableOpacity style={styles.logoPicker} onPress={pickLogo} disabled={uploadingImage} activeOpacity={0.85}>
+                {logo ? (
+                  <View style={styles.logoPreviewContainer}>
+                    <Image source={{ uri: logo }} style={styles.logoPreview} />
+                    <View style={styles.logoEditBadge} pointerEvents="none">
+                      <Camera size={14} color="#FFFFFF" strokeWidth={2.4} />
+                    </View>
+                    <TouchableOpacity
+                      style={styles.removeLogoBtn}
+                      onPress={removeLogo}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('cancelLabel', 'Annuler')}
+                    >
+                      <X size={13} color="#FFFFFF" strokeWidth={2.8} />
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View style={styles.logoPlaceholder}>
+                    <View style={styles.logoCameraWrap}>
+                      <Camera size={20} color="#FFFFFF" strokeWidth={2.3} />
+                    </View>
+                    <Text style={styles.logoPlaceholderText}>{t('addLogoLabel', 'Ajouter un logo')}</Text>
+                    <Text style={styles.logoPlaceholderSub}>{t('squareFormatHint', 'Format carré recommandé')}</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
             {uploadingImage && (
               <View style={styles.uploadingOverlay}>
                 <ActivityIndicator size="large" color={C.purple} />
@@ -677,8 +712,12 @@ export default function CreateCompanyScreen() {
           </View>
 
           <View style={styles.aiCard}>
+            <View pointerEvents="none" style={styles.aiGlowOne} />
+            <View pointerEvents="none" style={styles.aiGlowTwo} />
             <View style={styles.aiHeading}>
-              <View style={styles.aiIcon}><Sparkles size={18} color="#176B55" /></View>
+              <View style={styles.aiIconRing}>
+                <View style={styles.aiIcon}><Sparkles size={18} color="#FFFFFF" strokeWidth={2.3} /></View>
+              </View>
               <View style={styles.aiHeadingText}>
                 <Text style={styles.aiTitle}>{tr('createBusinessWithAI', 'Créer mon business avec IA')}</Text>
                 <Text style={styles.aiSubtitle}>{tr('aiBusinessPromptHint', 'Décrivez votre activité, votre ville et vos clients.')}</Text>
@@ -688,9 +727,9 @@ export default function CreateCompanyScreen() {
               value={aiBrief}
               onChangeText={setAiBrief}
               placeholder={tr('aiBusinessPromptPlaceholder', 'Ex. Restaurant africain à Dallas, cuisine familiale et événements privés')}
-              placeholderTextColor={C.textSecondary}
-              selectionColor="#176B55"
-              style={[styles.aiPromptInput, { color: '#1A1A2E', backgroundColor: '#F7FAF8' }]}
+              placeholderTextColor="#8B7FA8"
+              selectionColor={C.orange}
+              style={styles.aiPromptInput}
               multiline
               maxLength={1000}
               accessibilityLabel={tr('createBusinessWithAI', 'Créer mon business avec IA')}
@@ -699,9 +738,9 @@ export default function CreateCompanyScreen() {
               style={[styles.aiGenerateButton, aiLoading && styles.aiGenerateButtonDisabled]}
               onPress={handleGenerateBusinessDraft}
               disabled={aiLoading || loading}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
             >
-              {aiLoading ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Sparkles size={16} color="#FFFFFF" />}
+              {aiLoading ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Sparkles size={16} color="#FFFFFF" strokeWidth={2.4} />}
               <Text style={styles.aiGenerateButtonText}>{aiLoading ? tr('aiGenerating', 'Préparation...') : tr('generateDraft', 'Générer une proposition')}</Text>
             </TouchableOpacity>
             {aiDraft && (
@@ -751,7 +790,7 @@ export default function CreateCompanyScreen() {
                                   ? [...new Set([...current, index])].sort((left, right) => left - right)
                                   : current.filter((selectedIndex) => selectedIndex !== index)
                               ))}
-                              trackColor={{ false: '#D6D3DC', true: '#176B55' }}
+                              trackColor={{ false: '#4A3A63', true: C.orange }}
                               thumbColor="#FFFFFF"
                               accessibilityLabel={`${activeLanguage === 'fr' ? 'Inclure l’idée' : 'Include idea'} ${product.name}`}
                             />
@@ -803,7 +842,7 @@ export default function CreateCompanyScreen() {
                               ? [...new Set([...current, index])].sort((a, b) => a - b)
                               : current.filter((selectedIndex) => selectedIndex !== index)
                           ))}
-                          trackColor={{ false: '#D6D3DC', true: '#176B55' }}
+                          trackColor={{ false: '#4A3A63', true: C.orange }}
                           thumbColor="#FFFFFF"
                           accessibilityLabel={`${activeLanguage === 'fr' ? 'Inclure' : 'Include'} ${service.name}`}
                         />
@@ -822,16 +861,15 @@ export default function CreateCompanyScreen() {
           <SectionLabel text={ui.sectionMainInfo} />
           <FieldCard>
             <Field
-              icon="🏢"
+              icon={<Building2 size={18} color={C.purple} strokeWidth={2.2} />}
               label={ui.companyNameRequiredLabel}
               placeholder={t('companyNamePlaceholderEx', 'Ex : Ahmed Company')}
               value={name}
               onChangeText={setName}
               maxLength={60}
             />
-            <View style={styles.fieldDivider} />
             <Field
-              icon="📝"
+              icon={<FileText size={18} color={C.purple} strokeWidth={2.2} />}
               label={t('description')}
               placeholder={t('describeActivity', 'Décrivez votre activité en quelques mots…')}
               value={description}
@@ -883,7 +921,9 @@ export default function CreateCompanyScreen() {
                   onPress={() => toggleCategory(cat.id)}
                   activeOpacity={0.78}
                 >
-                  <Text style={styles.catChipIcon}>{cat.icon}</Text>
+                  <View style={[styles.catChipIconWrap, isSelected && styles.catChipIconWrapSelected]}>
+                    <Text style={styles.catChipIcon}>{cat.icon}</Text>
+                  </View>
                   <Text style={[styles.catChipLabel, isSelected && styles.catChipLabelSelected]}>
                     {cat.label}
                   </Text>
@@ -956,6 +996,9 @@ export default function CreateCompanyScreen() {
           />
 
           <View style={styles.templateOption}>
+            <View style={styles.templateIconWrap}>
+              <FileText size={18} color={C.purple} strokeWidth={2.2} />
+            </View>
             <View style={styles.templateOptionCopy}>
               <Text style={styles.templateOptionTitle}>
                 {activeLanguage === 'fr' ? 'Modèle prêt à personnaliser' : 'Starter workspace template'}
@@ -969,7 +1012,7 @@ export default function CreateCompanyScreen() {
             <GoonSwitch
               value={useStarterTemplate}
               onValueChange={setUseStarterTemplate}
-              trackColor={{ false: '#D8D5DD', true: '#8BC7AE' }}
+              trackColor={{ false: '#E5D8F2', true: C.purple }}
               thumbColor="#FFFFFF"
               accessibilityLabel={activeLanguage === 'fr' ? 'Créer avec un modèle de départ' : 'Create with a starter template'}
             />
@@ -979,25 +1022,23 @@ export default function CreateCompanyScreen() {
           <SectionLabel text={ui.sectionContact} />
           <FieldCard>
             <Field
-              icon="📞"
+              icon={<Phone size={18} color={C.purple} strokeWidth={2.2} />}
               label={t('phone')}
               placeholder={t('phonePlaceholderEx', '+221 77 000 00 00')}
               value={phone}
               onChangeText={setPhone}
               keyboardType="phone-pad"
             />
-            <View style={styles.fieldDivider} />
             <Field
-              icon="✉️"
+              icon={<Mail size={18} color={C.purple} strokeWidth={2.2} />}
               label={t('email')}
               placeholder={t('emailPlaceholderEx', 'contact@entreprise.com')}
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
             />
-            <View style={styles.fieldDivider} />
             <Field
-              icon="🌐"
+              icon={<Globe size={18} color={C.purple} strokeWidth={2.2} />}
               label={t('website')}
               placeholder={t('websitePlaceholderEx', 'https://www.entreprise.com')}
               value={website}
@@ -1010,7 +1051,7 @@ export default function CreateCompanyScreen() {
           <SectionLabel text={ui.sectionLocation} />
           <FieldCard>
             <Field
-              icon="📍"
+              icon={<MapPin size={18} color={C.purple} strokeWidth={2.2} />}
               label={ui.addressCity}
               placeholder={t('locationPlaceholderEx', 'Ex : Dakar, Sénégal')}
               value={location}
@@ -1023,14 +1064,13 @@ export default function CreateCompanyScreen() {
                 setLocationUpdatedAt(null);
               }}
             />
-            <View style={styles.fieldDivider} />
-            <TouchableOpacity style={[styles.geoBtn, locating && styles.geoBtnDisabled]} onPress={locateAddress} disabled={locating}>
+            <TouchableOpacity style={[styles.geoBtn, locating && styles.geoBtnDisabled]} onPress={locateAddress} disabled={locating} activeOpacity={0.82}>
+              <MapPin size={16} color={C.purple} strokeWidth={2.3} />
               <Text style={styles.geoBtnText}>{activeLanguage === 'fr' ? 'Rechercher cette adresse' : 'Find this address'}</Text>
             </TouchableOpacity>
             {!!location && !latitude && !longitude && (
               <Text style={styles.coordMeta}>{activeLanguage === 'fr' ? 'Adresse non localisee : les alertes de proximite ne seront pas disponibles.' : 'Address not located: nearby alerts will not be available.'}</Text>
             )}
-            <View style={styles.fieldDivider} />
             <TouchableOpacity
               style={[styles.geoBtn, locating && styles.geoBtnDisabled]}
               onPress={getMyLocation}
@@ -1039,7 +1079,7 @@ export default function CreateCompanyScreen() {
               {locating ? (
                 <ActivityIndicator size="small" color={C.purple} />
               ) : (
-                <Text style={styles.geoBtnIcon}>📍</Text>
+                <MapPin size={16} color={C.purple} strokeWidth={2.3} />
               )}
               <Text style={styles.geoBtnText}>
                 {locating ? ui.detectingLocation : ui.detectMyLocation}
@@ -1047,8 +1087,7 @@ export default function CreateCompanyScreen() {
             </TouchableOpacity>
             {(latitude || longitude) && (
               <>
-                <View style={styles.fieldDivider} />
-                <View style={styles.coordsDisplay}>
+                    <View style={styles.coordsDisplay}>
                   <Text style={styles.coordLabel}>{ui.latitudeLabel}: <Text style={styles.coordValue}>{parseFloat(latitude).toFixed(4)}</Text></Text>
                   <Text style={styles.coordLabel}>{ui.longitudeLabel}: <Text style={styles.coordValue}>{parseFloat(longitude).toFixed(4)}</Text></Text>
                   {locationAccuracy !== null && (
@@ -1060,7 +1099,6 @@ export default function CreateCompanyScreen() {
                 </View>
               </>
             )}
-            <View style={styles.fieldDivider} />
             <BusinessServiceAreaEditor
               location={locationDetails}
               onLocationChange={setLocationDetails}
@@ -1085,13 +1123,15 @@ export default function CreateCompanyScreen() {
               {backgroundImage ? (
                 <View style={styles.backgroundPreviewContainer}>
                   <Image source={{ uri: backgroundImage }} style={styles.backgroundPreview} />
-                  <TouchableOpacity style={styles.removeBgBtn} onPress={removeBackgroundImage}>
-                    <Text style={styles.removeBgText}>✕</Text>
+                  <TouchableOpacity style={styles.removeBgBtn} onPress={removeBackgroundImage} accessibilityRole="button" accessibilityLabel={t('cancelLabel', 'Annuler')}>
+                    <X size={16} color="#FFFFFF" strokeWidth={2.8} />
                   </TouchableOpacity>
                 </View>
               ) : (
                 <View style={styles.backgroundPlaceholder}>
-                  <Text style={styles.bgPlaceholderIcon}>🖼️</Text>
+                  <View style={styles.bgIconWrap}>
+                    <ImageIcon size={22} color={C.purple} strokeWidth={2.1} />
+                  </View>
                   <Text style={styles.bgPlaceholderText}>{tr('addImage', 'Ajouter image')}</Text>
                   <Text style={styles.bgPlaceholderSub}>{ui.landscapeRecommended}</Text>
                 </View>
@@ -1104,8 +1144,10 @@ export default function CreateCompanyScreen() {
           <View style={styles.optionCard}>
             <View style={styles.optionRow}>
               <View style={styles.optionLeft}>
-                <Text style={styles.optionIcon}>✅</Text>
-                <View>
+                <View style={styles.optionIconWrap}>
+                  <CheckCircle2 size={20} color={C.purple} strokeWidth={2.2} />
+                </View>
+                <View style={styles.optionCopy}>
                   <Text style={styles.optionLabel}>{t('verifiedCompany', 'Entreprise vérifiée')}</Text>
                   <Text style={styles.optionSub}>{t('verifiedBadgeHint', 'Affiche un badge de confiance')}</Text>
                 </View>
@@ -1113,9 +1155,9 @@ export default function CreateCompanyScreen() {
               <GoonSwitch
                 value={isVerified}
                 onValueChange={setIsVerified}
-                trackColor={{ false: '#D1C4E9', true: C.purple }}
+                trackColor={{ false: '#E5D8F2', true: C.purple }}
                 thumbColor={C.white}
-                ios_backgroundColor="#D1C4E9"
+                ios_backgroundColor="#E5D8F2"
               />
             </View>
           </View>
@@ -1134,7 +1176,7 @@ export default function CreateCompanyScreen() {
               <ActivityIndicator color={C.white} />
             ) : (
               <>
-                <Text style={styles.createBtnIcon}>🏪</Text>
+                <Building2 size={19} color="#FFFFFF" strokeWidth={2.4} />
                 <Text style={styles.createBtnText}>{t('createCompanyBtn', "Créer l'entreprise")}</Text>
               </>
             )}
@@ -1151,156 +1193,161 @@ export default function CreateCompanyScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
   scroll: { flex: 1 },
-  scrollContent: { paddingBottom: 20 },
+  scrollContent: { paddingBottom: 24 },
 
-  header: { flex: 0, flexGrow: 0, flexShrink: 0, backgroundColor: C.purple },
-  navRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 8 },
-  navCancel: { fontSize: 16, color: 'rgba(255,255,255,0.8)' },
-  navTitle: { fontSize: 17, fontWeight: '700', color: C.white },
-  navCreate: { fontSize: 16, fontWeight: '700', color: C.white },
-  navCreateDisabled: { opacity: 0.4 },
-
-  sectionLabel: {
-    fontSize: 11, fontWeight: '700', color: C.textSecondary,
-    letterSpacing: 0.7, marginTop: 20, marginBottom: 10, marginHorizontal: 20,
+  header: {
+    flex: 0, flexGrow: 0, flexShrink: 0, backgroundColor: C.purple, overflow: 'hidden',
+    borderBottomLeftRadius: 24, borderBottomRightRadius: 24,
+    shadowColor: '#4B0F72', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.22, shadowRadius: 14, elevation: 8,
   },
+  headerOrbOne: { position: 'absolute', width: 180, height: 180, borderRadius: 90, backgroundColor: 'rgba(244,119,50,0.24)', top: -95, right: -45 },
+  headerOrbTwo: { position: 'absolute', width: 130, height: 130, borderRadius: 65, backgroundColor: 'rgba(255,255,255,0.10)', bottom: -75, left: -20 },
+  navRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
+  navCancelBtn: { minWidth: 80, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.16)' },
+  navCancel: { fontSize: 12.5, fontWeight: '600', color: 'rgba(255,255,255,0.95)' },
+  navTitle: { flex: 1, textAlign: 'center', fontSize: 16.5, fontWeight: '800', color: C.white, letterSpacing: 0.2 },
+  navCreateBtn: { minWidth: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: C.orange, shadowColor: '#1A081F', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.25, shadowRadius: 6, elevation: 4 },
+  navCreateBtnDisabled: { opacity: 0.45, shadowOpacity: 0 },
+  navCreate: { fontSize: 13, fontWeight: '800', color: C.white },
 
-  logoSection: { alignItems: 'center', marginHorizontal: 16, marginBottom: 12, position: 'relative' },
-  logoPicker: { alignItems: 'center', justifyContent: 'center', width: 104, height: 104, borderRadius: 52, overflow: 'hidden' },
-  logoPreviewContainer: { width: 104, height: 104, borderRadius: 52, position: 'relative' },
-  logoPreview: { width: 104, height: 104, borderRadius: 52, resizeMode: 'cover' },
-  removeLogoBtn: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 12, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+  sectionLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 22, marginBottom: 12, marginHorizontal: 20 },
+  sectionLabelBar: { width: 4, height: 14, borderRadius: 2, backgroundColor: C.orange },
+  sectionLabel: { fontSize: 11, fontWeight: '800', color: C.purpleDark, letterSpacing: 1.1 },
+
+  logoSection: { alignItems: 'center', marginHorizontal: 16, marginBottom: 8, position: 'relative' },
+  logoOuter: { width: 128, height: 128, borderRadius: 64, backgroundColor: 'rgba(139,47,201,0.07)', alignItems: 'center', justifyContent: 'center' },
+  logoPicker: { alignItems: 'center', justifyContent: 'center', width: 112, height: 112, borderRadius: 56, overflow: 'hidden' },
+  logoPreviewContainer: { width: 112, height: 112, borderRadius: 56, position: 'relative' },
+  logoPreview: { width: 112, height: 112, borderRadius: 56, resizeMode: 'cover' },
+  logoEditBadge: { position: 'absolute', bottom: 0, right: 4, width: 30, height: 30, borderRadius: 15, backgroundColor: C.orange, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: C.white },
+  removeLogoBtn: { position: 'absolute', top: 2, right: 2, backgroundColor: 'rgba(26,15,38,0.74)', borderRadius: 14, width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.85)' },
   removeLogoText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
-  logoPlaceholder: { width: 104, height: 104, borderRadius: 52, backgroundColor: C.purpleLight, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: C.purple, borderStyle: 'dashed' },
+  logoPlaceholder: { width: 112, height: 112, borderRadius: 56, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: C.purple, borderStyle: 'dashed', paddingHorizontal: 10 },
+  logoCameraWrap: { width: 38, height: 38, borderRadius: 19, backgroundColor: C.purple, alignItems: 'center', justifyContent: 'center', marginBottom: 6, shadowColor: C.purple, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 6, elevation: 3 },
   logoPlaceholderIcon: { fontSize: 32, marginBottom: 6 },
-  logoPlaceholderText: { fontSize: 12, color: C.purple, fontWeight: '600' },
-  logoPlaceholderSub: { textAlign: 'center', fontSize: 9, color: C.textSecondary, marginTop: 2 },
-  uploadingOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.8)', borderRadius: 60, alignItems: 'center', justifyContent: 'center' },
-  uploadingText: { fontSize: 11, color: C.purple, marginTop: 8 },
+  logoPlaceholderText: { fontSize: 11, color: C.purpleDark, fontWeight: '800', textAlign: 'center' },
+  logoPlaceholderSub: { textAlign: 'center', fontSize: 8.5, lineHeight: 11, color: C.textSecondary, marginTop: 2 },
+  uploadingOverlay: { position: 'absolute', width: 112, height: 112, borderRadius: 56, backgroundColor: 'rgba(255,255,255,0.88)', alignItems: 'center', justifyContent: 'center' },
+  uploadingText: { fontSize: 10, color: C.purple, marginTop: 6, fontWeight: '600' },
 
-  fieldCard: { backgroundColor: C.card, borderRadius: 12, marginHorizontal: 16, overflow: 'hidden', shadowColor: '#19171D', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.035, shadowRadius: 5, elevation: 1 },
-  field: { padding: 16 },
+  fieldCard: { backgroundColor: C.card, borderRadius: 22, marginHorizontal: 16, padding: 10, gap: 8, borderWidth: 1, borderColor: C.separator, shadowColor: '#4B0F72', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
+  field: { paddingHorizontal: 12, paddingVertical: 12, borderRadius: 16, backgroundColor: '#FBF9FE', borderWidth: 1, borderColor: '#F4EEFA' },
+  fieldFocused: { borderColor: C.purple, backgroundColor: C.white, shadowColor: C.purple, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 6, elevation: 1 },
   fieldHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+  fieldIconWrap: { width: 30, height: 30, borderRadius: 10, backgroundColor: C.purpleLight, alignItems: 'center', justifyContent: 'center' },
   fieldIcon: { fontSize: 18 },
-  fieldLabel: { fontSize: 12, fontWeight: '600', color: C.textSecondary, letterSpacing: 0.3 },
-  fieldInput: { fontSize: 15, color: C.textPrimary, padding: 0 },
+  fieldLabel: { flex: 1, fontSize: 12, fontWeight: '700', color: C.textSecondary, letterSpacing: 0.2 },
+  fieldInput: { fontSize: 15, color: C.textPrimary, padding: 0, paddingLeft: 38 },
   fieldInputMulti: { minHeight: 72, textAlignVertical: 'top' },
-  fieldDivider: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator, marginHorizontal: 16 },
-  charCount: { fontSize: 11, color: C.textTertiary, textAlign: 'right', marginTop: 4 },
+  fieldDivider: { height: 0 },
+  charCount: { fontSize: 10, color: C.textTertiary, textAlign: 'right', marginTop: 4 },
 
-  aiCard: { marginHorizontal: 16, marginTop: 16, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#C8DDD5', backgroundColor: '#F2F8F5' },
-  aiHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  aiIcon: { width: 34, height: 34, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DCEFE7' },
+  aiCard: { marginHorizontal: 16, marginTop: 18, padding: 18, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(244,119,50,0.42)', backgroundColor: '#26123D', overflow: 'hidden', shadowColor: '#1B0A2E', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.22, shadowRadius: 18, elevation: 6 },
+  aiGlowOne: { position: 'absolute', width: 170, height: 170, borderRadius: 85, backgroundColor: 'rgba(139,47,201,0.55)', top: -95, right: -45 },
+  aiGlowTwo: { position: 'absolute', width: 130, height: 130, borderRadius: 65, backgroundColor: 'rgba(244,119,50,0.18)', bottom: -75, left: -35 },
+  aiHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  aiIconRing: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(244,119,50,0.18)', borderWidth: 1, borderColor: 'rgba(244,119,50,0.45)' },
+  aiIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: C.orange },
   aiHeadingText: { flex: 1 },
-  aiTitle: { color: '#173F36', fontSize: 16, fontWeight: '800' },
-  aiSubtitle: { color: '#55736A', fontSize: 12, marginTop: 3 },
-  aiPromptInput: { minHeight: 76, marginTop: 14, padding: 11, borderWidth: 1, borderColor: '#C9E1D8', borderRadius: 8, backgroundColor: '#FFFFFF', color: C.textPrimary, textAlignVertical: 'top', fontSize: 14 },
-  aiGenerateButton: { minHeight: 44, marginTop: 10, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#176B55', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  aiGenerateButtonDisabled: { opacity: 0.65 },
-  aiGenerateButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  aiResult: { marginTop: 16, paddingTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#B9DED1' },
-  aiResultTitle: { color: '#173F36', fontSize: 14, fontWeight: '800', marginBottom: 8 },
-  aiSlogan: { color: '#176B55', fontSize: 14, fontWeight: '700', marginBottom: 6 },
-  aiResultText: { color: '#55736A', fontSize: 12, lineHeight: 18 },
-  aiResultLabel: { color: '#173F36', fontSize: 11, fontWeight: '800', marginTop: 12, marginBottom: 7 },
+  aiTitle: { color: C.white, fontSize: 16, fontWeight: '800', letterSpacing: 0.2 },
+  aiSubtitle: { color: '#CBB9E6', fontSize: 12, lineHeight: 17, marginTop: 3 },
+  aiPromptInput: { minHeight: 78, marginTop: 15, paddingHorizontal: 13, paddingVertical: 11, borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.96)', color: C.textPrimary, textAlignVertical: 'top', fontSize: 14 },
+  aiGenerateButton: { minHeight: 48, marginTop: 11, paddingHorizontal: 16, borderRadius: 14, backgroundColor: C.orange, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, shadowColor: C.orange, shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.35, shadowRadius: 10, elevation: 4 },
+  aiGenerateButtonDisabled: { opacity: 0.55, shadowOpacity: 0 },
+  aiGenerateButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  aiResult: { marginTop: 16, paddingTop: 15, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.18)' },
+  aiResultTitle: { color: C.white, fontSize: 14, fontWeight: '800', marginBottom: 8 },
+  aiSlogan: { color: '#FFB48A', fontSize: 14, fontWeight: '700', marginBottom: 6 },
+  aiResultText: { color: '#D8CBEA', fontSize: 12, lineHeight: 18 },
+  aiResultLabel: { color: '#FFD2B5', fontSize: 11, fontWeight: '800', marginTop: 12, marginBottom: 7, letterSpacing: 0.3 },
   aiModuleList: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  aiModule: { overflow: 'hidden', borderRadius: 6, backgroundColor: '#DCEFE7', color: '#176B55', paddingHorizontal: 8, paddingVertical: 5, fontSize: 10, fontWeight: '700' },
-  aiServiceRow: { minHeight: 42, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#D5E9E1', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  aiModule: { overflow: 'hidden', borderRadius: 9, backgroundColor: 'rgba(139,47,201,0.45)', color: '#F1E5FF', paddingHorizontal: 9, paddingVertical: 5, fontSize: 10, fontWeight: '700' },
+  aiServiceRow: { minHeight: 42, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.14)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   aiServiceCopy: { flex: 1 },
-  aiServiceName: { color: '#173F36', fontSize: 12, fontWeight: '700' },
-  aiServiceMeta: { color: '#55736A', fontSize: 11, textAlign: 'right' },
-  aiDisclaimer: { color: '#55736A', fontSize: 10, lineHeight: 15, marginBottom: 6 },
-  aiKeywords: { color: '#55736A', fontSize: 11, marginTop: 12, lineHeight: 16 },
-  templateOption: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, marginTop: 14, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: C.separator, backgroundColor: '#FFFFFF' },
+  aiServiceName: { color: C.white, fontSize: 12, fontWeight: '700' },
+  aiServiceMeta: { color: '#CBB9E6', fontSize: 11, textAlign: 'right' },
+  aiDisclaimer: { color: '#BCA8DA', fontSize: 10, lineHeight: 15, marginBottom: 6 },
+  aiKeywords: { color: '#CBB9E6', fontSize: 11, marginTop: 12, lineHeight: 16 },
+  templateOption: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, marginTop: 14, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: C.separator, backgroundColor: '#FFFFFF', shadowColor: '#4B0F72', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 10, elevation: 2 },
+  templateIconWrap: { width: 40, height: 40, borderRadius: 13, backgroundColor: C.purpleLight, alignItems: 'center', justifyContent: 'center' },
   templateOptionCopy: { flex: 1 },
   templateOptionTitle: { color: C.textPrimary, fontSize: 13, fontWeight: '800' },
   templateOptionSubtitle: { color: C.textSecondary, fontSize: 11, lineHeight: 16, marginTop: 4 },
 
-  categoryHelperText: { fontSize: 12, color: C.textSecondary, marginHorizontal: 20, marginBottom: 12 },
-  primaryTypeText: { color: C.textPrimary, fontSize: 13, fontWeight: '700', marginHorizontal: 20, marginBottom: 8 },
-  categorySearch: { minHeight: 42, marginHorizontal: 16, marginBottom: 10, paddingHorizontal: 12, borderWidth: 1, borderColor: C.separator, borderRadius: 10, backgroundColor: C.card, color: C.textPrimary },
+  categoryHelperText: { fontSize: 12, lineHeight: 17, color: C.textSecondary, marginHorizontal: 20, marginBottom: 12 },
+  primaryTypeText: { color: C.purpleDark, fontSize: 13, fontWeight: '700', marginHorizontal: 20, marginBottom: 8 },
+  categorySearch: { minHeight: 46, marginHorizontal: 16, marginBottom: 12, paddingHorizontal: 14, borderWidth: 1, borderColor: C.separator, borderRadius: 14, backgroundColor: C.card, color: C.textPrimary },
   categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', paddingHorizontal: 16, rowGap: 10, columnGap: 8 },
-  modulePreview: { marginHorizontal: 16, marginTop: 13, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.separator, backgroundColor: C.card },
+  modulePreview: { marginHorizontal: 16, marginTop: 14, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: C.separator, backgroundColor: C.card },
   modulePreviewTitle: { color: C.textPrimary, fontSize: 12, fontWeight: '800', marginBottom: 8 },
   modulePreviewList: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  modulePreviewChip: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, backgroundColor: C.purpleLight },
+  modulePreviewChip: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9, backgroundColor: C.purpleLight },
   modulePreviewText: { color: C.purpleDark, fontSize: 10, fontWeight: '700' },
   catChip: {
     width: '48%',
-    minHeight: 116,
-    borderRadius: 12,
+    minHeight: 122,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: C.separator,
     backgroundColor: C.card,
     paddingHorizontal: 10,
-    paddingVertical: 11,
+    paddingVertical: 12,
     alignItems: 'center',
-    shadowColor: '#19171D',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.035,
-    shadowRadius: 4,
-    elevation: 1,
+    shadowColor: '#4B0F72',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 9,
+    elevation: 2,
   },
-  catChipSelected: { borderColor: '#C8B8E8', backgroundColor: '#F8F5FC' },
-  catChipPrimary: { borderColor: C.purple, borderWidth: 2, backgroundColor: '#F2EAFB', shadowColor: C.purple, shadowOpacity: 0.09 },
-  catChipIcon: { fontSize: 21, marginBottom: 8 },
+  catChipSelected: { borderColor: '#CDB5EA', backgroundColor: '#F8F2FE' },
+  catChipPrimary: { borderColor: C.purple, borderWidth: 1.5, backgroundColor: '#F3E8FF', shadowColor: C.purple, shadowOpacity: 0.16, shadowRadius: 10 },
+  catChipIconWrap: { width: 40, height: 40, borderRadius: 13, backgroundColor: '#F6EFFD', alignItems: 'center', justifyContent: 'center', marginBottom: 9 },
+  catChipIconWrapSelected: { backgroundColor: '#EADBFA' },
+  catChipIcon: { fontSize: 20 },
   catChipLabel: { fontSize: 12, lineHeight: 16, color: C.textPrimary, fontWeight: '700', textAlign: 'center' },
   catChipLabelSelected: { color: C.purpleDark },
-  catChipSubLabel: { fontSize: 10, color: C.textSecondary, marginTop: 'auto', textAlign: 'center' },
+  catChipSubLabel: { fontSize: 10, color: C.textSecondary, marginTop: 'auto', paddingTop: 4, textAlign: 'center' },
   catChipSubLabelSelected: { color: C.purpleDark },
-  catChipRank: { position: 'absolute', top: 7, right: 7, width: 21, height: 21, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#C8B8E8' },
-  catChipRankPrimary: { backgroundColor: C.purple, borderColor: C.purple },
+  catChipRank: { position: 'absolute', top: 7, right: 7, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CDB5EA' },
+  catChipRankPrimary: { backgroundColor: C.orange, borderColor: C.orange },
   catChipRankText: { color: C.purpleDark, fontSize: 10, fontWeight: '800' },
   catChipRankTextPrimary: { color: '#FFFFFF' },
 
-  optionCard: { backgroundColor: C.card, borderRadius: 16, marginHorizontal: 16, overflow: 'hidden', shadowColor: '#8B2FC9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 },
-  optionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16 },
-  optionLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
+  optionCard: { backgroundColor: C.card, borderRadius: 20, marginHorizontal: 16, overflow: 'hidden', borderWidth: 1, borderColor: C.separator, shadowColor: '#4B0F72', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 },
+  optionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14, gap: 10 },
+  optionLeft: { flexDirection: 'row', alignItems: 'center', gap: 11, flex: 1 },
+  optionIconWrap: { width: 40, height: 40, borderRadius: 13, backgroundColor: C.purpleLight, alignItems: 'center', justifyContent: 'center' },
+  optionCopy: { flex: 1 },
   optionIcon: { fontSize: 24 },
-  optionLabel: { fontSize: 15, fontWeight: '600', color: C.textPrimary },
-  optionSub: { fontSize: 12, color: C.textSecondary, marginTop: 2 },
+  optionLabel: { fontSize: 14, fontWeight: '700', color: C.textPrimary },
+  optionSub: { fontSize: 12, lineHeight: 16, color: C.textSecondary, marginTop: 2 },
 
   validationHint: { fontSize: 12, color: C.danger, textAlign: 'center', marginTop: 10 },
 
-  createBtn: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: C.purple, marginHorizontal: 16, marginTop: 20, paddingVertical: 14, borderRadius: 12, shadowColor: C.purple, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.16, shadowRadius: 6, elevation: 3 },
-  createBtnDisabled: { opacity: 0.45 },
+  createBtn: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, backgroundColor: C.orange, marginHorizontal: 16, marginTop: 22, paddingVertical: 15, borderRadius: 18, shadowColor: C.orange, shadowOffset: { width: 0, height: 7 }, shadowOpacity: 0.32, shadowRadius: 12, elevation: 5 },
+  createBtnDisabled: { opacity: 0.42, shadowOpacity: 0 },
   createBtnIcon: { fontSize: 20 },
-  createBtnText: { fontSize: 17, fontWeight: '800', color: C.white },
+  createBtnText: { fontSize: 16, fontWeight: '800', color: C.white, letterSpacing: 0.2 },
 
-  geoBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    backgroundColor: C.purpleLight,
-  },
-  geoBtnDisabled: {
-    opacity: 0.7,
-  },
+  geoBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, minHeight: 44, paddingVertical: 11, paddingHorizontal: 14, borderRadius: 12, backgroundColor: C.purpleLight },
+  geoBtnDisabled: { opacity: 0.65 },
   geoBtnIcon: { fontSize: 16 },
-  geoBtnText: { fontSize: 13, fontWeight: '600', color: C.purple },
+  geoBtnText: { fontSize: 13, fontWeight: '700', color: C.purpleDark },
 
-  coordsDisplay: {
-    padding: 12,
-    backgroundColor: C.purpleLight,
-    borderRadius: 10,
-    marginHorizontal: 16,
-  },
+  coordsDisplay: { padding: 12, backgroundColor: C.purpleLight, borderRadius: 12, marginHorizontal: 0 },
   coordLabel: { fontSize: 12, color: C.textSecondary, marginBottom: 4 },
-  coordValue: { fontWeight: '700', color: C.purple },
-  coordMeta: { fontSize: 11, color: C.textTertiary, marginTop: 2 },
+  coordValue: { fontWeight: '700', color: C.purpleDark },
+  coordMeta: { fontSize: 11, color: C.textSecondary, marginTop: 2 },
 
   backgroundSection: { alignItems: 'center', marginHorizontal: 16, marginBottom: 16 },
-  backgroundPicker: { width: '100%', minHeight: 160, borderRadius: 16, overflow: 'hidden' },
-  backgroundPreviewContainer: { width: '100%', minHeight: 160, borderRadius: 16, position: 'relative' },
-  backgroundPreview: { width: '100%', minHeight: 160, borderRadius: 16, resizeMode: 'cover' },
-  removeBgBtn: { position: 'absolute', top: 8, right: 8, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 16, width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  backgroundPicker: { width: '100%', minHeight: 164, borderRadius: 20, overflow: 'hidden' },
+  backgroundPreviewContainer: { width: '100%', minHeight: 164, borderRadius: 20, position: 'relative' },
+  backgroundPreview: { width: '100%', minHeight: 164, borderRadius: 20, resizeMode: 'cover' },
+  removeBgBtn: { position: 'absolute', top: 9, right: 9, backgroundColor: 'rgba(26,15,38,0.74)', borderRadius: 17, width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.85)' },
   removeBgText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
-  backgroundPlaceholder: { width: '100%', minHeight: 160, borderRadius: 16, backgroundColor: C.purpleLight, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: C.purple, borderStyle: 'dashed' },
+  backgroundPlaceholder: { width: '100%', minHeight: 164, borderRadius: 20, backgroundColor: '#F3E9FD', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: C.purple, borderStyle: 'dashed', paddingHorizontal: 18 },
+  bgIconWrap: { width: 46, height: 46, borderRadius: 23, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center', marginBottom: 9, shadowColor: C.purple, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.16, shadowRadius: 6, elevation: 2 },
   bgPlaceholderIcon: { fontSize: 40, marginBottom: 8 },
-  bgPlaceholderText: { fontSize: 14, color: C.purple, fontWeight: '600' },
-  bgPlaceholderSub: { fontSize: 11, color: C.textSecondary, marginTop: 4 },
+  bgPlaceholderText: { fontSize: 14, color: C.purpleDark, fontWeight: '800' },
+  bgPlaceholderSub: { fontSize: 11, color: C.textSecondary, marginTop: 4, textAlign: 'center' },
 });
