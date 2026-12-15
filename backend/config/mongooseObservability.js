@@ -3,7 +3,7 @@
 const mongoose = require('mongoose');
 const logger = require('../utils/logger');
 
-const SLOW_QUERY_MS = Math.max(0, Number(process.env.SLOW_QUERY_MS) || 500);
+const SLOW_QUERY_MS = Math.max(0, Number(process.env.SLOW_QUERY_MS) || 1000);
 
 if (SLOW_QUERY_MS > 0) {
   mongoose.plugin((schema) => {

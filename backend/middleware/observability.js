@@ -6,7 +6,7 @@ const logger = require('../utils/structuredLogger');
 const metrics = require('../utils/metrics');
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
-const SLOW_REQUEST_MS = Math.max(100, Number(process.env.SLOW_REQUEST_MS) || 1000);
+const SLOW_REQUEST_MS = Math.max(100, Number(process.env.SLOW_REQUEST_MS) || 2000);
 
 function requestContext(req, res, next) {
   const incoming = String(req.get('x-request-id') || req.get('x-correlation-id') || '').trim();

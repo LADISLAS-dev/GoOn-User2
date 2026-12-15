@@ -5,12 +5,19 @@ const logger = require('../utils/logger');
 // Firebase upserts when multiple documents omit the field (stored as null).
 const STALE_USER_INDEXES = ['clerkId_1', 'username_1'];
 
+const MAX_POOL_SIZE = Math.max(5, Number(process.env.MONGO_MAX_POOL_SIZE) || 20);
+const MIN_POOL_SIZE = Math.min(
+  MAX_POOL_SIZE,
+  Math.max(0, Number(process.env.MONGO_MIN_POOL_SIZE ?? 10) || 0),
+);
+
 const CONNECTION_OPTIONS = {
   serverSelectionTimeoutMS: 5000,
   connectTimeoutMS: 10000,
   socketTimeoutMS: 45000,
-  maxPoolSize: Math.max(5, Number(process.env.MONGO_MAX_POOL_SIZE) || 20),
-  minPoolSize: Math.max(0, Number(process.env.MONGO_MIN_POOL_SIZE) || 2),
+  maxPoolSize: MAX_POOL_SIZE,
+  minPoolSize: MIN_POOL_SIZE,
+  maxConnecting: Math.max(1, Number(process.env.MONGO_MAX_CONNECTING) || 10),
   maxIdleTimeMS: 60000,
 };
 

@@ -2,7 +2,6 @@ const admin = require('../services/firebaseAdmin');
 const User = require('../models/User');
 const DeletedAccount = require('../models/DeletedAccount');
 const crypto = require('crypto');
-const AUTH_DEBUG = process.env.AUTH_DEBUG === 'true';
 const CHECK_REVOKED_FIREBASE_TOKENS = process.env.FIREBASE_CHECK_REVOKED_TOKENS === 'true';
 const INVALID_TOKEN_CODES = new Set([
   'auth/argument-error',
@@ -29,15 +28,9 @@ const hashEmail = (value = '') => {
 module.exports = async (req, res, next) => {
   try {
     const raw = req.headers.authorization;
-    if (AUTH_DEBUG) {
-      console.log('AUTH DEBUG: authorization header present?', !!raw);
-    }
     const token = typeof raw === 'string' ? raw.trim().match(/^Bearer +(\S+)$/i)?.[1] : undefined;
 
     if (!token) {
-      if (AUTH_DEBUG) {
-        console.warn('AUTH DEBUG: no token found in authorization header');
-      }
       return res.status(401).json({ error: 'No token provided' });
     }
 
@@ -136,9 +129,6 @@ module.exports = async (req, res, next) => {
     req.user = decodedToken; // uid ici
     next();
   } catch (err) {
-    if (AUTH_DEBUG) {
-      console.error('AUTH DEBUG: verifyIdToken error:', err);
-    }
     const invalidToken = INVALID_TOKEN_CODES.has(err?.code);
     res.status(invalidToken ? 401 : 503).json({
       error: invalidToken ? 'Invalid token' : 'Authentication temporarily unavailable',
