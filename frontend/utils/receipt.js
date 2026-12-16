@@ -1,8 +1,7 @@
-import { Image, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-
-const GOON_LOGO = require('../assets/icon.png');
+import GOON_LOGO_DATA_URI from './goonLogoDataUri';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -80,10 +79,8 @@ export async function buildReceiptHtml(receipt, language = 'en') {
   const locale = isFrench ? 'fr-FR' : 'en-US';
   const t = LABELS[isFrench ? 'fr' : 'en'];
   const { company, order } = receipt;
-  const [goonLogo, companyLogo] = await Promise.all([
-    toDataUri(Image.resolveAssetSource(GOON_LOGO)?.uri),
-    toDataUri(company?.logo),
-  ]);
+  const goonLogo = GOON_LOGO_DATA_URI;
+  const companyLogo = await toDataUri(company?.logo);
   const money = (minor) => escapeHtml(formatMoney(minor, order.currency, locale));
   const balance = Math.max(0, order.totalMinor - order.paidMinor);
   const paymentLabel = order.paymentStatus === 'paid' ? t.paid : order.paymentStatus === 'authorized' ? t.authorized : t.unpaid;
@@ -106,7 +103,7 @@ export async function buildReceiptHtml(receipt, language = 'en') {
       .top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:3px solid #8b2fc9;padding-bottom:20px;margin-bottom:24px}
       .brand{display:flex;gap:14px;align-items:center}.logo{width:64px;height:64px;border-radius:14px;object-fit:cover;background:#f3eefb}
       .company{font-size:20px;font-weight:800}.contact{font-size:11px;color:#6f6a63;line-height:1.6;margin-top:4px}
-      .goon{text-align:right}.goon .logo{width:48px;height:48px;border-radius:12px}.goon .tag{font-size:10px;font-weight:800;color:#8b2fc9;letter-spacing:1px;margin-top:6px}
+      .goon{text-align:right}.goon .logo{width:56px;height:56px;border-radius:14px}
       .title{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:18px}.title h1{margin:0;font-size:28px}.meta{text-align:right;font-size:12px;color:#6f6a63;line-height:1.6}
       .box{padding:14px 16px;background:#f7f5fb;border-radius:10px;margin-bottom:20px;font-size:13px;line-height:1.7}.label{font-size:10px;text-transform:uppercase;color:#6f6a63;font-weight:800}
       table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;color:#6f6a63;font-size:10px;text-transform:uppercase;border-bottom:1px solid #e5dff0;padding:10px 6px}
@@ -120,7 +117,7 @@ export async function buildReceiptHtml(receipt, language = 'en') {
         ${companyLogo ? `<img class="logo" src="${companyLogo}" alt="" />` : ''}
         <div><div class="company">${escapeHtml(company?.name)}</div><div class="contact">${companyContact}</div></div>
       </div>
-      <div class="goon">${goonLogo ? `<img class="logo" src="${goonLogo}" alt="GoOn" />` : ''}<div class="tag">GOON</div></div>
+      <div class="goon"><img class="logo" src="${goonLogo}" alt="GoOn" /></div>
     </div>
     <div class="title"><h1>${escapeHtml(t.invoice)}</h1>
       <div class="meta"><strong>${escapeHtml(t.number)} ${escapeHtml(receipt.invoiceNumber)}</strong><br/>${escapeHtml(t.date)}: ${escapeHtml(new Date(receipt.issuedAt).toLocaleDateString(locale))}</div></div>
