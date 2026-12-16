@@ -1,20 +1,36 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowUpRight } from 'lucide-react-native';
+import { getCachedFeaturedLogoUri, loadFeaturedLogoCache, subscribeFeaturedLogoCache } from '../utils/featuredCompaniesCache';
 
 export default function FeaturedBusinessAvatar({ item, index = 0, onPress, reduceMotion = true, animateEntrance = true, accessibilityHidden = false, onInteractionStart, onInteractionEnd }) {
   const entrance = useRef(new Animated.Value(reduceMotion || !animateEntrance ? 1 : 0)).current;
   const pressScale = useRef(new Animated.Value(1)).current;
   const [failedLogo, setFailedLogo] = useState('');
   const [loadedLogo, setLoadedLogo] = useState('');
-  const currentLogo = useRef(item.logo);
-  currentLogo.current = item.logo;
+  const [, setLogoVersion] = useState(0);
+  const remoteLogo = String(item.logo || '');
+  const logoUri = getCachedFeaturedLogoUri(remoteLogo) || remoteLogo;
+  const currentLogo = useRef(logoUri);
+  currentLogo.current = logoUri;
   const accent = item.color || '#8B2FC9';
   const name = String(item.name || 'GoOn').trim() || 'GoOn';
   const initial = Array.from(name)[0].toUpperCase();
   const nativeDriver = Platform.OS !== 'web';
-  const showLogo = Boolean(item.logo && failedLogo !== item.logo);
-  const logoReady = showLogo && loadedLogo === item.logo;
+  const showLogo = Boolean(logoUri && failedLogo !== logoUri);
+  const logoReady = showLogo && loadedLogo === logoUri;
+
+  useEffect(() => {
+    let active = true;
+    loadFeaturedLogoCache();
+    const unsubscribe = subscribeFeaturedLogoCache(() => {
+      if (active) setLogoVersion((value) => value + 1);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     if (reduceMotion || !animateEntrance) {
@@ -58,7 +74,7 @@ export default function FeaturedBusinessAvatar({ item, index = 0, onPress, reduc
           <Animated.View style={[styles.accentArc, { borderTopColor: accent, borderRightColor: accent, transform: [{ rotate: pressScale.interpolate({ inputRange: [0.96, 1, 1.025], outputRange: ['-48deg', '-35deg', '-23deg'] }) }] }]} pointerEvents="none" />
           <View style={[styles.avatar, { backgroundColor: logoReady ? '#FFFFFF' : `${accent}12` }]}>
             {!logoReady ? <Text style={[styles.initial, { color: accent }]}>{initial}</Text> : null}
-            {showLogo ? <Image key={item.logo} source={{ uri: item.logo }} style={[styles.logo, !logoReady && styles.logoLoading]} resizeMode="cover" fadeDuration={0} onLoad={() => { if (currentLogo.current === item.logo) setLoadedLogo(item.logo); }} onError={() => { if (currentLogo.current === item.logo) setFailedLogo(item.logo); }} /> : null}
+            {showLogo ? <Image key={logoUri} source={{ uri: logoUri }} style={[styles.logo, !logoReady && styles.logoLoading]} resizeMode="cover" fadeDuration={0} onLoad={() => { if (currentLogo.current === logoUri) setLoadedLogo(logoUri); }} onError={() => { if (currentLogo.current === logoUri) setFailedLogo(logoUri); }} /> : null}
           </View>
           <View style={[styles.openBadge, { borderColor: `${accent}40` }]} pointerEvents="none"><ArrowUpRight size={12} color={accent} /></View>
         </Animated.View>

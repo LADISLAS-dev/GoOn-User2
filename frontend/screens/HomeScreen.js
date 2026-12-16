@@ -70,6 +70,7 @@ import {
 } from '../services/api';
 import api from '../services/api';
 import { resolveAvatarUri } from '../utils/profileUtils';
+import { downloadFeaturedCompanyLogos } from '../utils/featuredCompaniesCache';
 import { detectNotificationLanguage, getLocalizedNotificationCopy, getNotificationTagKey, localizeNotificationTag } from '../utils/notificationI18n';
 import { isCompanyPubliclyVisible } from '../utils/companyVisibility';
 import { getDemoMarketplaceListings } from '../utils/marketplaceDemoListings';
@@ -1930,6 +1931,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
           FEATURED_COMPANIES_CACHE_KEY,
           JSON.stringify(normalized)
         );
+        void downloadFeaturedCompanyLogos(normalized);
       } catch (_) {
         // Cache is best-effort only.
       }
@@ -2407,9 +2409,8 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: mode === 'video' ? ['videos'] : ['images'],
-        allowsEditing: mode === 'image',
-        // Let users move/zoom with fingers without forcing a fixed crop ratio.
-        aspect: undefined,
+        // Keep the original framing: do not crop the photo before upload.
+        allowsEditing: false,
         selectionLimit: 1,
         quality: 0.9,
       });
@@ -3051,10 +3052,10 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
                       <Image
                         source={{ uri: bannerForm.mediaUrl }}
                         style={styles.bannerMediaPreviewImage}
-                        resizeMode="cover"
+                        resizeMode="contain"
                       />
                       <View style={styles.bannerMediaFrameHint}>
-                        <Text style={styles.bannerMediaFrameHintText}>{tr('tapToCrop', 'Touchez pour recadrer')}</Text>
+                        <Text style={styles.bannerMediaFrameHintText}>{tr('tapToReplace', 'Touchez pour remplacer')}</Text>
                       </View>
                     </>
                   ) : !!bannerForm.mediaUrl && bannerForm.mediaType === 'video' ? (

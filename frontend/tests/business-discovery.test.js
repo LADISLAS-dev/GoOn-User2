@@ -87,6 +87,11 @@ function createModules() {
     '../constants/designTokens': { GOON_DESIGN_TOKENS: { color: { light: { background: '#F6F5F7', surface: '#FFFFFF', surfaceRaised: '#F0EEF2', border: '#E3E0E7', text: '#19171D', textMuted: '#68636F' }, dark: { background: '#100D13', surface: '#19151D', surfaceRaised: '#242029', border: '#302B35', text: '#F8F5F7', textMuted: '#A8A1AA' } } } },
     '../env': { API_URL: 'https://api.example' },
     '../utils/profileUtils': { resolveAvatarUri: (value) => value },
+    '../utils/featuredCompaniesCache': {
+      getCachedFeaturedLogoUri: () => '',
+      loadFeaturedLogoCache: async () => ({}),
+      subscribeFeaturedLogoCache: () => () => {},
+    },
   };
 }
 
@@ -1292,6 +1297,7 @@ for (const { freshData, offline } of [
         return { data: freshData };
       },
       normalizeFeaturedCompanies: (data) => data,
+      downloadFeaturedCompanyLogos: () => {},
       setFeaturedCompanies: (data) => updates.push(Array.from(data, (company) => company.id)),
       console: { warn: () => {} },
     };

@@ -51,6 +51,7 @@ import {
   updateBanner,
 } from '../services/api';
 import { resolveAvatarUri } from '../utils/profileUtils';
+import { downloadFeaturedCompanyLogos, getCachedFeaturedLogoUri, loadFeaturedLogoCache, subscribeFeaturedLogoCache } from '../utils/featuredCompaniesCache';
 import { getCategoryLabel } from '../utils/categoryLabels';
 import { useBusinessTypes } from '../hooks/useBusinessTypes';
 import { visibleHomeCategories } from '../utils/userPreferences';
@@ -766,11 +767,20 @@ const PUSH_WARNING_TEXT = {
 
 // ─── Composant entreprise featured ────────────────────────────────────────────
 function FeaturedItem({ item, onPress }) {
+  const [failedLogo, setFailedLogo] = useState('');
+  const [, setLogoVersion] = useState(0);
+  useEffect(() => {
+    loadFeaturedLogoCache();
+    return subscribeFeaturedLogoCache(() => setLogoVersion((value) => value + 1));
+  }, []);
+  const remoteLogo = String(item?.logo || '');
+  const logoUri = getCachedFeaturedLogoUri(remoteLogo) || remoteLogo;
+  const showLogo = Boolean(logoUri && failedLogo !== logoUri);
   return (
     <TouchableOpacity style={styles.featuredItem} activeOpacity={0.8} onPress={onPress}>
       <View style={[styles.featuredAvatar, { borderColor: item.color }]}>
-        {item.logo ? (
-          <Image source={{ uri: item.logo }} style={styles.featuredLogo} />
+        {showLogo ? (
+          <Image key={logoUri} source={{ uri: logoUri }} style={styles.featuredLogo} onError={() => setFailedLogo(logoUri)} />
         ) : (
           <Text style={styles.featuredInitial}>
             {item.name.slice(0, 1)}
@@ -1334,6 +1344,7 @@ export default function HomeScreen() {
           FEATURED_COMPANIES_CACHE_KEY,
           JSON.stringify(companies)
         );
+        void downloadFeaturedCompanyLogos(normalized);
       } catch (_) {
         // Cache is best-effort only.
       }
@@ -1422,9 +1433,9 @@ export default function HomeScreen() {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const normalizedFromCache = parsed.every(isAlreadyFeaturedEntry)
-            ? []
+            ? parsed
             : normalizeFeaturedCompanies(parsed);
-          setFeaturedCompanies(normalizedFromCache);
+          if (normalizedFromCache.length) setFeaturedCompanies(normalizedFromCache);
         }
       } catch (_) {
         // Ignore cache parse errors and fall back to network refresh.
@@ -1628,9 +1639,8 @@ export default function HomeScreen() {
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: mode === 'video' ? ['videos'] : ['images'],
-        allowsEditing: mode === 'image',
-        // Let users move/zoom with fingers without forcing a fixed crop ratio.
-        aspect: undefined,
+        // Keep the original framing: do not crop the photo before upload.
+        allowsEditing: false,
         selectionLimit: 1,
         quality: 0.9,
       });
@@ -2155,10 +2165,10 @@ export default function HomeScreen() {
                       <Image
                         source={{ uri: bannerForm.mediaUrl }}
                         style={styles.bannerMediaPreviewImage}
-                        resizeMode="cover"
+                        resizeMode="contain"
                       />
                       <View style={styles.bannerMediaFrameHint}>
-                        <Text style={styles.bannerMediaFrameHintText}>{tr('tapToCrop', 'Touchez pour recadrer')}</Text>
+                        <Text style={styles.bannerMediaFrameHintText}>{tr('tapToReplace', 'Touchez pour remplacer')}</Text>
                       </View>
                     </>
                   ) : !!bannerForm.mediaUrl && bannerForm.mediaType === 'video' ? (
