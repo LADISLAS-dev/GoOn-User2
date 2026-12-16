@@ -10,7 +10,7 @@ const router = express.Router();
 router.use(authMiddleware);
 router.use(async (req, res, next) => {
   try {
-    const delegation = await findActiveDelegation(req.user?.uid);
+    const delegation = await findActiveDelegation(req.user?.uid, req.user?.email);
     if (!delegation) return res.status(403).json({ error: 'Accès délégué inactif.' });
     req.platformDelegation = delegation;
     return next();

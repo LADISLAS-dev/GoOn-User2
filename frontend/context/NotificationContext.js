@@ -39,6 +39,19 @@ import {
 import { useUser } from './UserContext';
 import { navigateToAppointmentDetails, navigateToCompany, navigateToMessages, navigateToMyOrders, navigate } from '../navigation/navigationRef';
 
+// Merge the OS notification title/body into the push data so the detail screen can show a preview
+// immediately, even before the persisted notification is fetched from the API.
+function readNotificationResponseData(response) {
+  const content = response?.notification?.request?.content;
+  const data = content?.data;
+  if (!data || typeof data !== 'object') return null;
+  return {
+    ...data,
+    ...(String(data.title || '').trim() ? {} : (content?.title ? { title: content.title } : {})),
+    ...(String(data.message || '').trim() ? {} : (content?.body ? { message: content.body } : {})),
+  };
+}
+
 // Screens the backend can name in `deepLink` for an in-app destination.
 const DEEP_LINK_SCREENS = {
   GoOnRewards: 'GoOnRewards',
@@ -477,9 +490,12 @@ export const NotificationProvider = ({ children }) => {
       recordNotificationInteraction(notificationId, 'opened', { source: interactionSource }).catch(() => {});
     }
 
-    if (notificationType === 'announcement' || data.metadata?.campaignId) {
+    if (notificationType === 'announcement' || data.metadata?.campaignId || data.campaignId) {
       if (notificationId) markOneAsRead(notificationId);
-      navigate('NotificationDetail', { notification: data });
+      navigate('NotificationDetail', {
+        ...(notificationId ? { notificationId } : {}),
+        notification: data,
+      });
       return;
     }
 
@@ -661,9 +677,12 @@ export const NotificationProvider = ({ children }) => {
     if (notificationId && destinationRequested) {
       recordNotificationInteraction(notificationId, 'destination_requested', { source: interactionSource }).catch(() => {});
     }
-    if (!destinationRequested && notificationId) {
+    if (!destinationRequested && (notificationId || String(data.title || '').trim() || String(data.message || '').trim())) {
       // No destination found: show the notification page instead of doing nothing.
-      navigate('NotificationDetail', { notification: data });
+      navigate('NotificationDetail', {
+        ...(notificationId ? { notificationId } : {}),
+        notification: data,
+      });
     }
     if (notificationId) markOneAsRead(notificationId);
   }, [markOneAsRead, normalizeEntityId]);
@@ -677,7 +696,7 @@ export const NotificationProvider = ({ children }) => {
         const response = await getLastNotificationResponse();
         if (!isMounted) return;
 
-        const data = response?.notification?.request?.content?.data;
+        const data = readNotificationResponseData(response);
         handleNotificationNavigation(data);
       } catch (e) {
         console.warn('Failed to process initial notification response:', e?.message || e);
@@ -687,7 +706,7 @@ export const NotificationProvider = ({ children }) => {
     hydrateInitialResponse();
 
     const sub = addNotificationResponseListener((response) => {
-      const data = response?.notification?.request?.content?.data;
+      const data = readNotificationResponseData(response);
       handleNotificationNavigation(data);
     });
 

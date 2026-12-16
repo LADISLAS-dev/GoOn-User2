@@ -158,7 +158,10 @@ async function sendPushBatch(campaign, users) {
       title: campaign.title,
       message: campaign.message,
       ...(campaign.mediaType === 'image' ? { imageUrl: campaign.mediaUrl } : {}),
-      metadata: campaign.mediaUrl ? { mediaUrl: campaign.mediaUrl, mediaType: campaign.mediaType, campaignId: String(campaign._id) } : {},
+      metadata: {
+        campaignId: String(campaign._id),
+        ...(campaign.mediaUrl ? { mediaUrl: campaign.mediaUrl, mediaType: campaign.mediaType } : {}),
+      },
       type: 'announcement',
       priority: 'normal',
       read: false,

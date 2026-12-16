@@ -85,6 +85,7 @@ function App() {
   const [notifications, setNotifications] = useState([])
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [notificationReadAt, setNotificationReadAt] = useState(0)
+  const [notificationOpenReadAt, setNotificationOpenReadAt] = useState(0)
   const [notificationError, setNotificationError] = useState('')
   const [supportTicketId, setSupportTicketId] = useState('')
   const [supportTicketNavigation, setSupportTicketNavigation] = useState(0)
@@ -165,6 +166,22 @@ function App() {
     }
   }, [user, access, notificationsOpen])
 
+  useEffect(() => {
+    if (!notificationsOpen) return undefined
+    function closeOnOutside(event) {
+      if (event.target instanceof Element && !event.target.closest('.notification-control')) setNotificationsOpen(false)
+    }
+    function closeOnEscape(event) {
+      if (event.key === 'Escape') setNotificationsOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOnOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [notificationsOpen])
+
   async function handleLogin(event) {
     event.preventDefault()
     if (!auth) return
@@ -185,6 +202,7 @@ function App() {
   }
 
   const unreadNotificationCount = notifications.filter((item) => isNotificationUnread(item, notificationReadAt)).length
+  const openNotificationUnreadCount = notifications.filter((item) => isNotificationUnread(item, notificationOpenReadAt)).length
 
   if (!authReady || access === 'checking') return <Splash label="Verifying secure access" />
   if (!firebaseConfigured) return <LoginScreen email={email} setEmail={setEmail} password={password} setPassword={setPassword} onSubmit={handleLogin} error="Configure the Firebase variables in admin-web/.env.local to enable sign-in." busy={busy} />
@@ -230,6 +248,7 @@ function App() {
             <button type="button" className="icon-button" title="Notifications" aria-label={unreadNotificationCount ? `Notifications, ${unreadNotificationCount} non lues` : 'Notifications'} aria-expanded={notificationsOpen} aria-controls="notification-menu" onClick={() => {
               const opening = !notificationsOpen
               if (opening) {
+                setNotificationOpenReadAt(notificationReadAt)
                 const latestAt = notifications.reduce((latest, item) => Math.max(latest, Date.parse(item.createdAt) || 0), notificationReadAt)
                 setNotificationReadAt(latestAt)
                 writeStoredValue(`goon-admin-notifications-read:${user.uid}`, String(latestAt))
@@ -237,11 +256,21 @@ function App() {
               setNotificationsOpen(opening)
             }}><Bell size={18} />{unreadNotificationCount > 0 && <span className="notification-badge">{unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}</span>}</button>
             {notificationsOpen && <div className="notification-menu" id="notification-menu" role="dialog" aria-label="Notifications">
-              <div className="notification-menu-head"><b>Activité récente</b><span>{notifications.length} événements</span></div>
-              {notificationError && <p className="notification-error">Impossible de charger les notifications.</p>}
+              <div className="notification-menu-head">
+                <span className="notification-menu-head-icon"><Bell size={17} /></span>
+                <span className="notification-menu-head-copy">
+                  <b>Activité récente</b>
+                  <span>{notifications.length} événement{notifications.length > 1 ? 's' : ''}</span>
+                </span>
+                <span className={`notification-menu-head-pill ${openNotificationUnreadCount > 0 ? 'has-unread' : ''}`}>
+                  {openNotificationUnreadCount > 0 ? `${openNotificationUnreadCount} nouvelle${openNotificationUnreadCount > 1 ? 's' : ''}` : 'À jour'}
+                </span>
+              </div>
+              {notificationError && <p className="notification-error" role="alert"><AlertTriangle size={14} /> Impossible de charger les notifications.</p>}
               {notifications.length ? <div className="notification-list">{notifications.map((item) => {
-                const unread = isNotificationUnread(item, notificationReadAt)
-                return <button type="button" className={`notification-item ${unread ? 'unread' : ''}`} key={item._id} aria-label={item.ticketId ? `Ouvrir la demande ${item.subject}` : `Ouvrir l’activité ${describeActivity(item)}`} onClick={() => {
+                const unread = isNotificationUnread(item, notificationOpenReadAt)
+                const { Icon, tone } = notificationVisual(item)
+                return <button type="button" className={`notification-item ${unread ? 'unread' : ''}`} key={item._id} aria-label={item.ticketId ? `Ouvrir la demande ${item.subject}` : `Ouvrir l’activité : ${describeActivity(item)}`} onClick={() => {
                   setNotificationsOpen(false)
                   if (item.ticketId) {
                     setSupportTicketId(item.ticketId)
@@ -251,11 +280,21 @@ function App() {
                     setSection('audit')
                   }
                 }}>
-                  <span className="notification-item-mark" />
-                  <div><div className="notification-item-head"><b>{item.actorId?.name || item.actorId?.email || 'Utilisateur GoOn'}</b>{unread && <span className="notification-new">Nouveau</span>}</div><p>{describeActivity(item)}{item.subject ? ` : ${item.subject}` : ''}</p><time>{relativeTime(item.createdAt)}</time></div>
+                  <span className={`notification-item-icon ${tone}`}><Icon size={17} /></span>
+                  <span className="notification-item-body">
+                    <span className="notification-item-head">
+                      <span className="notification-actor"><b>{item.actorId?.name || item.actorId?.email || 'Utilisateur GoOn'}</b>{unread && <span className="notification-new">Nouveau</span>}</span>
+                      <time>{relativeTime(item.createdAt)}</time>
+                    </span>
+                    <span className="notification-description">{describeActivity(item)}</span>
+                    {item.subject && <span className="notification-subject">{item.subject}</span>}
+                  </span>
+                  <ChevronRight size={15} className="notification-arrow" aria-hidden="true" />
                 </button>
-              })}</div> : <div className="notification-empty">Aucune activité récente.</div>}
-              <button type="button" className="notification-view-all" onClick={() => { setNotificationsOpen(false); setSection('audit') }}>Voir le journal d’activité</button>
+              })}</div> : !notificationError && <div className="notification-empty"><span className="notification-empty-icon"><Bell size={19} /></span><b>Aucune activité récente</b><span>Les nouvelles actions de la plateforme apparaîtront ici.</span></div>}
+              <div className="notification-menu-foot">
+                <button type="button" className="notification-view-all" onClick={() => { setNotificationsOpen(false); setSection('audit') }}>Voir le journal d’activité <ArrowRight size={14} /></button>
+              </div>
             </div>}
           </div>
           <div className="top-avatar">{(user.displayName || user.email || 'A').slice(0, 1).toUpperCase()}</div></div>
@@ -3205,15 +3244,46 @@ function relativeTime(value) {
   if (!value) return '—'
   const elapsed = Math.max(0, Date.now() - new Date(value).getTime())
   const minutes = Math.floor(elapsed / 60000)
+  if (minutes < 1) return 'à l’instant'
   if (minutes < 60) return `il y a ${minutes} min`
   const hours = Math.floor(minutes / 60)
   if (hours < 24) return `il y a ${hours} h`
-  return `il y a ${Math.floor(hours / 24)} j`
+  const days = Math.floor(hours / 24)
+  return days === 1 ? 'hier' : `il y a ${days} j`
+}
+function notificationVisual(item) {
+  const domain = String(item.action || '').split('.')[0]
+  const visuals = {
+    delegation: { Icon: UserCog, tone: 'purple' },
+    communication: { Icon: Send, tone: 'blue' },
+    banner: { Icon: Image, tone: 'amber' },
+    header_decoration: { Icon: Image, tone: 'amber' },
+    support_ticket: { Icon: Headset, tone: 'rose' },
+    moderation: { Icon: ShieldCheck, tone: 'rose' },
+    rewards: { Icon: Gift, tone: 'green' },
+    loyalty: { Icon: Gift, tone: 'green' },
+    gamification: { Icon: Gift, tone: 'green' },
+    subscription: { Icon: CreditCard, tone: 'blue' },
+    sales_order: { Icon: ShoppingBag, tone: 'blue' },
+    order: { Icon: ShoppingBag, tone: 'blue' },
+    user: { Icon: Users, tone: 'purple' },
+    employee: { Icon: Users, tone: 'purple' },
+    role: { Icon: Users, tone: 'purple' },
+  }
+  return visuals[domain] || { Icon: Activity, tone: 'slate' }
 }
 function describeActivity(item) {
-  const verb = item.action?.split('.').slice(1).join('_') || ''
+  const parts = String(item.action || '').split('.')
+  const domain = parts[0]
+  const rawVerb = parts[parts.length - 1] || ''
+  if (domain === 'support_ticket') {
+    if (item.status === 'awaiting_support') return 'a répondu à une demande de support'
+    return item.status === 'new' ? 'a ouvert une demande de support' : 'a mis à jour une demande de support'
+  }
+  const isAttempt = rawVerb.endsWith('_attempt')
+  const verb = isAttempt ? rawVerb.slice(0, -'_attempt'.length) : rawVerb
   const phrases = {
-    accept_invite: 'a accepté une invitation',
+    accept_invite: 'a accepté une invitation pour',
     add: 'a ajouté',
     archive: 'a archivé',
     cancel: 'a annulé',
@@ -3221,6 +3291,9 @@ function describeActivity(item) {
     create: 'a créé',
     delete: 'a supprimé',
     fulfill: 'a traité',
+    grace_grant: 'a accordé une période de grâce pour',
+    grace_revoke: 'a retiré une période de grâce pour',
+    grant: 'a accordé',
     invite: 'a invité',
     invite_revoke: 'a annulé une invitation pour',
     issue: 'a émis',
@@ -3228,12 +3301,62 @@ function describeActivity(item) {
     payment: 'a enregistré un paiement pour',
     receive: 'a réceptionné',
     reject: 'a refusé',
-    reply: 'a répondu dans',
+    reply: 'a répondu à',
+    resume: 'a réactivé',
     revoke: 'a révoqué',
+    seed: 'a initialisé',
+    send: 'a envoyé',
+    setup_link: 'a généré un lien sécurisé pour',
     update: 'a modifié',
   }
-  const entity = item.entityType === 'support_ticket' ? 'une demande de support' : humanize(item.entityType).toLowerCase()
-  return `${phrases[verb] || humanize(verb).toLowerCase()} ${entity}`
+  const attemptPhrases = {
+    archive: 'a tenté d’archiver',
+    cancel: 'a tenté d’annuler',
+    confirm: 'a tenté de confirmer',
+    create: 'a tenté de créer',
+    delete: 'a tenté de supprimer',
+    fulfill: 'a tenté de traiter',
+    grace_grant: 'a tenté d’accorder une période de grâce pour',
+    grace_revoke: 'a tenté de retirer une période de grâce pour',
+    grant: 'a tenté d’accorder',
+    revoke: 'a tenté de révoquer',
+    send: 'a tenté d’envoyer',
+    update: 'a tenté de modifier',
+  }
+  const entities = {
+    platform_delegation: 'un accès délégué',
+    communication_campaign: 'une campagne de communication',
+    banner: 'une bannière',
+    header_decoration: 'une décoration d’en-tête',
+    support_ticket: 'une demande de support',
+    rewards_rule: 'une règle de récompenses',
+    rewards_account: 'un compte de récompenses',
+    rewards_transaction: 'une transaction de récompenses',
+    rewards_point_claim: 'une demande de points',
+    loyalty_reward_offer: 'une offre de récompense',
+    loyalty_reward_redemption: 'une utilisation de récompense',
+    gamification_season: 'une saison de gamification',
+    gamification_level: 'un niveau',
+    gamification_badge: 'un badge',
+    gamification_mission: 'une mission',
+    gamification_challenge: 'un défi',
+    gamification_bonus: 'un bonus',
+    merchant_campaign: 'une campagne marchand',
+    company: 'une entreprise',
+    customer: 'un client',
+    user: 'un utilisateur',
+    role: 'un rôle',
+    employee: 'un employé',
+    employee_invitation: 'une invitation d’équipe',
+    sales_order: 'une commande',
+    subscription: 'un abonnement',
+    product: 'un produit',
+    marketplace_listing: 'une annonce',
+    team_call_room: 'une salle d’appel',
+  }
+  const phrase = (isAttempt && attemptPhrases[verb]) || phrases[verb] || (isAttempt ? `a tenté de ${humanize(verb).toLowerCase()}` : humanize(verb).toLowerCase())
+  const entity = entities[item.entityType] || humanize(item.entityType).toLowerCase()
+  return `${phrase} ${entity}`.trim()
 }
 function isNotificationUnread(item, readAt) {
   return (item.action === 'support_ticket.reply' && item.status === 'awaiting_support')
@@ -3244,7 +3367,7 @@ function money(amountMinor, currency) {
   try { return new Intl.NumberFormat('fr-FR', { style: 'currency', currency }).format(Number(amountMinor) / 100) }
   catch { return `${(Number(amountMinor) / 100).toLocaleString('fr-FR')} ${currency}` }
 }
-function humanize(value) { return String(value || '').replace(/[._-]+/g, ' ').replace(/\\b\\w/g, (letter) => letter.toUpperCase()) }
+function humanize(value) { return String(value || '').replace(/[._-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) }
 
 export default App
 
@@ -3830,6 +3953,21 @@ function AdminsPage({ tokenUser }) {
   const [email, setEmail] = useState('')
   const [roleKey, setRoleKey] = useState('manager')
   const [selectedCompanyIds, setSelectedCompanyIds] = useState([])
+  const [companySearch, setCompanySearch] = useState('')
+  const [setupPending, setSetupPending] = useState(null)
+  const [teamQuery, setTeamQuery] = useState('')
+  const [teamFilter, setTeamFilter] = useState('all')
+  const [editingId, setEditingId] = useState('')
+  const [editName, setEditName] = useState('')
+  const [editRoleKey, setEditRoleKey] = useState('manager')
+  const [editCompanyIds, setEditCompanyIds] = useState([])
+  const [editSearch, setEditSearch] = useState('')
+  const [editSaving, setEditSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [editNotice, setEditNotice] = useState('')
+  const [editSetupLink, setEditSetupLink] = useState('')
+  const [editSetupBusy, setEditSetupBusy] = useState(false)
+  const [confirmRevokeId, setConfirmRevokeId] = useState('')
   const [loading, setLoading] = useState(!previewMode)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -3853,6 +3991,13 @@ function AdminsPage({ tokenUser }) {
     return () => { active = false }
   }, [tokenUser, revision])
 
+  useEffect(() => {
+    if (!editingId) return undefined
+    const onKey = (event) => { if (event.key === 'Escape') closeDelegationEditor() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [editingId, editSaving, editSetupBusy])
+
   function toggleCompany(companyId) {
     setSelectedCompanyIds((current) => current.includes(companyId)
       ? current.filter((id) => id !== companyId)
@@ -3865,6 +4010,8 @@ function AdminsPage({ tokenUser }) {
     setError('')
     setNotice('')
     setSetupLink('')
+    setSetupPending(null)
+    const targetEmail = email.trim().toLowerCase()
     try {
       const token = await tokenFor(tokenUser)
       const result = await apiRequest('/admin/delegations', {
@@ -3872,34 +4019,199 @@ function AdminsPage({ tokenUser }) {
         method: 'POST',
         body: { name: name.trim(), email: email.trim(), roleKey, companyIds: selectedCompanyIds },
       })
-      setSetupLink(result.setup?.resetLink || '')
-      setNotice(result.setup?.resetLink ? 'Compte créé. Le lien sécurisé permet de définir son mot de passe.' : 'Compte Firebase existant ajouté aux entreprises sélectionnées.')
+      const resetLink = result.setup?.resetLink || ''
+      setSetupLink(resetLink)
+      if (resetLink) {
+        setNotice('Compte créé. Le lien sécurisé permet de définir son mot de passe.')
+      } else if (result.setup?.pending) {
+        setSetupPending({ email: targetEmail, message: result.setup.message || `Invitation enregistrée pour ${targetEmail}.` })
+        setNotice('Invitation enregistrée. L’accès s’activera à la première connexion de la personne.')
+      } else {
+        setNotice('Compte GoOn existant relié aux entreprises sélectionnées.')
+      }
       setName('')
       setEmail('')
       setSelectedCompanyIds([])
+      setCompanySearch('')
       reload()
     } catch (saveError) { setError(saveError.message) } finally { setSaving(false) }
   }
 
-  async function updateDelegation(delegation, patch) {
+  function delegationCompanyIds(delegation) {
+    return (delegation?.companyIds || []).map((company) => String(company?._id || company))
+  }
+
+  async function updateDelegation(delegation, patch, fromDrawer = false) {
+    const setLocalError = fromDrawer ? setEditError : setError
+    const setLocalNotice = fromDrawer ? setEditNotice : setNotice
     setSaving(true)
-    setError('')
+    setLocalError('')
+    setLocalNotice('')
     try {
       const token = await tokenFor(tokenUser)
-      await apiRequest(`/admin/delegations/${delegation._id}`, { token, method: 'PATCH', body: patch })
-      setNotice('Accès délégué mis à jour et journalisé.')
+      const result = await apiRequest(`/admin/delegations/${delegation._id}`, { token, method: 'PATCH', body: patch })
+      const message = patch.status === 'suspended'
+        ? 'Accès suspendu immédiatement.'
+        : patch.status === 'revoked'
+          ? 'Accès révoqué définitivement.'
+          : patch.status === 'active'
+            ? 'Accès réactivé.'
+            : 'Accès délégué mis à jour et journalisé.'
+      setLocalNotice(message)
+      if (result.data) setDelegations((current) => current.map((item) => (item._id === delegation._id ? { ...item, ...result.data } : item)))
       reload()
-    } catch (saveError) { setError(saveError.message) } finally { setSaving(false) }
+    } catch (saveError) {
+      setLocalError(saveError.message)
+    } finally {
+      setSaving(false)
+      setConfirmRevokeId('')
+    }
   }
 
-  return <>
+  function openDelegationEditor(delegation) {
+    setEditingId(String(delegation._id))
+    setEditName(delegation.name || '')
+    setEditRoleKey(delegation.roleKey === 'staff' ? 'staff' : 'manager')
+    setEditCompanyIds(delegationCompanyIds(delegation))
+    setEditSearch('')
+    setEditError('')
+    setEditNotice('')
+    setEditSetupLink('')
+    setConfirmRevokeId('')
+  }
+
+  function closeDelegationEditor() {
+    if (editSaving || editSetupBusy) return
+    setEditingId('')
+    setEditError('')
+    setEditNotice('')
+    setEditSetupLink('')
+    setConfirmRevokeId('')
+  }
+
+  function toggleEditCompany(companyId) {
+    setEditCompanyIds((current) => current.includes(companyId) ? current.filter((id) => id !== companyId) : [...current, companyId])
+  }
+
+  async function saveDelegationEdits(event) {
+    event.preventDefault()
+    const delegation = delegations.find((item) => String(item._id) === editingId)
+    if (!delegation || editSaving) return
+    if (!editName.trim()) { setEditError('Saisissez un nom valide.'); return }
+    if (!editCompanyIds.length) { setEditError('Sélectionnez au moins une entreprise.'); return }
+    setEditSaving(true)
+    setEditError('')
+    setEditNotice('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/admin/delegations/${delegation._id}`, { token, method: 'PATCH', body: { name: editName.trim(), roleKey: editRoleKey, companyIds: editCompanyIds } })
+      if (result.data) setDelegations((current) => current.map((item) => (item._id === delegation._id ? { ...item, ...result.data } : item)))
+      setEditNotice('Modifications enregistrées.')
+      setConfirmRevokeId('')
+      reload()
+    } catch (saveError) { setEditError(saveError.message) } finally { setEditSaving(false) }
+  }
+
+  async function generateSetupLink(delegation) {
+    if (!delegation || editSetupBusy) return
+    setEditSetupBusy(true)
+    setEditError('')
+    setEditNotice('')
+    setEditSetupLink('')
+    try {
+      const token = await tokenFor(tokenUser)
+      const result = await apiRequest(`/admin/delegations/${delegation._id}/setup-link`, { token, method: 'POST', body: {} })
+      setEditSetupLink(result.setup?.resetLink || '')
+      if (result.data) setDelegations((current) => current.map((item) => (item._id === delegation._id ? { ...item, ...result.data } : item)))
+      setEditNotice('Lien de configuration généré. Envoie-le à la personne pour qu’elle définisse son mot de passe.')
+      reload()
+    } catch (setupError) { setEditError(setupError.message) } finally { setEditSetupBusy(false) }
+  }
+
+  const activeDelegations = delegations.filter((delegation) => delegation.status === 'active' && !delegation.pendingActivation)
+  const pendingCount = delegations.filter((delegation) => delegation.status === 'active' && delegation.pendingActivation).length
+  const activeCount = activeDelegations.length
+  const suspendedCount = delegations.filter((delegation) => delegation.status === 'suspended').length
+  const revokedCount = delegations.filter((delegation) => delegation.status === 'revoked').length
+  const coveredBusinesses = new Set(activeDelegations.flatMap((delegation) => delegationCompanyIds(delegation))).size
+  const companyTerm = companySearch.trim().toLowerCase()
+  const filteredCompanies = companyTerm ? companies.filter((company) => String(company.name || '').toLowerCase().includes(companyTerm)) : companies
+  const visibleCompanyIds = filteredCompanies.map((company) => String(company._id))
+  const allVisibleSelected = visibleCompanyIds.length > 0 && visibleCompanyIds.every((id) => selectedCompanyIds.map(String).includes(id))
+  const teamTerm = teamQuery.trim().toLowerCase()
+  const teamFilters = [
+    { key: 'all', label: 'All', count: delegations.length },
+    { key: 'active', label: 'Active', count: activeCount },
+    { key: 'pending', label: 'Pending', count: pendingCount },
+    { key: 'suspended', label: 'Suspended', count: suspendedCount },
+    { key: 'revoked', label: 'Revoked', count: revokedCount },
+  ]
+  const filteredDelegations = delegations.filter((delegation) => {
+    const isPending = delegation.status === 'active' && Boolean(delegation.pendingActivation)
+    if (teamFilter === 'active' && (delegation.status !== 'active' || isPending)) return false
+    if (teamFilter === 'pending' && !isPending) return false
+    if (teamFilter === 'suspended' && delegation.status !== 'suspended') return false
+    if (teamFilter === 'revoked' && delegation.status !== 'revoked') return false
+    if (teamTerm && !`${delegation.name || ''} ${delegation.email || ''}`.toLowerCase().includes(teamTerm)) return false
+    return true
+  })
+  const editingDelegation = delegations.find((delegation) => String(delegation._id) === editingId) || null
+  const editTerm = editSearch.trim().toLowerCase()
+  const editFilteredCompanies = editTerm ? companies.filter((company) => String(company.name || '').toLowerCase().includes(editTerm)) : companies
+  const editVisibleIds = editFilteredCompanies.map((company) => String(company._id))
+  const editAllVisibleSelected = editVisibleIds.length > 0 && editVisibleIds.every((id) => editCompanyIds.includes(id))
+
+  function selectVisibleCompanies() {
+    setSelectedCompanyIds((current) => [...new Set([...current, ...visibleCompanyIds])])
+  }
+
+  function selectEditVisibleCompanies() {
+    setEditCompanyIds((current) => [...new Set([...current, ...editVisibleIds])])
+  }
+
+  return <div className="admins-page">
     <PageHeading eyebrow="TEAM & ACCESS" title="Admin team" description="Create accounts and grant each person access only to selected businesses." action={<button className="secondary-button" onClick={reload}><RefreshCw size={15} /> Refresh</button>} />
     {error && <ErrorBanner message={error} onRetry={reload} />}
     {notice && <div className="success-notice" role="status">{notice}</div>}
-    {setupLink && <div className="error-banner setup-banner"><LockKeyhole size={16} /><span>Account created. Send this secure link to the new administrator to set a password.</span><a href={setupLink} target="_blank" rel="noreferrer">Open link</a></div>}
+    {setupLink && <div className="error-banner setup-banner"><LockKeyhole size={16} /><span>Account created. Send this secure link to the new administrator to set a password.</span><a href={setupLink} target="_blank" rel="noreferrer">Open link</a><button type="button" className="admins-setup-close" onClick={() => setSetupLink('')} aria-label="Fermer le lien"><X size={14} /></button></div>}
+    {setupPending && <div className="admins-info-banner"><Clock3 size={16} /><div><b>Invitation en attente</b><span>{setupPending.message}</span></div><button type="button" className="admins-mini-button" onClick={() => setSetupPending(null)}>Masquer</button></div>}
 
-    <section className="panel catalog-panel">
-      <div className="panel-heading"><div><span className="eyebrow">NEW ACCESS</span><h2>Create an administrator account</h2></div><span className="panel-meta">Limited businesses</span></div>
+    <div className="admins-summary">
+      <article className="admins-summary-card">
+        <span className="admins-summary-icon purple"><UserCog size={18} /></span>
+        <div>
+          <span>Delegated accounts</span>
+          <strong>{loading ? '—' : number(delegations.length)}</strong>
+          <small>{loading ? 'Loading…' : `${number(activeCount)} active${pendingCount ? ` · ${number(pendingCount)} pending` : ''} · ${number(suspendedCount)} suspended${revokedCount ? ` · ${number(revokedCount)} revoked` : ''}`}</small>
+        </div>
+      </article>
+      <article className="admins-summary-card">
+        <span className="admins-summary-icon green"><ShieldCheck size={18} /></span>
+        <div>
+          <span>Businesses covered</span>
+          <strong>{loading ? '—' : number(coveredBusinesses)}</strong>
+          <small>Assigned across active team members</small>
+        </div>
+      </article>
+      <article className="admins-summary-card">
+        <span className="admins-summary-icon blue"><Building2 size={18} /></span>
+        <div>
+          <span>Available businesses</span>
+          <strong>{loading ? '—' : number(companies.length)}</strong>
+          <small>{selectedCompanyIds.length ? `${number(selectedCompanyIds.length)} selected for the next account` : 'Select businesses for the next account'}</small>
+        </div>
+      </article>
+    </div>
+
+    <section className="panel admins-create-panel">
+      <div className="panel-heading admins-panel-heading">
+        <div>
+          <span className="eyebrow">NEW ACCESS</span>
+          <h2>Create an administrator account</h2>
+          <p>The account gets access only to the businesses you select.</p>
+        </div>
+        <span className="admins-pill">Limited businesses</span>
+      </div>
       <form className="delegation-form" onSubmit={createDelegation}>
         <div className="delegation-fields">
           <label>Full name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="First and last name" required /></label>
@@ -3907,21 +4219,130 @@ function AdminsPage({ tokenUser }) {
           <label>Operational role<FilterDropdown className="delegation-role-select" label="Operational role" value={roleKey} options={[{ value: 'manager', label: 'Manager — extended access' }, { value: 'staff', label: 'Staff — limited access' }]} onChange={setRoleKey} /></label>
         </div>
         <div className="company-picker">
-          <div className="company-picker-head"><b>Authorized businesses</b><span>{selectedCompanyIds.length} selected</span></div>
+          <div className="company-picker-head">
+            <div className="company-picker-title"><b>Authorized businesses</b><span>{selectedCompanyIds.length} selected</span></div>
+            <div className="company-picker-tools">
+              <label className="admins-company-search"><Search size={14} aria-hidden="true" /><input type="search" value={companySearch} onChange={(event) => setCompanySearch(event.target.value)} placeholder="Search a business" aria-label="Search businesses" /></label>
+              <button type="button" className="admins-mini-button" onClick={selectVisibleCompanies} disabled={!filteredCompanies.length || allVisibleSelected}>Select all</button>
+              <button type="button" className="admins-mini-button" onClick={() => setSelectedCompanyIds([])} disabled={!selectedCompanyIds.length}>Clear</button>
+            </div>
+          </div>
           <div className="company-picker-grid">
-            {companies.map((company) => <label className={`company-check ${selectedCompanyIds.includes(company._id) ? 'selected' : ''}`} key={company._id}><input type="checkbox" checked={selectedCompanyIds.includes(company._id)} onChange={() => toggleCompany(company._id)} /><span className="entity-avatar">{(company.name || 'E').slice(0, 1).toUpperCase()}</span><span><b>{company.name}</b><small>{company.businessTypeId || 'Activité non définie'}</small></span><Check size={14} /></label>)}
+            {filteredCompanies.map((company) => <label className={`company-check ${selectedCompanyIds.includes(company._id) ? 'selected' : ''}`} key={company._id}><input type="checkbox" checked={selectedCompanyIds.includes(company._id)} onChange={() => toggleCompany(company._id)} /><span className="entity-avatar">{(company.name || 'E').slice(0, 1).toUpperCase()}</span><span className="company-check-copy"><b>{company.name}</b><small>{company.businessTypeId || 'Activité non définie'}</small></span><span className="company-check-mark"><Check size={13} /></span></label>)}
             {!loading && !companies.length && <EmptyState title="Aucun type d’activité" text="Les types configurés apparaîtront ici." />}
+            {!loading && companies.length > 0 && !filteredCompanies.length && <EmptyState title="No business found" text="Try another business name." />}
           </div>
         </div>
         <div className="delegation-submit"><span>{roleKey === 'manager' ? 'Manager: assigned business details and sales orders.' : 'Staff: assigned business details only; no sales orders.'}</span><button className="primary-button" disabled={saving || !name.trim() || !email.trim() || !selectedCompanyIds.length}><UserCog size={15} /> Create access</button></div>
       </form>
     </section>
 
-    <section className="panel table-panel"><div className="table-toolbar"><div className="table-count"><strong>{loading ? '—' : delegations.length}</strong> delegated accounts</div><span className="readonly-label"><ShieldCheck size={13} /> Business-scoped access</span></div>
-      <div className="table-scroll"><table><thead><tr><th>ADMINISTRATOR</th><th>ROLE</th><th>AUTHORIZED BUSINESSES</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>
-        {delegations.map((delegation) => <tr key={delegation._id}><td><div className="entity-cell"><span className="entity-avatar">{(delegation.name || delegation.email || 'A').slice(0, 1).toUpperCase()}</span><span><b>{delegation.name}</b><small>{delegation.email}</small></span></div></td><td><span className="type-label">{delegation.roleKey === 'staff' ? 'Staff' : 'Manager'}</span></td><td><div className="company-chips">{delegation.companyIds?.length ? delegation.companyIds.map((company) => <span key={company._id}>{company.name}</span>) : <span>Not assigned</span>}</div></td><td><StatusTag value={delegation.status} /></td><td><div className="row-actions">{delegation.status !== 'active' ? <button className="secondary-button" disabled={saving} onClick={() => updateDelegation(delegation, { status: 'active', companyIds: delegation.companyIds.map((company) => company._id) })}>Activate</button> : <button className="secondary-button" disabled={saving} onClick={() => updateDelegation(delegation, { status: 'suspended', companyIds: delegation.companyIds.map((company) => company._id) })}>Suspend</button>}<button className="danger-button" disabled={saving || delegation.status === 'revoked'} onClick={() => updateDelegation(delegation, { status: 'revoked', companyIds: delegation.companyIds.map((company) => company._id) })}>Revoke</button></div></td></tr>)}
-        {loading && <tr><td colSpan="5"><LoadingLine /></td></tr>}{!loading && !delegations.length && <tr><td colSpan="5"><EmptyState title="No delegated accounts" text="Create the first account and assign its businesses." /></td></tr>}
+    <section className="panel table-panel admins-table-panel">
+      <div className="admins-team-head">
+        <div>
+          <span className="eyebrow">TEAM DIRECTORY</span>
+          <h2>Delegated accounts</h2>
+          <p>Each person sees only the selected businesses. Open an account to edit its role, businesses, or access.</p>
+        </div>
+        <div className="admins-team-meta">
+          <span className="admins-count-pill"><strong>{loading ? '—' : number(delegations.length)}</strong> accounts</span>
+          <span className="readonly-label"><ShieldCheck size={13} /> Business-scoped access</span>
+        </div>
+      </div>
+      <div className="admins-team-toolbar">
+        <div className="admins-filter-tabs" role="tablist" aria-label="Filter delegated accounts">
+          {teamFilters.map((filter) => <button type="button" role="tab" aria-selected={teamFilter === filter.key} className={teamFilter === filter.key ? 'active' : ''} key={filter.key} onClick={() => setTeamFilter(filter.key)}>{filter.label}<span>{loading ? '—' : number(filter.count)}</span></button>)}
+        </div>
+        <label className="admins-directory-search"><Search size={14} aria-hidden="true" /><input type="search" value={teamQuery} onChange={(event) => setTeamQuery(event.target.value)} placeholder="Search a name or an email" aria-label="Search delegated accounts" /></label>
+      </div>
+      <div className="table-scroll"><table><thead><tr><th>Administrator</th><th>Role</th><th>Authorized businesses</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+        {filteredDelegations.map((delegation) => <tr key={delegation._id}>
+          <td><div className="entity-cell"><span className="entity-avatar">{(delegation.name || delegation.email || 'A').slice(0, 1).toUpperCase()}</span><span><b>{delegation.name}</b><small>{delegation.email}</small></span></div></td>
+          <td><span className={`type-label admins-role-tag ${delegation.roleKey === 'staff' ? 'is-staff' : 'is-manager'}`}>{delegation.roleKey === 'staff' ? 'Staff' : 'Manager'}</span></td>
+          <td><div className="company-chips">{delegation.companyIds?.length ? delegation.companyIds.map((company) => <span key={company._id || company}>{company.name || String(company)}</span>) : <span>Not assigned</span>}</div></td>
+          <td><div className="admins-status-cell"><StatusTag value={delegation.status} />{delegation.status === 'active' && delegation.pendingActivation ? <span className="admins-pending-tag"><Clock3 size={11} /> Pending</span> : null}</div></td>
+          <td><div className="row-actions">
+            <button type="button" className="secondary-button admins-edit-button" disabled={saving} onClick={() => openDelegationEditor(delegation)}><Pencil size={13} /> Manage</button>
+            {delegation.status === 'active' ? <button type="button" className="secondary-button" disabled={saving} onClick={() => updateDelegation(delegation, { status: 'suspended', companyIds: delegationCompanyIds(delegation) })}>Suspend</button> : delegation.status === 'suspended' ? <button type="button" className="secondary-button" disabled={saving} onClick={() => updateDelegation(delegation, { status: 'active', companyIds: delegationCompanyIds(delegation) })}>Activate</button> : null}
+          </div></td>
+        </tr>)}
+        {loading && <tr><td colSpan="5"><LoadingLine /></td></tr>}
+        {!loading && !delegations.length && <tr><td colSpan="5"><EmptyState title="No delegated accounts" text="Create the first account and assign its businesses." /></td></tr>}
+        {!loading && delegations.length > 0 && !filteredDelegations.length && <tr><td colSpan="5"><EmptyState title="No account found" text="Try another search or filter." /></td></tr>}
       </tbody></table></div>
     </section>
-  </>
+
+    {editingDelegation && <div className="admins-drawer-backdrop" role="presentation" onClick={closeDelegationEditor}>
+      <aside className="admins-drawer" role="dialog" aria-modal="true" aria-label={`Gérer ${editingDelegation.name || editingDelegation.email || 'le compte délégué'}`} onClick={(event) => event.stopPropagation()}>
+        <header className="admins-drawer-head">
+          <div className="admins-drawer-identity">
+            <span className="admins-drawer-avatar">{(editingDelegation.name || editingDelegation.email || 'A').slice(0, 1).toUpperCase()}</span>
+            <div>
+              <span className="eyebrow">DELEGATED ACCOUNT</span>
+              <h2>{editingDelegation.name || 'Compte sans nom'}</h2>
+              <p>{editingDelegation.email}</p>
+            </div>
+          </div>
+          <button type="button" className="admins-drawer-close" onClick={closeDelegationEditor} aria-label="Fermer la fiche"><X size={17} /></button>
+        </header>
+        <div className="admins-drawer-tags">
+          <StatusTag value={editingDelegation.status} />
+          {editingDelegation.status === 'active' && editingDelegation.pendingActivation ? <span className="admins-pending-tag"><Clock3 size={11} /> Pending</span> : null}
+          <span className="admins-drawer-tag">{editingDelegation.roleKey === 'staff' ? 'Staff — limited access' : 'Manager — extended access'}</span>
+        </div>
+        {editingDelegation.status === 'active' && editingDelegation.pendingActivation && <div className="admins-drawer-info"><Clock3 size={15} /><div><b>Invitation en attente de première connexion</b><span>La personne doit utiliser ou créer son compte GoOn avec {editingDelegation.email}. L’accès s’activera automatiquement à sa première connexion.</span></div></div>}
+        {editError && <div className="admins-drawer-error" role="alert"><AlertTriangle size={15} /><span>{editError}</span></div>}
+        {editNotice && <div className="admins-drawer-notice" role="status"><Check size={15} /><span>{editNotice}</span></div>}
+        {editSetupLink && <div className="admins-drawer-link"><span>Secure setup link</span><div><a href={editSetupLink} target="_blank" rel="noreferrer">Open link</a><button type="button" className="admins-mini-button" onClick={() => { if (navigator.clipboard?.writeText) navigator.clipboard.writeText(editSetupLink).then(() => setEditNotice('Lien copié dans le presse-papiers.')).catch(() => {}) }}>Copy</button></div></div>}
+        <form className="admins-drawer-form" onSubmit={saveDelegationEdits}>
+          <div className="admins-drawer-section">
+            <span className="admins-drawer-section-title">Account information</span>
+            <div className="admins-drawer-fields">
+              <label>Full name<input value={editName} onChange={(event) => setEditName(event.target.value)} maxLength={120} required /></label>
+              <label>Email address<input type="email" value={editingDelegation.email || ''} readOnly disabled /></label>
+            </div>
+          </div>
+          <div className="admins-drawer-section">
+            <span className="admins-drawer-section-title">Operational role</span>
+            <FilterDropdown label="Operational role" value={editRoleKey} options={[{ value: 'manager', label: 'Manager — extended access' }, { value: 'staff', label: 'Staff — limited access' }]} onChange={setEditRoleKey} />
+            <p className="admins-drawer-hint">{editRoleKey === 'manager' ? 'Manager: assigned business details and sales orders.' : 'Staff: assigned business details only; no sales orders.'}</p>
+          </div>
+          <div className="admins-drawer-section">
+            <span className="admins-drawer-section-title">Business access</span>
+            <div className="company-picker">
+              <div className="company-picker-head">
+                <div className="company-picker-title"><b>Authorized businesses</b><span>{editCompanyIds.length} selected</span></div>
+                <div className="company-picker-tools">
+                  <label className="admins-company-search"><Search size={14} aria-hidden="true" /><input type="search" value={editSearch} onChange={(event) => setEditSearch(event.target.value)} placeholder="Search a business" aria-label="Search businesses" /></label>
+                  <button type="button" className="admins-mini-button" onClick={selectEditVisibleCompanies} disabled={!editFilteredCompanies.length || editAllVisibleSelected}>Select all</button>
+                  <button type="button" className="admins-mini-button" onClick={() => setEditCompanyIds([])} disabled={!editCompanyIds.length}>Clear</button>
+                </div>
+              </div>
+              <div className="company-picker-grid">
+                {editFilteredCompanies.map((company) => {
+                  const companyId = String(company._id)
+                  const selected = editCompanyIds.includes(companyId)
+                  return <label className={`company-check ${selected ? 'selected' : ''}`} key={company._id}><input type="checkbox" checked={selected} onChange={() => toggleEditCompany(companyId)} /><span className="entity-avatar">{(company.name || 'E').slice(0, 1).toUpperCase()}</span><span className="company-check-copy"><b>{company.name}</b><small>{company.businessTypeId || 'Activité non définie'}</small></span><span className="company-check-mark"><Check size={13} /></span></label>
+                })}
+                {!editFilteredCompanies.length && <EmptyState title={companies.length ? 'No business found' : 'Aucune entreprise disponible'} text={companies.length ? 'Try another business name.' : 'Les entreprises apparaîtront ici.'} />}
+              </div>
+            </div>
+          </div>
+          <div className="admins-drawer-save"><button type="submit" className="primary-button" disabled={editSaving || saving || !editName.trim() || !editCompanyIds.length}><Save size={14} />{editSaving ? 'Saving…' : 'Save changes'}</button></div>
+        </form>
+        <div className="admins-drawer-actions">
+          <span className="admins-drawer-section-title">Access controls</span>
+          <div className="admins-drawer-action-row">
+            {editingDelegation.status === 'active' ? <button type="button" className="secondary-button" disabled={saving || editSaving} onClick={() => updateDelegation(editingDelegation, { status: 'suspended', companyIds: delegationCompanyIds(editingDelegation) }, true)}><LockKeyhole size={14} /> Suspend access</button> : <button type="button" className="secondary-button" disabled={saving || editSaving} onClick={() => updateDelegation(editingDelegation, { status: 'active', companyIds: delegationCompanyIds(editingDelegation) }, true)}><Check size={14} /> Reactivate access</button>}
+            {editingDelegation.status !== 'revoked' && (confirmRevokeId === editingDelegation._id ? <>
+              <button type="button" className="danger-button" disabled={saving || editSaving} onClick={() => updateDelegation(editingDelegation, { status: 'revoked', companyIds: delegationCompanyIds(editingDelegation) }, true)}><Trash2 size={14} /> Confirm revoke</button>
+              <button type="button" className="admins-mini-button" onClick={() => setConfirmRevokeId('')}>Cancel</button>
+            </> : <button type="button" className="danger-outline-button" disabled={saving || editSaving} onClick={() => setConfirmRevokeId(editingDelegation._id)}><Trash2 size={14} /> Revoke access</button>)}
+          </div>
+          <button type="button" className="admins-link-button" disabled={editSetupBusy || saving || editSaving || editingDelegation.status === 'revoked'} onClick={() => generateSetupLink(editingDelegation)}><KeyRound size={14} />{editSetupBusy ? 'Preparing secure link…' : editingDelegation.pendingActivation ? 'Prepare account & secure link' : 'Generate secure password link'}</button>
+          <p className="admins-drawer-hint">Le lien sécurisé permet à la personne de définir son mot de passe sans partager d’identifiants.</p>
+        </div>
+      </aside>
+    </div>}
+  </div>
 }

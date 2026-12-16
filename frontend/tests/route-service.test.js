@@ -14,7 +14,7 @@ function loadModule(file, dependencies = {}) {
 }
 
 const location = loadModule('../utils/businessLocation.js');
-const { getRoutePreview, getRoutingServiceUrl, hasRouteSharingConsent, acceptRouteSharing } = loadModule('../services/routeService.js', { '../utils/businessLocation': location });
+const { getEstimatedRoutePreview, getRoutePreview, getRoutingServiceUrl, hasRouteSharingConsent, acceptRouteSharing } = loadModule('../services/routeService.js', { '../utils/businessLocation': location });
 const origin = { latitude: 0, longitude: 0 };
 const destination = { latitude: 1, longitude: 2 };
 
@@ -33,6 +33,21 @@ test('route preview requests a real mode and reads GeoJSON distance and duration
   assert.equal(result.durationSeconds, 300);
   assert.equal(result.coordinates[1].latitude, 1);
   assert.equal(result.coordinates[1].longitude, 2);
+});
+
+test('route preview falls back to a local estimate for every travel mode', () => {
+  const nearbyOrigin = { latitude: 32.7555, longitude: -97.3308 };
+  const nearbyDestination = { latitude: 32.7557, longitude: -97.3309 };
+  for (const mode of ['driving', 'bicycling', 'walking', 'transit']) {
+    const estimate = getEstimatedRoutePreview(nearbyOrigin, nearbyDestination, mode);
+    assert.equal(estimate.estimated, true);
+    assert.equal(estimate.source, 'local');
+    assert.equal(estimate.coordinates.length, 2);
+    assert.ok(estimate.distanceMeters > 0);
+    assert.ok(estimate.durationSeconds > 0);
+  }
+  assert.throws(() => getEstimatedRoutePreview(null, nearbyDestination, 'walking'), { code: 'INVALID_ROUTE' });
+  assert.throws(() => getEstimatedRoutePreview(nearbyOrigin, nearbyDestination, 'flying'), { code: 'INVALID_ROUTE' });
 });
 
 test('route preview refuses missing positions, unavailable routing and no-route responses', async () => {

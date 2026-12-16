@@ -62,7 +62,7 @@ const router = express.Router();
 router.get('/access', authMiddleware, async (req, res) => {
   if (superAdminMiddleware.isSuperAdmin(req.user)) return res.json({ isSuperAdmin: true });
   try {
-    const delegation = await findActiveDelegation(req.user?.uid);
+    const delegation = await findActiveDelegation(req.user?.uid, req.user?.email);
     if (!delegation) return res.json({ isSuperAdmin: false });
     return res.json({ isSuperAdmin: false, delegation: { roleKey: delegation.roleKey } });
   } catch (error) {
@@ -95,6 +95,56 @@ async function getAdminActorId(req, res) {
 const DELEGATION_ROLES = new Set(['manager', 'staff']);
 const DELEGATION_STATUSES = new Set(['active', 'suspended', 'revoked']);
 const DELEGATION_PUBLIC_FIELDS = 'name email companyIds roleKey status createdBy createdAt updatedAt';
+const DELEGATION_SERVER_FIELDS = `${DELEGATION_PUBLIC_FIELDS} firebaseUid userId`;
+
+function pendingDelegationUid(email) {
+  return `pending:${String(email || '').trim().toLowerCase()}`;
+}
+
+function isPendingDelegation(delegation) {
+  return String(delegation?.firebaseUid || '').startsWith('pending:');
+}
+
+function serializeDelegation(delegation) {
+  if (!delegation) return delegation;
+  const { firebaseUid, userId, ...publicData } = delegation;
+  return { ...publicData, pendingActivation: isPendingDelegation(delegation) };
+}
+
+async function loadDelegationPublic(delegationId) {
+  const data = await PlatformDelegation.findById(delegationId)
+    .select(DELEGATION_SERVER_FIELDS)
+    .populate('companyIds', 'name businessTypeId')
+    .populate('createdBy', 'name email')
+    .lean();
+  return serializeDelegation(data);
+}
+
+async function provisionFirebaseDelegate(email, name) {
+  const auth = firebaseAdmin.auth();
+  try {
+    let firebaseUser;
+    let created = false;
+    try {
+      firebaseUser = await auth.getUserByEmail(email);
+    } catch (error) {
+      if (error?.code !== 'auth/user-not-found') throw error;
+      try {
+        firebaseUser = await auth.createUser({ email, displayName: name, emailVerified: false });
+        created = true;
+      } catch (createError) {
+        if (createError?.code === 'auth/email-already-exists') {
+          firebaseUser = await auth.getUserByEmail(email);
+        } else {
+          throw createError;
+        }
+      }
+    }
+    return { firebaseUser, created, unavailable: false, error: null };
+  } catch (error) {
+    return { firebaseUser: null, created: false, unavailable: true, error };
+  }
+}
 
 function normalizeDelegationCompanyIds(companyIds) {
   if (!Array.isArray(companyIds)) throw Object.assign(new Error('Sélectionnez au moins une entreprise.'), { status: 400 });
@@ -121,12 +171,12 @@ function normalizeDelegationRole(roleKey) {
 router.get('/delegations', async (req, res) => {
   try {
     const delegations = await PlatformDelegation.find({})
-      .select(DELEGATION_PUBLIC_FIELDS)
+      .select(DELEGATION_SERVER_FIELDS)
       .populate('companyIds', 'name businessTypeId')
       .populate('createdBy', 'name email')
       .sort({ createdAt: -1 })
       .lean();
-    return res.json({ success: true, data: delegations });
+    return res.json({ success: true, data: delegations.map(serializeDelegation) });
   } catch (error) {
     console.error('Platform delegation list failed:', error.message);
     return res.status(500).json({ error: 'Impossible de charger les accès délégués.' });
@@ -137,8 +187,8 @@ router.post('/delegations', async (req, res) => {
   const actorId = await getAdminActorId(req, res);
   if (!actorId) return;
 
-  let name = String(req.body?.name || '').trim();
-  let email = String(req.body?.email || '').trim().toLowerCase();
+  const name = String(req.body?.name || '').trim();
+  const email = String(req.body?.email || '').trim().toLowerCase();
   let roleKey;
   let companyIds;
   if (!name || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
@@ -152,6 +202,7 @@ router.post('/delegations', async (req, res) => {
   }
 
   const delegationId = new mongoose.Types.ObjectId();
+  const pendingUid = pendingDelegationUid(email);
   const changedFields = ['name', 'email', 'roleKey', 'companyIds'];
   const auditBase = { scope: 'platform', actorId, action: 'delegation.create', entityType: 'platform_delegation', entityId: String(delegationId), changedFields };
   if (!await logAuditEvent(req, { ...auditBase, action: 'delegation.create_attempt' })) {
@@ -165,44 +216,97 @@ router.post('/delegations', async (req, res) => {
   let userId;
   let resetLink = '';
   try {
-    try {
-      firebaseUser = await firebaseAdmin.auth().getUserByEmail(email);
-    } catch (error) {
-      if (error.code !== 'auth/user-not-found') throw error;
-      firebaseUser = await firebaseAdmin.auth().createUser({ email, displayName: name, emailVerified: false });
-      createdFirebaseUser = true;
-      resetLink = await firebaseAdmin.auth().generatePasswordResetLink(email);
+    const existingAccount = await User.findOne({ email }).select('_id firebaseUid name +adminAccessStatus');
+    if (existingAccount?.firebaseUid) {
+      if (existingAccount.adminAccessStatus === 'suspended') {
+        return res.status(409).json({ error: 'Ce compte GoOn est suspendu.' });
+      }
+      if (superAdminMiddleware.isSuperAdmin({ uid: existingAccount.firebaseUid })) {
+        return res.status(409).json({ error: 'Ce compte possède déjà un accès Super Admin.' });
+      }
+      if (await PlatformDelegation.exists({ $or: [{ firebaseUid: existingAccount.firebaseUid }, { userId: existingAccount._id }, { firebaseUid: pendingUid }] })) {
+        return res.status(409).json({ error: 'Ce compte possède déjà un accès délégué.' });
+      }
+      await PlatformDelegation.create({
+        _id: delegationId,
+        firebaseUid: existingAccount.firebaseUid,
+        userId: existingAccount._id,
+        name: name || existingAccount.name || email,
+        email,
+        companyIds,
+        roleKey,
+        status: 'active',
+        createdBy: actorId,
+      });
+      createdDelegation = true;
+      if (!await logAuditEvent(req, auditBase)) throw Object.assign(new Error('Journal d’audit indisponible.'), { status: 503 });
+      const data = await loadDelegationPublic(delegationId);
+      return res.status(201).json({ success: true, data });
     }
 
-    if (firebaseUser.disabled || superAdminMiddleware.isSuperAdmin({ uid: firebaseUser.uid, superAdmin: firebaseUser.customClaims?.superAdmin })) {
-      if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid);
-      return res.status(409).json({ error: 'Ce compte est désactivé ou possède déjà un accès Super Admin.' });
+    const provisioned = await provisionFirebaseDelegate(email, name);
+    firebaseUser = provisioned.firebaseUser;
+    createdFirebaseUser = provisioned.created;
+
+    if (firebaseUser) {
+      if (firebaseUser.disabled || superAdminMiddleware.isSuperAdmin({ uid: firebaseUser.uid, superAdmin: firebaseUser.customClaims?.superAdmin })) {
+        if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid).catch(() => {});
+        return res.status(409).json({ error: 'Ce compte est désactivé ou possède déjà un accès Super Admin.' });
+      }
+      if (await PlatformDelegation.exists({ $or: [{ firebaseUid: firebaseUser.uid }, { firebaseUid: pendingUid }] })) {
+        if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid).catch(() => {});
+        return res.status(409).json({ error: 'Ce compte possède déjà un accès délégué.' });
+      }
+
+      let user = await User.findOne({ firebaseUid: firebaseUser.uid }).select('_id +adminAccessStatus');
+      if (user?.adminAccessStatus === 'suspended') {
+        if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid).catch(() => {});
+        return res.status(409).json({ error: 'Ce compte GoOn est suspendu.' });
+      }
+      if (!user) {
+        const emailOwner = await User.findOne({ email }).select('_id firebaseUid');
+        if (emailOwner) {
+          if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid).catch(() => {});
+          return res.status(409).json({ error: 'Cette adresse e-mail est déjà associée à un autre compte GoOn.' });
+        }
+        user = await User.create({ firebaseUid: firebaseUser.uid, name, email });
+        createdMongoUser = true;
+      }
+      userId = user._id;
+      if (createdFirebaseUser) {
+        try {
+          resetLink = await firebaseAdmin.auth().generatePasswordResetLink(email);
+        } catch (linkError) {
+          console.warn('Delegate setup link generation failed:', linkError?.message || linkError);
+        }
+      }
+
+      await PlatformDelegation.create({
+        _id: delegationId,
+        firebaseUid: firebaseUser.uid,
+        userId,
+        name,
+        email,
+        companyIds,
+        roleKey,
+        status: 'active',
+        createdBy: actorId,
+      });
+      createdDelegation = true;
+      if (!await logAuditEvent(req, auditBase)) throw Object.assign(new Error('Journal d’audit indisponible.'), { status: 503 });
+      const data = await loadDelegationPublic(delegationId);
+      return res.status(201).json({ success: true, data, ...(resetLink ? { setup: { resetLink } } : {}) });
     }
-    if (await PlatformDelegation.exists({ firebaseUid: firebaseUser.uid })) {
-      if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid);
+
+    console.warn('Firebase Admin provisioning unavailable; storing a pending invitation:', provisioned.error?.code || provisioned.error?.message || 'unknown error');
+    if (await PlatformDelegation.exists({ firebaseUid: pendingUid })) {
       return res.status(409).json({ error: 'Ce compte possède déjà un accès délégué.' });
     }
-
-    let user = await User.findOne({ firebaseUid: firebaseUser.uid }).select('_id +adminAccessStatus');
-    if (user?.adminAccessStatus === 'suspended') {
-      if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid);
-      return res.status(409).json({ error: 'Ce compte GoOn est suspendu.' });
-    }
-    if (!user) {
-      const emailOwner = await User.findOne({ email }).select('_id firebaseUid');
-      if (emailOwner) {
-        if (createdFirebaseUser) await firebaseAdmin.auth().deleteUser(firebaseUser.uid);
-        return res.status(409).json({ error: 'Cette adresse e-mail est déjà associée à un autre compte GoOn.' });
-      }
-      user = await User.create({ firebaseUid: firebaseUser.uid, name, email });
-      createdMongoUser = true;
-    }
-    userId = user._id;
-
+    const emailOwner = await User.findOne({ email }).select('_id');
+    if (emailOwner) return res.status(409).json({ error: 'Cette adresse e-mail est déjà associée à un autre compte GoOn.' });
     await PlatformDelegation.create({
       _id: delegationId,
-      firebaseUid: firebaseUser.uid,
-      userId,
+      firebaseUid: pendingUid,
       name,
       email,
       companyIds,
@@ -212,13 +316,15 @@ router.post('/delegations', async (req, res) => {
     });
     createdDelegation = true;
     if (!await logAuditEvent(req, auditBase)) throw Object.assign(new Error('Journal d’audit indisponible.'), { status: 503 });
-
-    const data = await PlatformDelegation.findById(delegationId)
-      .select(DELEGATION_PUBLIC_FIELDS)
-      .populate('companyIds', 'name businessTypeId')
-      .populate('createdBy', 'name email')
-      .lean();
-    return res.status(201).json({ success: true, data, ...(resetLink ? { setup: { resetLink } } : {}) });
+    const data = await loadDelegationPublic(delegationId);
+    return res.status(201).json({
+      success: true,
+      data,
+      setup: {
+        pending: true,
+        message: `Invitation enregistrée pour ${email}. La personne pourra activer son accès en utilisant ou en créant son compte GoOn avec cet e-mail.`,
+      },
+    });
   } catch (error) {
     if (createdDelegation) await PlatformDelegation.deleteOne({ _id: delegationId }).catch(() => {});
     if (createdMongoUser) await User.deleteOne({ _id: userId }).catch(() => {});
@@ -238,6 +344,11 @@ router.patch('/delegations/:delegationId', async (req, res) => {
     const delegation = await PlatformDelegation.findById(req.params.delegationId);
     if (!delegation) return res.status(404).json({ error: 'Accès délégué introuvable.' });
     const changedFields = [];
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'name')) {
+      const nextName = String(req.body?.name || '').trim();
+      if (!nextName || nextName.length > 120) return res.status(400).json({ error: 'Saisissez un nom valide.' });
+      if (delegation.name !== nextName) { delegation.name = nextName; changedFields.push('name'); }
+    }
     if (Object.prototype.hasOwnProperty.call(req.body || {}, 'roleKey')) {
       const roleKey = normalizeDelegationRole(req.body.roleKey);
       if (delegation.roleKey !== roleKey) { delegation.roleKey = roleKey; changedFields.push('roleKey'); }
@@ -255,11 +366,7 @@ router.patch('/delegations/:delegationId', async (req, res) => {
       if (delegation.status !== status) { delegation.status = status; changedFields.push('status'); }
     }
     if (!changedFields.length) {
-      const data = await PlatformDelegation.findById(delegation._id)
-        .select(DELEGATION_PUBLIC_FIELDS)
-        .populate('companyIds', 'name businessTypeId')
-        .populate('createdBy', 'name email')
-        .lean();
+      const data = await loadDelegationPublic(delegation._id);
       return res.json({ success: true, data });
     }
 
@@ -278,16 +385,70 @@ router.patch('/delegations/:delegationId', async (req, res) => {
     }
     await delegation.save();
     if (!await logAuditEvent(req, auditBase)) return res.status(503).json({ error: 'L’accès a été mis à jour, mais le journal final est indisponible.' });
-    const data = await PlatformDelegation.findById(delegation._id)
-      .select(DELEGATION_PUBLIC_FIELDS)
-      .populate('companyIds', 'name businessTypeId')
-      .populate('createdBy', 'name email')
-      .lean();
+    const data = await loadDelegationPublic(delegation._id);
     return res.json({ success: true, data });
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
     console.error('Platform delegation update failed:', error.message);
     return res.status(500).json({ error: 'Impossible de mettre à jour l’accès délégué.' });
+  }
+});
+
+router.post('/delegations/:delegationId/setup-link', async (req, res) => {
+  const actorId = await getAdminActorId(req, res);
+  if (!actorId) return;
+  if (!mongoose.Types.ObjectId.isValid(req.params.delegationId)) return res.status(400).json({ error: 'Identifiant d’accès invalide.' });
+  try {
+    const delegation = await PlatformDelegation.findById(req.params.delegationId);
+    if (!delegation) return res.status(404).json({ error: 'Accès délégué introuvable.' });
+    if (delegation.status === 'revoked') return res.status(400).json({ error: 'Cet accès est révoqué. Réactivez-le avant de générer un lien.' });
+
+    const pendingBefore = isPendingDelegation(delegation);
+    if (pendingBefore) {
+      const provisioned = await provisionFirebaseDelegate(delegation.email, delegation.name);
+      const firebaseUser = provisioned.firebaseUser;
+      if (!firebaseUser) {
+        return res.status(503).json({ error: 'Impossible de préparer le compte Firebase : le service Firebase Admin est indisponible ou mal configuré sur le backend. La personne peut créer son compte GoOn avec cet e-mail pour activer l’invitation.' });
+      }
+      if (firebaseUser.disabled || superAdminMiddleware.isSuperAdmin({ uid: firebaseUser.uid, superAdmin: firebaseUser.customClaims?.superAdmin })) {
+        return res.status(409).json({ error: 'Ce compte est désactivé ou possède déjà un accès Super Admin.' });
+      }
+      if (await PlatformDelegation.exists({ firebaseUid: firebaseUser.uid, _id: { $ne: delegation._id } })) {
+        return res.status(409).json({ error: 'Ce compte possède déjà un autre accès délégué.' });
+      }
+      let user = await User.findOne({ firebaseUid: firebaseUser.uid }).select('_id +adminAccessStatus');
+      if (user?.adminAccessStatus === 'suspended') return res.status(409).json({ error: 'Ce compte GoOn est suspendu.' });
+      if (!user) {
+        const emailOwner = await User.findOne({ email: delegation.email }).select('_id firebaseUid');
+        if (emailOwner) return res.status(409).json({ error: 'Cette adresse e-mail est déjà associée à un autre compte GoOn.' });
+        user = await User.create({ firebaseUid: firebaseUser.uid, name: delegation.name, email: delegation.email });
+      }
+      delegation.firebaseUid = firebaseUser.uid;
+      delegation.userId = user._id;
+      await delegation.save();
+    }
+
+    let resetLink = '';
+    try {
+      resetLink = await firebaseAdmin.auth().generatePasswordResetLink(delegation.email);
+    } catch (linkError) {
+      console.error('Delegate setup link failed:', linkError?.message || linkError);
+      return res.status(503).json({ error: 'Impossible de générer le lien de configuration. Firebase Admin est indisponible ou mal configuré sur le backend.' });
+    }
+    await logAuditEvent(req, {
+      scope: 'platform',
+      actorId,
+      action: 'delegation.setup_link',
+      entityType: 'platform_delegation',
+      entityId: String(delegation._id),
+      changedFields: pendingBefore ? ['firebaseUid', 'userId'] : [],
+    }).catch(() => {});
+    const data = await loadDelegationPublic(delegation._id);
+    return res.json({ success: true, data, setup: { resetLink } });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    console.error('Delegate setup link failed:', error?.message || error);
+    return res.status(500).json({ error: 'Impossible de générer le lien de configuration.' });
   }
 });
 

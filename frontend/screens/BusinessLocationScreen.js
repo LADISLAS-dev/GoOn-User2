@@ -8,7 +8,7 @@ import MarketplaceMapView from '../components/MarketplaceMapView';
 import BusinessLogo from '../components/BusinessLogo';
 import { useLanguage } from '../context/LanguageContext';
 import { getCompanyById, getNearbyCompanies } from '../services/api';
-import { acceptRouteSharing, getRoutePreview, getRoutingServiceUrl, hasRouteSharingConsent } from '../services/routeService';
+import { acceptRouteSharing, getEstimatedRoutePreview, getRoutePreview, getRoutingServiceUrl, hasRouteSharingConsent } from '../services/routeService';
 import { getBusinessCoordinates, getBusinessDirectionsUrl, getBusinessMapRegion, getBusinessMapsUrl, getDistanceKm, shouldUpdateViewerPosition } from '../utils/businessLocation';
 
 function formatDistance(distanceKm, isFrench) {
@@ -186,19 +186,46 @@ export default function BusinessLocationScreen({ route, navigation }) {
     let active = true;
     setRoutePreview(null);
     setRouteError('');
-    if (isFocused && appState === 'active' && hasCoordinates && viewerCoordinates && !getRoutingServiceUrl()) {
-      setRouteState('error');
-      setRouteError('ROUTING_UNAVAILABLE');
+    if (!isFocused || appState !== 'active' || !hasCoordinates || !viewerCoordinates) {
+      setRouteState('idle');
       return () => { active = false; controller.abort(); };
     }
-    if (!isFocused || appState !== 'active' || !hasCoordinates || !viewerCoordinates || routeConsent !== 'accepted') {
+    const routingUrl = getRoutingServiceUrl();
+    if (!routingUrl || routeConsent === 'denied') {
+      try {
+        setRoutePreview(getEstimatedRoutePreview(viewerCoordinates, coordinates, travelMode));
+        setRouteError(routingUrl ? '' : 'LOCAL_ESTIMATE');
+        setRouteState('ready');
+      } catch (_) {
+        setRouteError('ROUTING_UNAVAILABLE');
+        setRouteState('error');
+      }
+      return () => { active = false; controller.abort(); };
+    }
+    if (routeConsent !== 'accepted') {
       setRouteState('idle');
       return () => { active = false; controller.abort(); };
     }
     setRouteState('loading');
     getRoutePreview(viewerCoordinates, coordinates, travelMode, { signal: controller.signal })
-      .then((result) => { if (active) { setRoutePreview(result); setRouteState('ready'); } })
-      .catch((failure) => { if (active) { setRouteError(failure?.code || 'ROUTING_UNAVAILABLE'); setRouteState('error'); } });
+      .then((result) => { if (active) { setRoutePreview(result); setRouteError(''); setRouteState('ready'); } })
+      .catch((failure) => {
+        if (!active) return;
+        const code = failure?.code || 'ROUTING_UNAVAILABLE';
+        if (['NO_ROUTE', 'DISTANCE_EXCEEDED'].includes(code)) {
+          setRouteError(code);
+          setRouteState('error');
+          return;
+        }
+        try {
+          setRoutePreview(getEstimatedRoutePreview(viewerCoordinates, coordinates, travelMode));
+          setRouteError('ESTIMATED_FALLBACK');
+          setRouteState('ready');
+        } catch (_) {
+          setRouteError(code);
+          setRouteState('error');
+        }
+      });
     return () => { active = false; controller.abort(); };
   }, [isFocused, appState, companyId, company?.latitude, company?.longitude, viewerCoordinates?.latitude, viewerCoordinates?.longitude, travelMode, routeConsent, routeRetry]);
 
@@ -249,7 +276,9 @@ export default function BusinessLocationScreen({ route, navigation }) {
             }} />
             {routePreview ? (
               <View style={styles.routeAttribution}>
-                <Text style={styles.routeAttributionText}>© OpenStreetMap contributors · Valhalla</Text>
+                <Text style={styles.routeAttributionText}>{routePreview.estimated
+                  ? (isFrench ? '© OpenStreetMap · Estimation directe' : '© OpenStreetMap · Direct estimate')
+                  : '© OpenStreetMap contributors · Valhalla'}</Text>
               </View>
             ) : null}
             {!hasCoordinates ? (
@@ -288,10 +317,19 @@ export default function BusinessLocationScreen({ route, navigation }) {
               </TouchableOpacity>
             )}
             {routePreview ? (
-              <View style={styles.routeSummary}>
-                <Text style={styles.routeDuration}>{formatDuration(routePreview.durationSeconds, isFrench)}</Text>
-                <Text style={styles.routeDistance}>{formatDistance(routePreview.distanceMeters / 1000, isFrench)} · {isFrench ? 'Estimation' : 'Estimated'}</Text>
-              </View>
+              <>
+                <View style={styles.routeSummary}>
+                  <Text style={styles.routeDuration}>{formatDuration(routePreview.durationSeconds, isFrench)}</Text>
+                  <Text style={styles.routeDistance}>{formatDistance(routePreview.distanceMeters / 1000, isFrench)} · {routePreview.estimated
+                    ? (isFrench ? 'Estimation directe' : 'Direct estimate')
+                    : (isFrench ? 'Estimation' : 'Estimated')}</Text>
+                </View>
+                {routePreview.estimated && routeError === 'ESTIMATED_FALLBACK' ? (
+                  <Text style={styles.routeCaption}>{isFrench
+                    ? 'Le service d’itinéraire ne répond pas. Une estimation directe est affichée.'
+                    : 'The routing service did not respond. A direct estimate is shown.'}</Text>
+                ) : null}
+              </>
             ) : routeState === 'loading' ? (
               <View style={styles.routeSummary}><ActivityIndicator size="small" color="#8B2FC9" /><Text style={styles.routeDistance}>{isFrench ? 'Calcul de l’itinéraire...' : 'Calculating route...'}</Text></View>
             ) : routeState === 'error' ? (
@@ -316,7 +354,7 @@ export default function BusinessLocationScreen({ route, navigation }) {
             ) : null}
             {hasCoordinates && routeConsent === 'denied' && getRoutingServiceUrl() && Platform.OS !== 'web' ? (
               <TouchableOpacity style={styles.previewButton} onPress={requestRouteConsent} accessibilityRole="button"><Text style={styles.previewButtonText}>{isFrench ? 'Autoriser le calcul du trajet' : 'Allow route calculation'}</Text></TouchableOpacity>
-            ) : hasCoordinates && routeState === 'error' && !['NO_ROUTE', 'DISTANCE_EXCEEDED'].includes(routeError) ? (
+            ) : hasCoordinates && ((routeState === 'error' && !['NO_ROUTE', 'DISTANCE_EXCEEDED'].includes(routeError)) || (routeState === 'ready' && routePreview?.estimated && routeError === 'ESTIMATED_FALLBACK' && getRoutingServiceUrl() && routeConsent === 'accepted')) ? (
               <TouchableOpacity style={styles.previewButton} onPress={() => setRouteRetry((value) => value + 1)} accessibilityRole="button"><Text style={styles.previewButtonText}>{isFrench ? 'Réessayer' : 'Retry'}</Text></TouchableOpacity>
             ) : null}
             {address || hasCoordinates ? (
@@ -401,6 +439,7 @@ const styles = StyleSheet.create({
   routeDuration: { color: '#19171D', fontSize: 17, fontWeight: '800' },
   routeDistance: { color: '#68636F', fontSize: 12 },
   routeError: { color: '#9A5B00', fontSize: 12, lineHeight: 17, marginBottom: 10 },
+  routeCaption: { color: '#7B7285', fontSize: 11, lineHeight: 16, marginTop: -4, marginBottom: 10 },
   previewButton: { minHeight: 44, borderRadius: 8, borderWidth: 1, borderColor: '#D5B6E9', flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, marginBottom: 8 },
   previewButtonDisabled: { opacity: 0.6 },
   previewButtonText: { color: '#6A1FA0', fontSize: 13, fontWeight: '700', textAlign: 'center', flexShrink: 1 },

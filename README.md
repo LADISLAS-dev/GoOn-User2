@@ -8,9 +8,9 @@ Specialized references: [GOON_AI_ARCHITECTURE.md](GOON_AI_ARCHITECTURE.md), [GOO
 
 ## Route Preview
 
-In development, the optional route preview uses the public Valhalla demonstration service after the user confirms sharing their current location and destination. The demo has no availability guarantee, distance limits, and may not provide transit routes. Google Maps remains available as a fallback.
+In development, the optional route preview uses the public Valhalla demonstration service after the user confirms sharing their current location and destination. The demo has no availability guarantee, distance limits, and may not provide transit routes. When Valhalla is not configured, unavailable, or refuses the request, the app shows an on-device direct estimate (distance and duration by mode) and keeps Google Maps available.
 
-For a release build, set `EXPO_PUBLIC_VALHALLA_URL` to an HTTPS Valhalla service operated or authorized for your deployment. Without it, the in-app route preview is unavailable. Provision OpenStreetMap routing and transit data as needed, review the provider's privacy and usage requirements, and retain visible OpenStreetMap attribution. The public demo is not a production service.
+For a release build, set `EXPO_PUBLIC_VALHALLA_URL` to an HTTPS Valhalla service operated or authorized for your deployment to get road-accurate routes. Without it, the app uses the local direct estimate. Provision OpenStreetMap routing and transit data as needed, review the provider's privacy and usage requirements, and retain visible OpenStreetMap attribution. The public demo is not a production service.
 
 > The notification-test setup material below is historical. Keep it as a reference for push troubleshooting only; use the master architecture for the current GoOn application structure and workflows.
 

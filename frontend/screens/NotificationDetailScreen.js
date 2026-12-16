@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { ArrowRight, Building2, CalendarDays, ChevronLeft, LifeBuoy, Megaphone, MessageCircle, Package, ShoppingBag, Tag } from 'lucide-react-native';
+import { ArrowRight, Bell, Building2, CalendarDays, CheckCircle2, ChevronLeft, Clock3, LifeBuoy, Megaphone, MessageCircle, Package, ShoppingBag, Tag } from 'lucide-react-native';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import FullScreenPhoto from '../components/FullScreenPhoto';
@@ -21,7 +21,7 @@ const CATEGORY = {
   ORDER: { Icon: ShoppingBag, color: '#426A8A', fr: 'Commande', en: 'Order' },
   CONVERSATION: { Icon: MessageCircle, color: '#176B55', fr: 'Message', en: 'Message' },
   SUPPORT: { Icon: LifeBuoy, color: '#176B55', fr: 'Support', en: 'Support' },
-  ANNOUNCEMENT: { Icon: Megaphone, color: '#176B55', fr: 'Annonce GoOn', en: 'GoOn announcement' },
+  ANNOUNCEMENT: { Icon: Megaphone, color: '#8B2FC9', fr: 'Annonce GoOn', en: 'GoOn announcement' },
 };
 
 function NotificationDetailVideo({ uri }) {
@@ -30,196 +30,448 @@ function NotificationDetailVideo({ uri }) {
     instance.muted = false;
     instance.loop = false;
   });
-  return <VideoView player={player} style={[styles.hero, styles.announcementHero]} contentFit="contain" nativeControls />;
+  return <VideoView player={player} style={styles.mediaFrame} contentFit="contain" nativeControls />;
+}
+
+function DetailHeader({ navigation, label, isFrench }) {
+  return (
+    <View style={styles.header}>
+      <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton} accessibilityRole="button" accessibilityLabel={isFrench ? 'Retour' : 'Back'} activeOpacity={0.8}>
+        <ChevronLeft size={21} color="#19171D" />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle} numberOfLines={1}>{label}</Text>
+      <View style={styles.headerSpacer} />
+    </View>
+  );
+}
+
+function formatNotificationDate(value, isFrench) {
+  const date = new Date(value || Date.now());
+  if (Number.isNaN(date.getTime())) return isFrench ? 'À l’instant' : 'Just now';
+  return date.toLocaleString(isFrench ? 'fr-FR' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export default function NotificationDetailScreen({ route, navigation }) {
   const { language } = useLanguage();
   const { handleNotificationNavigation } = useNotifications();
-  const [loadedNotification, setLoadedNotification] = useState(route?.params?.notification || null);
-  const [loading, setLoading] = useState(!route?.params?.notification && Boolean(route?.params?.notificationId));
+  const routeNotification = route?.params?.notification || null;
+  const hasPreviewContent = Boolean(String(routeNotification?.title || routeNotification?.message || routeNotification?.subject || '').trim());
+  const directNotification = routeNotification?._id ? routeNotification : null;
+  const previewNotification = routeNotification && !directNotification && hasPreviewContent ? routeNotification : null;
+  const notificationIdParam = String(route?.params?.notificationId || routeNotification?._id || routeNotification?.notificationId || '').trim();
+  const [loadedNotification, setLoadedNotification] = useState(directNotification || previewNotification || null);
+  const [loading, setLoading] = useState(!directNotification && !previewNotification && Boolean(notificationIdParam));
   const [loadError, setLoadError] = useState(false);
   const [photoViewerVisible, setPhotoViewerVisible] = useState(false);
-  const isLocalPreview = Boolean(route?.params?.notification?.localPreview);
-  const notificationIdParam = String(route?.params?.notificationId || '');
+
   useEffect(() => {
-    if (route?.params?.notification) {
-      setLoadedNotification(route.params.notification);
+    if (routeNotification?._id) {
+      setLoadedNotification(routeNotification);
+      setLoadError(false);
       setLoading(false);
       return undefined;
     }
-    if (!notificationIdParam) return undefined;
+    const id = String(route?.params?.notificationId || routeNotification?.notificationId || '').trim();
+    if (!id) {
+      setLoading(false);
+      return undefined;
+    }
     let active = true;
-    setLoading(true);
-    getNotificationById(notificationIdParam)
-      .then((result) => { if (active) setLoadedNotification(result); })
-      .catch(() => { if (active) setLoadError(true); })
-      .finally(() => { if (active) setLoading(false); });
+    setLoadError(false);
+    if (!hasPreviewContent) setLoading(true);
+    getNotificationById(id)
+      .then((result) => {
+        if (active && result) setLoadedNotification(result);
+      })
+      .catch(() => {
+        if (active) setLoadError(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => { active = false; };
-  }, [notificationIdParam, route?.params?.notification]);
+  }, [hasPreviewContent, route?.params?.notificationId, routeNotification]);
+
   const notification = loadedNotification || {};
-  const notificationId = String(notification._id || notification.notificationId || '');
+  const notificationId = String(notification._id || notification.notificationId || notificationIdParam || '').trim();
+  const isLocalPreview = Boolean(notification.localPreview);
   const isFrench = String(language || '').startsWith('fr');
   const rawTargetType = String(notification.targetType || '').toUpperCase();
   const type = String(notification.type || '').toLowerCase();
   const isAdminAnnouncement = isAdminGoOnAnnouncement(notification);
   const supportTicketId = String(notification.targetId || notification.metadata?.supportTicketId || notification.supportTicketId || '').trim();
   const targetType = rawTargetType === 'SUPPORT' || type === 'support_reply' || supportTicketId ? 'SUPPORT' : rawTargetType;
-  const category = isAdminAnnouncement ? CATEGORY.ANNOUNCEMENT : CATEGORY[targetType] || CATEGORY[type === 'message' ? 'CONVERSATION' : type === 'appointment' ? 'APPOINTMENT' : type === 'order' ? 'ORDER' : type.includes('product') ? 'PRODUCT' : type.includes('promotion') ? 'PROMOTION' : 'BUSINESS'];
+  const category = isAdminAnnouncement
+    ? CATEGORY.ANNOUNCEMENT
+    : CATEGORY[targetType]
+      || CATEGORY[type === 'message' ? 'CONVERSATION' : type === 'appointment' ? 'APPOINTMENT' : type === 'order' ? 'ORDER' : type.includes('product') ? 'PRODUCT' : type.includes('promotion') ? 'PROMOTION' : 'BUSINESS'];
   const CategoryIcon = category.Icon;
   const { mediaType, mediaUrl } = getAdminNotificationMedia(notification);
   const mediaUri = resolveAvatarUri(mediaUrl, API_URL);
   const imageUri = mediaType === 'video' ? '' : resolveAvatarUri(notification.imageUrl || mediaUrl, API_URL);
+  const senderName = notification.senderName || notification.senderId?.name || 'GoOn';
   const copy = getLocalizedNotificationCopy(notification, language, {
-    senderName: notification.senderName || notification.senderId?.name,
+    senderName,
     fallbackTitle: notification.title,
     fallbackMessage: notification.message,
   });
+  const title = String(copy.title || notification.title || '').trim();
+  const message = String(copy.message || notification.message || '').trim();
   // The action button follows the language of the notification text, not only the app language.
   const contentFrench = detectNotificationLanguage(notification, copy.title, copy.message, language) === 'fr';
+  const dateLabel = formatNotificationDate(notification.createdAt, contentFrench);
+  const reasonCode = notification.reasonCode || notification.metadata?.reasonCode || '';
+  const reasonText = reasonCode === 'nearby'
+    ? (contentFrench ? 'Cette entreprise se trouve près de votre position.' : 'This business is near your location.')
+    : reasonCode === 'category_interest'
+      ? (contentFrench ? 'Elle correspond à une catégorie que vous consultez.' : 'It matches a category you explore.')
+      : (contentFrench ? 'Elle correspond à votre activité récente sur GoOn.' : 'It matches your recent activity on GoOn.');
   const actionLabel = isAdminAnnouncement
     ? (contentFrench ? 'Fermer' : 'Close')
     : type === 'job_application'
-    ? (contentFrench ? 'Voir les candidatures' : 'View applications')
-    : targetType === 'PRODUCT'
-    ? (contentFrench ? 'Voir le produit' : 'View product')
-    : targetType === 'BUSINESS_EVENT'
-      ? (contentFrench ? 'Voir l’événement' : 'View event')
-    : targetType === 'PROMOTION'
-      ? (contentFrench ? 'Voir l’offre' : 'View offer')
-      : targetType === 'APPOINTMENT'
-        ? (contentFrench ? 'Voir la réservation' : 'View booking')
-        : targetType === 'ORDER'
-          ? (contentFrench ? 'Ouvrir la commande' : 'Open order')
-          : targetType === 'CONVERSATION'
-            ? (contentFrench ? 'Ouvrir la conversation' : 'Open conversation')
-            : targetType === 'SUPPORT'
-              ? (contentFrench ? 'Voir ma demande' : 'View support request')
-              : targetType === 'DISCOVERY'
-              ? (contentFrench ? 'Découvrir les entreprises' : 'Discover businesses')
-              : (contentFrench ? 'Découvrir l’entreprise' : 'View business');
+      ? (contentFrench ? 'Voir les candidatures' : 'View applications')
+      : targetType === 'PRODUCT'
+        ? (contentFrench ? 'Voir le produit' : 'View product')
+        : targetType === 'BUSINESS_EVENT'
+          ? (contentFrench ? 'Voir l’événement' : 'View event')
+          : targetType === 'PROMOTION'
+            ? (contentFrench ? 'Voir l’offre' : 'View offer')
+            : targetType === 'APPOINTMENT'
+              ? (contentFrench ? 'Voir la réservation' : 'View booking')
+              : targetType === 'ORDER'
+                ? (contentFrench ? 'Ouvrir la commande' : 'Open order')
+                : targetType === 'CONVERSATION'
+                  ? (contentFrench ? 'Ouvrir la conversation' : 'Open conversation')
+                  : targetType === 'SUPPORT'
+                    ? (contentFrench ? 'Voir ma demande' : 'View support request')
+                    : targetType === 'DISCOVERY'
+                      ? (contentFrench ? 'Découvrir les entreprises' : 'Discover businesses')
+                      : (contentFrench ? 'Découvrir l’entreprise' : 'View business');
+  const hasContent = Boolean(title || message || imageUri || mediaUri);
 
-    useEffect(() => {
-        if (!notificationId || isLocalPreview) return undefined;
-      const openedAt = Date.now();
-      recordNotificationInteraction(notificationId, 'detail_viewed', { source: 'center' }).catch(() => {});
-      return () => {
-        recordNotificationInteraction(notificationId, 'detail_closed', {
-          source: 'center',
-          durationMs: Date.now() - openedAt,
-        }).catch(() => {});
-      };
-    }, [isLocalPreview, notificationId]);
+  useEffect(() => {
+    if (!notificationId || isLocalPreview) return undefined;
+    const openedAt = Date.now();
+    recordNotificationInteraction(notificationId, 'detail_viewed', { source: 'center' }).catch(() => {});
+    return () => {
+      recordNotificationInteraction(notificationId, 'detail_closed', {
+        source: 'center',
+        durationMs: Date.now() - openedAt,
+      }).catch(() => {});
+    };
+  }, [isLocalPreview, notificationId]);
 
-    if (loading) {
-      return <SafeAreaView style={styles.centered}><ActivityIndicator color="#176B55" /></SafeAreaView>;
-    }
-    if (loadError || (!notification._id && !isLocalPreview)) {
-      return (
-        <SafeAreaView style={styles.root}>
-          <View style={styles.header}>
-            <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton} accessibilityRole="button" accessibilityLabel={isFrench ? 'Retour' : 'Back'}><ChevronLeft size={20} color="#26332D" /></TouchableOpacity>
-            <Text style={styles.headerTitle}>{isFrench ? 'Notification' : 'Notification'}</Text>
-            <View style={styles.headerSpacer} />
+  if (loading && !hasContent) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+        <DetailHeader navigation={navigation} label={isFrench ? 'Notification' : 'Notification'} isFrench={isFrench} />
+        <View style={styles.centered}>
+          <View style={styles.loadingCard}>
+            <ActivityIndicator color="#8B2FC9" size="small" />
+            <Text style={styles.loadingText}>{isFrench ? 'Chargement de la notification…' : 'Loading notification…'}</Text>
           </View>
-          <View style={styles.centered}><Text style={styles.loadError}>{isFrench ? 'Cette notification n’est plus disponible.' : 'This notification is no longer available.'}</Text></View>
-        </SafeAreaView>
-      );
-    }
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!hasContent) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+        <DetailHeader navigation={navigation} label={isFrench ? 'Notification' : 'Notification'} isFrench={isFrench} />
+        <View style={styles.centered}>
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIcon}><Bell size={26} color="#8B2FC9" /></View>
+            <Text style={styles.emptyTitle}>{isFrench ? 'Notification introuvable' : 'Notification unavailable'}</Text>
+            <Text style={styles.loadError}>{isFrench ? 'Cette notification n’est plus disponible.' : 'This notification is no longer available.'}</Text>
+            <TouchableOpacity onPress={() => navigation.goBack()} style={styles.emptyButton} accessibilityRole="button" activeOpacity={0.88}>
+              <Text style={styles.emptyButtonText}>{isFrench ? 'Retour' : 'Back'}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const headerLabel = isAdminAnnouncement
+    ? (contentFrench ? 'Annonce GoOn' : 'GoOn announcement')
+    : (contentFrench ? 'Notification' : 'Notification');
 
   return (
     <>
-    <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton} accessibilityRole="button" accessibilityLabel={isFrench ? 'Retour' : 'Back'}>
-          <ChevronLeft size={20} color="#26332D" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{isFrench ? 'Notification' : 'Notification'}</Text>
-        <View style={styles.headerSpacer} />
-      </View>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {isAdminAnnouncement && mediaType === 'video' && mediaUri ? (
-          <NotificationDetailVideo uri={mediaUri} />
-        ) : imageUri ? (
-          isAdminAnnouncement ? (
-            <TouchableOpacity style={[styles.hero, styles.announcementHero]} onPress={() => setPhotoViewerVisible(true)} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel={isFrench ? 'Afficher l’image en plein écran' : 'View image full screen'}>
-              <Image source={{ uri: imageUri }} style={styles.announcementImage} resizeMode="contain" />
-            </TouchableOpacity>
-          ) : <Image source={{ uri: imageUri }} style={styles.hero} resizeMode="cover" />
-        ) : (
-          <View style={[styles.hero, styles.heroFallback]}>
-            <CategoryIcon size={34} color={category.color} />
-          </View>
-        )}
-        <View style={styles.categoryRow}>
-          <View style={[styles.categoryIcon, { backgroundColor: `${category.color}14` }]}>
-            <CategoryIcon size={14} color={category.color} />
-          </View>
-          <Text style={[styles.categoryText, { color: category.color }]}>{contentFrench ? category.fr : category.en}</Text>
-          {!notification.read ? <View style={styles.unreadDot} /> : null}
+      <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+        <DetailHeader navigation={navigation} label={headerLabel} isFrench={isFrench} />
+        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          {isAdminAnnouncement ? (
+            <>
+              {mediaType === 'video' && mediaUri ? (
+                <View style={[styles.mediaCard, styles.announcementMediaCard]}>
+                  <NotificationDetailVideo uri={mediaUri} />
+                </View>
+              ) : imageUri ? (
+                <TouchableOpacity
+                  style={[styles.mediaCard, styles.announcementMediaCard]}
+                  onPress={() => setPhotoViewerVisible(true)}
+                  activeOpacity={0.92}
+                  accessibilityRole="button"
+                  accessibilityLabel={contentFrench ? 'Afficher l’image en plein écran' : 'View image full screen'}
+                >
+                  <Image source={{ uri: imageUri }} style={styles.announcementImage} resizeMode="contain" />
+                  <View style={styles.mediaHint}><Text style={styles.mediaHintText}>{contentFrench ? 'Agrandir' : 'Expand'}</Text></View>
+                </TouchableOpacity>
+              ) : (
+                <View style={styles.announcementBanner}>
+                  <View style={styles.bannerOrbOne} />
+                  <View style={styles.bannerOrbTwo} />
+                  <View style={styles.bannerIconWrap}><Megaphone size={30} color="#FFFFFF" /></View>
+                  <Text style={styles.bannerKicker}>{contentFrench ? 'ANNONCE OFFICIELLE' : 'OFFICIAL ANNOUNCEMENT'}</Text>
+                </View>
+              )}
+
+              <View style={styles.announcementMetaRow}>
+                <View style={styles.announcementChip}>
+                  <Megaphone size={12} color="#6E22B5" />
+                  <Text style={styles.announcementChipText}>{contentFrench ? 'ANNONCE GOON' : 'GOON ANNOUNCEMENT'}</Text>
+                </View>
+                <View style={styles.dateChip}>
+                  <Clock3 size={12} color="#7B7285" />
+                  <Text style={styles.dateChipText} numberOfLines={1}>{dateLabel}</Text>
+                </View>
+              </View>
+
+              <Text style={styles.announcementTitle}>{title}</Text>
+
+              <View style={styles.senderCard}>
+                <View style={styles.senderAvatar}><Text style={styles.senderAvatarText}>G</Text></View>
+                <View style={styles.senderCopy}>
+                  <View style={styles.senderNameRow}>
+                    <Text style={styles.senderName} numberOfLines={1}>{senderName}</Text>
+                    <CheckCircle2 size={15} color="#8B2FC9" />
+                  </View>
+                  <Text style={styles.senderMeta}>{contentFrench ? 'Message officiel de l’équipe GoOn' : 'Official message from the GoOn team'}</Text>
+                </View>
+              </View>
+
+              <View style={styles.messageCard}>
+                <Text style={styles.messageText}>{message}</Text>
+              </View>
+
+              {reasonCode ? (
+                <View style={styles.reason}>
+                  <Text style={styles.reasonTitle}>{contentFrench ? 'Pourquoi cette notification ?' : 'Why this notification?'}</Text>
+                  <Text style={styles.reasonText}>{reasonText}</Text>
+                </View>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {imageUri ? (
+                <Image source={{ uri: imageUri }} style={styles.mediaCard} resizeMode="cover" />
+              ) : (
+                <View style={[styles.mediaCard, styles.heroFallback, { backgroundColor: `${category.color}12` }]}>
+                  <View style={[styles.heroFallbackIcon, { backgroundColor: `${category.color}18` }]}>
+                    <CategoryIcon size={34} color={category.color} />
+                  </View>
+                </View>
+              )}
+
+              <View style={styles.categoryRow}>
+                <View style={[styles.categoryChip, { backgroundColor: `${category.color}14` }]}>
+                  <CategoryIcon size={13} color={category.color} />
+                  <Text style={[styles.categoryText, { color: category.color }]}>{contentFrench ? category.fr : category.en}</Text>
+                </View>
+                <View style={styles.dateChip}>
+                  <Clock3 size={12} color="#7B7285" />
+                  <Text style={styles.dateChipText} numberOfLines={1}>{dateLabel}</Text>
+                </View>
+                {!notification.read ? <View style={styles.unreadDot} /> : null}
+              </View>
+
+              <Text style={styles.title}>{title}</Text>
+              <Text style={styles.sender}>{senderName}</Text>
+
+              <View style={styles.messageCard}>
+                <Text style={styles.messageText}>{message}</Text>
+              </View>
+
+              {reasonCode ? (
+                <View style={styles.reason}>
+                  <Text style={styles.reasonTitle}>{contentFrench ? 'Pourquoi cette notification ?' : 'Why this notification?'}</Text>
+                  <Text style={styles.reasonText}>{reasonText}</Text>
+                </View>
+              ) : null}
+            </>
+          )}
+        </ScrollView>
+        <View style={styles.footer}>
+          <TouchableOpacity
+            onPress={() => isLocalPreview || isAdminAnnouncement
+              ? navigation.goBack()
+              : handleNotificationNavigation(notification, { source: 'detail' })}
+            style={[styles.primaryButton, isAdminAnnouncement ? styles.announcementButton : { backgroundColor: category.color }]}
+            accessibilityRole="button"
+            activeOpacity={0.88}
+          >
+            <Text style={styles.primaryButtonText}>{isLocalPreview || isAdminAnnouncement ? (contentFrench ? 'Fermer' : 'Close') : actionLabel}</Text>
+            {!isLocalPreview && !isAdminAnnouncement ? <ArrowRight size={17} color="#FFFFFF" /> : null}
+          </TouchableOpacity>
         </View>
-        <Text style={styles.title}>{copy.title}</Text>
-        {!!notification.senderName && <Text style={styles.sender}>{notification.senderName}</Text>}
-        <Text style={styles.message}>{copy.message}</Text>
-        {(notification.reasonCode || notification.metadata?.reasonCode) ? (
-          <View style={styles.reason}>
-            <Text style={styles.reasonTitle}>{isFrench ? 'Pourquoi cette notification ?' : 'Why this notification?'}</Text>
-            <Text style={styles.reasonText}>
-              {(notification.reasonCode || notification.metadata?.reasonCode) === 'nearby'
-                ? (isFrench ? 'Cette entreprise se trouve près de votre position.' : 'This business is near your location.')
-                : (notification.reasonCode || notification.metadata?.reasonCode) === 'category_interest'
-                  ? (isFrench ? 'Elle correspond à une catégorie que vous consultez.' : 'It matches a category you explore.')
-                  : (isFrench ? 'Elle correspond à votre activité récente sur GoOn.' : 'It matches your recent activity on GoOn.')}
-            </Text>
-          </View>
-        ) : null}
-        <Text style={styles.time}>
-          {new Date(notification.createdAt || Date.now()).toLocaleString(isFrench ? 'fr-FR' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' })}
-        </Text>
-      </ScrollView>
-      <View style={styles.footer}>
-        <TouchableOpacity
-          onPress={() => isLocalPreview || isAdminAnnouncement
-            ? navigation.goBack()
-            : handleNotificationNavigation(notification, { source: 'detail' })}
-          style={[styles.primaryButton, { backgroundColor: category.color }]}
-          accessibilityRole="button"
-        >
-          <Text style={styles.primaryButtonText}>{isLocalPreview || isAdminAnnouncement ? (contentFrench ? 'Fermer' : 'Close') : actionLabel}</Text>
-          {!isLocalPreview && !isAdminAnnouncement ? <ArrowRight size={17} color="#FFFFFF" /> : null}
-        </TouchableOpacity>
-      </View>
-    </SafeAreaView>
-    <FullScreenPhoto visible={photoViewerVisible} uri={imageUri} isFrench={isFrench} onClose={() => setPhotoViewerVisible(false)} />
+      </SafeAreaView>
+      <FullScreenPhoto visible={photoViewerVisible} uri={imageUri} isFrench={isFrench} onClose={() => setPhotoViewerVisible(false)} />
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#F3F6F5' },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: '#F3F6F5' },
-  loadError: { color: '#56635D', fontSize: 13, textAlign: 'center' },
-  header: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
-  backButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: '#FFFFFF' },
-  headerTitle: { color: '#26332D', fontSize: 14, fontWeight: '800' },
-  headerSpacer: { width: 38 },
-  content: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 24 },
-  hero: { width: '100%', aspectRatio: 1.6, borderRadius: 14, backgroundColor: '#E8EFEB' },
-  announcementHero: { backgroundColor: '#FFFFFF' },
+  root: { flex: 1, backgroundColor: '#F7F3FB' },
+  header: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 4 },
+  backButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EFE8F7',
+    shadowColor: '#2A173A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.07,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  headerTitle: { flex: 1, minWidth: 0, marginHorizontal: 12, color: '#19171D', fontSize: 15, fontWeight: '800', textAlign: 'center' },
+  headerSpacer: { width: 40 },
+  content: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 26 },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  loadingCard: { alignItems: 'center', gap: 12, padding: 24 },
+  loadingText: { color: '#7B7285', fontSize: 12, fontWeight: '600' },
+
+  emptyCard: {
+    width: '100%',
+    maxWidth: 340,
+    alignItems: 'center',
+    padding: 26,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EFE8F7',
+    shadowColor: '#2A173A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.06,
+    shadowRadius: 20,
+    elevation: 3,
+  },
+  emptyIcon: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center', marginBottom: 14, borderRadius: 29, backgroundColor: '#F5ECFE' },
+  emptyTitle: { color: '#19171D', fontSize: 17, fontWeight: '800', textAlign: 'center' },
+  loadError: { marginTop: 6, color: '#7B7285', fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  emptyButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 18, paddingHorizontal: 22, borderRadius: 14, backgroundColor: '#8B2FC9' },
+  emptyButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+
+  mediaCard: { width: '100%', aspectRatio: 1.55, borderRadius: 22, backgroundColor: '#FFFFFF', overflow: 'hidden' },
+  announcementMediaCard: {
+    borderWidth: 1,
+    borderColor: '#EFE8F7',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#2A173A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 22,
+    elevation: 3,
+  },
+  mediaFrame: { width: '100%', height: '100%' },
   announcementImage: { width: '100%', height: '100%' },
+  mediaHint: { position: 'absolute', right: 12, bottom: 12, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: 'rgba(25, 23, 29, 0.58)' },
+  mediaHintText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
   heroFallback: { alignItems: 'center', justifyContent: 'center' },
-  categoryRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 18 },
-  categoryIcon: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
-  categoryText: { fontSize: 11, fontWeight: '800' },
-  unreadDot: { width: 7, height: 7, borderRadius: 4, marginLeft: 'auto', backgroundColor: '#176B55' },
-  title: { color: '#202823', fontSize: 22, lineHeight: 28, fontWeight: '800', marginTop: 12 },
-  sender: { color: '#176B55', fontSize: 12, fontWeight: '700', marginTop: 6 },
-  message: { color: '#4F5D56', fontSize: 14, lineHeight: 21, marginTop: 14 },
-  reason: { padding: 12, marginTop: 20, borderRadius: 10, backgroundColor: '#E9F1ED' },
-  reasonTitle: { color: '#26332D', fontSize: 11, fontWeight: '800' },
-  reasonText: { color: '#56635D', fontSize: 11, lineHeight: 16, marginTop: 4 },
-  time: { color: '#7B8781', fontSize: 10, marginTop: 18 },
-  footer: { paddingHorizontal: 18, paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#E1E8E4', backgroundColor: '#FFFFFF' },
-  primaryButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, borderRadius: 10, paddingHorizontal: 16 },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  heroFallbackIcon: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
+
+  announcementBanner: {
+    height: 150,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    borderRadius: 22,
+    backgroundColor: '#6E22B5',
+    overflow: 'hidden',
+    shadowColor: '#4D147F',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.22,
+    shadowRadius: 24,
+    elevation: 4,
+  },
+  bannerOrbOne: { position: 'absolute', top: -55, right: -35, width: 170, height: 170, borderRadius: 85, backgroundColor: 'rgba(255, 255, 255, 0.12)' },
+  bannerOrbTwo: { position: 'absolute', left: -40, bottom: -70, width: 160, height: 160, borderRadius: 80, backgroundColor: 'rgba(255, 255, 255, 0.08)' },
+  bannerIconWrap: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: 'rgba(255, 255, 255, 0.16)', borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.22)' },
+  bannerKicker: { color: 'rgba(255, 255, 255, 0.86)', fontSize: 10, fontWeight: '800', letterSpacing: 1.1 },
+
+  announcementMetaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 16 },
+  announcementChip: { minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 999, backgroundColor: '#F1E7FD' },
+  announcementChipText: { color: '#6E22B5', fontSize: 9.5, fontWeight: '800', letterSpacing: 0.4 },
+  dateChip: { minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%', paddingHorizontal: 10, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#EFE8F7' },
+  dateChipText: { flexShrink: 1, color: '#7B7285', fontSize: 10, fontWeight: '600' },
+
+  announcementTitle: { marginTop: 14, color: '#19171D', fontSize: 24, lineHeight: 31, fontWeight: '900', letterSpacing: -0.5 },
+  senderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    marginTop: 14,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EFE8F7',
+  },
+  senderAvatar: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: '#8B2FC9' },
+  senderAvatarText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
+  senderCopy: { flex: 1, minWidth: 0 },
+  senderNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  senderName: { flexShrink: 1, color: '#19171D', fontSize: 13, fontWeight: '800' },
+  senderMeta: { marginTop: 2, color: '#7B7285', fontSize: 11, lineHeight: 15 },
+
+  categoryRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 16 },
+  categoryChip: { minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 999 },
+  categoryText: { fontSize: 10.5, fontWeight: '800' },
+  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#8B2FC9' },
+
+  title: { marginTop: 14, color: '#19171D', fontSize: 23, lineHeight: 30, fontWeight: '900', letterSpacing: -0.4 },
+  sender: { marginTop: 7, color: '#6E22B5', fontSize: 12, fontWeight: '700' },
+
+  messageCard: {
+    marginTop: 16,
+    padding: 18,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EFE8F7',
+    shadowColor: '#2A173A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.05,
+    shadowRadius: 18,
+    elevation: 2,
+  },
+  messageText: { color: '#3D3844', fontSize: 15, lineHeight: 24 },
+
+  reason: { marginTop: 14, padding: 14, borderRadius: 16, backgroundColor: '#F5ECFE', borderWidth: 1, borderColor: '#EADCFC' },
+  reasonTitle: { color: '#4D2A6B', fontSize: 12, fontWeight: '800' },
+  reasonText: { marginTop: 4, color: '#635A6D', fontSize: 12, lineHeight: 18 },
+
+  footer: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, borderTopWidth: 1, borderTopColor: '#EFE8F7', backgroundColor: '#FFFFFF' },
+  primaryButton: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 16,
+    paddingHorizontal: 18,
+    shadowColor: '#2A173A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.16,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  announcementButton: { backgroundColor: '#6E22B5' },
+  primaryButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
 });
