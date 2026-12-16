@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Image, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Archive, ArrowRight, Building2, CalendarDays, Check, LifeBuoy, Megaphone, MessageCircle, Package, Share2, ShoppingBag, Tag } from 'lucide-react-native';
+import { Archive, ArrowRight, Building2, CalendarDays, Check, LifeBuoy, Megaphone, MessageCircle, Package, Share2, ShoppingBag, Tag, Video } from 'lucide-react-native';
 import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
+import { shouldUseNativeVideo } from '../utils/nativeVideoSupport';
 import { Swipeable } from 'react-native-gesture-handler';
 import { useNotifications } from '../context/NotificationContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -48,7 +49,8 @@ const CATEGORY = {
 };
 
 function NotificationVideo({ uri, style, contentFit = 'cover' }) {
-  const source = useMemo(() => (uri ? { uri } : null), [uri]);
+  const nativeVideoEnabled = shouldUseNativeVideo();
+  const source = useMemo(() => (nativeVideoEnabled && uri ? { uri } : null), [nativeVideoEnabled, uri]);
   const audioAllowed = Device.isDevice !== false;
   const player = useVideoPlayer(source, (instance) => {
     instance.muted = true;
@@ -62,7 +64,14 @@ function NotificationVideo({ uri, style, contentFit = 'cover' }) {
     });
     return () => subscription.remove();
   }, [audioAllowed, player]);
-  return <VideoView player={player} style={style} contentFit={contentFit} nativeControls />;
+  if (!nativeVideoEnabled) {
+    return (
+      <View style={[style, styles.videoFallback]}>
+        <Video size={18} color="#FFFFFF" strokeWidth={2} />
+      </View>
+    );
+  }
+  return <VideoView player={player} style={style} contentFit={contentFit} nativeControls allowsVideoFrameAnalysis={false} />;
 }
 
 export default function NotificationCard({ notification, compact = false, onNavigate }) {
@@ -382,6 +391,12 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 21,
     marginRight: 12,
+  },
+  videoFallback: {
+    backgroundColor: '#19151D',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   imageFallback: {
     justifyContent: 'center',

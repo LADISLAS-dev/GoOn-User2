@@ -77,6 +77,7 @@ const STATUS_CONFIG = {
   rejected:  { labelKey: 'statusRejected',  color: C.danger,  bg: C.dangerLight,  Icon: CircleX },
   completed: { labelKey: 'statusCompleted', color: C.purple,  bg: C.purpleLight,  Icon: Sparkles },
   cancelled: { labelKey: 'statusCancelled', color: C.gray,    bg: C.grayLight,    Icon: X },
+  no_show:   { labelKey: 'statusNoShow',    color: C.danger,  bg: C.dangerLight,  Icon: AlertCircle },
 };
 
 const TYPE_CONFIG = {
@@ -382,6 +383,8 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     return fallbackByLanguage?.[normalizedLang] || fallbackByLanguage?.en || key;
   };
 
+  const localized = (fr, en) => (String(activeLanguage || language || 'en').toLowerCase() === 'fr' ? fr : en);
+
   const pickLocalized = (fallbackByLanguage) => {
     const normalizedLang = String(language || 'en').toLowerCase();
     return fallbackByLanguage?.[normalizedLang] || fallbackByLanguage?.en || '';
@@ -500,7 +503,9 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
       accepted:  { title: t('acceptQuestion', 'Accepter ce rendez-vous ?'), btn: t('validateBtn', 'Accepter'),  style: 'default'     },
       rejected:  { title: t('rejectQuestion', 'Refuser ce rendez-vous ?'),  btn: t('rejectBtn', 'Refuser'),     style: 'destructive'  },
       completed: { title: t('finalizeQuestion', 'Marquer comme finalisé ?'),btn: t('finalizeBtn', 'Finaliser'), style: 'default'      },
+      no_show:   { title: localized('Marquer le client comme absent ?', 'Mark the client as a no-show?'), btn: localized('Absence', 'No-show'), style: 'destructive' },
     }[status];
+    if (!config) return;
 
     Alert.alert(config.title, t('updateStatusBody', 'Cette action mettra à jour le statut du rendez-vous.'), [
       { text: t('cancel', 'Annuler'), style: 'cancel' },
@@ -576,7 +581,12 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     );
   }
 
-  const statusCfg   = { ...STATUS_CONFIG[data.status] || STATUS_CONFIG.pending, label: t((STATUS_CONFIG[data.status] || STATUS_CONFIG.pending).labelKey) };
+  const statusCfg   = {
+    ...(STATUS_CONFIG[data.status] || STATUS_CONFIG.pending),
+    label: data.status === 'no_show'
+      ? localized('Absence', 'No-show')
+      : t((STATUS_CONFIG[data.status] || STATUS_CONFIG.pending).labelKey),
+  };
   const typeCfgRaw  = TYPE_CONFIG[data.type] || { labelKey: null, Icon: CalendarDays };
   const typeCfg     = { ...typeCfgRaw, label: typeCfgRaw.labelKey ? t(typeCfgRaw.labelKey) : (data.type || '—') };
   const StatusIcon  = statusCfg.Icon || Clock3;
@@ -596,12 +606,14 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
 
   // Bouton annuler visible si pending ou accepted (pas encore terminé)
   const canCancel = isPending || isAccepted;
+  const heroPriceMinor = data.serviceTotalMinor > 0 ? data.serviceTotalMinor : data.totalMinor;
 
   const senderIdValue = String(data.senderId?._id || data.senderId || '');
   const receiverIdValue = String(data.receiverId?._id || data.receiverId || '');
   const companyIdValue = String(data.companyId?._id || data.companyId || route?.params?.companyId || '');
   const currentUserId = String(user?._id || '');
   const isCurrentUserSender = currentUserId === senderIdValue;
+  const isBusinessViewer = Boolean(currentUserId && senderIdValue && currentUserId !== senderIdValue);
   const otherParticipantId = isCurrentUserSender ? receiverIdValue : senderIdValue;
   const otherParticipantName = isCurrentUserSender
     ? (data.receiverId?.name || tr('otherParticipant', { fr: 'Autre participant', en: 'Other participant', es: 'Otro participante', pt: 'Outro participante', zh: '对方', hi: 'दूसरा प्रतिभागी', ar: 'المشارك الآخر', bn: 'অন্য অংশগ্রহণকারী', ru: 'Другой участник', ja: '相手', de: 'Anderer Teilnehmer', id: 'Peserta lain', ur: 'دوسرا شریک' }))
@@ -808,8 +820,8 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                 <StatusIcon size={14} color={statusCfg.color} strokeWidth={2.4} />
                 <Text style={[styles.statusText, { color: statusCfg.color }]}>{statusCfg.label}</Text>
               </View>
-              {data.totalMinor > 0 ? (
-                <Text style={styles.heroPrice}>{(data.totalMinor / 100).toFixed(2)} {data.currency || 'USD'}</Text>
+              {heroPriceMinor > 0 ? (
+                <Text style={styles.heroPrice}>{(heroPriceMinor / 100).toFixed(2)} {data.currency || 'USD'}</Text>
               ) : null}
             </View>
             <Text style={styles.heroTitle}>{data.title || tr('appointmentsTitle', { fr: 'Rendez-vous', en: 'Appointments', ja: '予約' })}</Text>
@@ -835,6 +847,28 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
               </View>
             ) : null}
           </View>
+
+          {data.serviceTotalMinor > 0 && data.depositMinor > 0 ? (
+            <>
+              <SectionLabel text={localized('Paiement', 'Payment')} />
+              <Card>
+                <View style={styles.depositRow}>
+                  <Text style={styles.depositLabel}>{localized('Total du service', 'Service total')}</Text>
+                  <Text style={styles.depositValue}>{(data.serviceTotalMinor / 100).toFixed(2)} {data.currency || 'USD'}</Text>
+                </View>
+                <RowSeparator />
+                <View style={styles.depositRow}>
+                  <Text style={styles.depositLabel}>{data.totalMinor > 0 ? localized('Acompte en ligne', 'Online deposit') : localized('Acompte demandé', 'Deposit required')}</Text>
+                  <Text style={styles.depositValue}>{((data.depositMinor || data.totalMinor) / 100).toFixed(2)} {data.currency || 'USD'}</Text>
+                </View>
+                <RowSeparator />
+                <View style={styles.depositRow}>
+                  <Text style={styles.depositLabel}>{localized('Reste à payer sur place', 'Remaining on site')}</Text>
+                  <Text style={[styles.depositValue, { color: C.success }]}>{Math.max(0, data.serviceTotalMinor - (data.depositMinor || data.totalMinor)) > 0 ? `${(Math.max(0, data.serviceTotalMinor - (data.depositMinor || data.totalMinor)) / 100).toFixed(2)} ${data.currency || 'USD'}` : localized('Payé en totalité', 'Paid in full')}</Text>
+                </View>
+              </Card>
+            </>
+          ) : null}
 
           {data.serviceSelection?.name ? (
             <>
@@ -1213,7 +1247,7 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                   </View>
                 </TouchableOpacity>
               )}
-              <TouchableOpacity
+                            <TouchableOpacity
                 style={[styles.actionBtnFull, styles.actionComplete, updating && styles.actionDisabled]}
                 onPress={() => updateStatus('completed')}
                 disabled={updating}
@@ -1226,9 +1260,25 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
                       <Sparkles size={18} color={C.purple} strokeWidth={2.2} />
                       <Text style={[styles.actionBtnText, { color: C.purple }]}>{tr('markAsCompleted', { fr: 'Marquer comme finalise', en: 'Mark as completed', ja: '完了としてマーク' })}</Text>
                     </View>
-                  )
-                }
+                  )}
               </TouchableOpacity>
+              {isBusinessViewer ? (
+                <TouchableOpacity
+                  style={[styles.actionBtnFull, styles.actionNoShow, updating && styles.actionDisabled]}
+                  onPress={() => updateStatus('no_show')}
+                  disabled={updating}
+                  activeOpacity={0.75}
+                >
+                  {updating
+                    ? <ActivityIndicator color={C.danger} size="small" />
+                    : (
+                      <View style={styles.actionBtnInner}>
+                        <AlertCircle size={18} color={C.danger} strokeWidth={2.2} />
+                        <Text style={[styles.actionBtnText, { color: C.danger }]}>{localized('Client absent', 'Client no-show')}</Text>
+                      </View>
+                    )}
+                </TouchableOpacity>
+              ) : null}
             </>
           )}
 
@@ -1558,7 +1608,11 @@ const styles = StyleSheet.create({
   actionRefuse:  { backgroundColor: C.card, borderWidth: 1.5, borderColor: C.danger },
   actionVideo:   { backgroundColor: C.primary },
   actionComplete:{ backgroundColor: C.purpleLight, borderWidth: 1.5, borderColor: C.purple },
+  actionNoShow: { marginTop: 10, backgroundColor: C.dangerLight, borderWidth: 1.5, borderColor: C.danger },
   actionDisabled:{ opacity: 0.5 },
+  depositRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  depositLabel: { fontSize: 14, color: C.textSecondary, flex: 1 },
+  depositValue: { fontSize: 14, fontWeight: '700', color: C.textPrimary },
   actionBtnText: { fontSize: 16, fontWeight: '700', color: '#FFFFFF' },
 
   answeredBanner: { marginHorizontal: 16, borderRadius: 12, padding: 16, alignItems: 'center' },

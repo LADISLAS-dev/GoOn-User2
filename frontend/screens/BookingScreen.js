@@ -59,6 +59,7 @@ const STATUS_STYLES = {
   pending: { bg: "#FEF3C7", color: AMBER },
   cancelled: { bg: "#FFE4E6", color: RED },
   rejected: { bg: "#FFE4E6", color: RED },
+  no_show: { bg: "#FFE4E6", color: RED },
   completed: { bg: BRAND_SOFT, color: BRAND_DARK },
 };
 const isUpcoming = (appointmentDate) => {
@@ -92,6 +93,7 @@ function AppointmentCard({ item, currentUserId, onPress, onCancel, onDelete, loc
     pending: labels.statusPending,
     cancelled: labels.statusCancelled,
     rejected: labels.statusRejected,
+    no_show: labels.statusNoShow,
     completed: labels.statusCompleted,
   };
   return (
@@ -162,6 +164,7 @@ export default function BookingScreen(props) {
       statusPending: t('statusPending', 'Pending'),
       statusCancelled: t('statusCancelled', 'Cancelled'),
       statusRejected: t('statusRejected', 'Rejected'),
+      statusNoShow: t('statusNoShow', language === 'fr' ? 'Absent' : 'No-show'),
       statusCompleted: t('statusCompleted', 'Completed'),
       bookingEyebrow: t('appointmentsTitle', 'Appointments'),
       servicesToBook: t('servicesToBook', 'Services to book'),
@@ -169,7 +172,7 @@ export default function BookingScreen(props) {
       noAppointmentsInFilter: t('noAppointmentsInFilter', 'No appointments in this filter.'),
       appointmentFallback: t('appointment', 'Appointment'),
     }),
-    [t]
+    [t, language]
   );
   // companyId peut venir des params du Tab (passé depuis MainTabs) ou des props directes
   const companyId = props?.companyId ?? route?.params?.companyId;

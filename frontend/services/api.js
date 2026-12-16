@@ -345,6 +345,55 @@ export const getAppointmentsByCompany = async (companyId) => {
   return res.data;
 };
 
+export const getCompanyBookingAvailability = async (companyId, params = {}) => {
+  const res = await api.get(`/appointments/public/company/${encodeURIComponent(companyId)}/availability`, { params });
+  return res.data?.availability || null;
+};
+
+export const holdAppointmentSlot = async (companyId, startAt) => {
+  const res = await api.post('/appointments/holds', { companyId, startAt });
+  return res.data?.hold || null;
+};
+
+export const releaseAppointmentHold = async (holdId) => {
+  if (!holdId) return;
+  await api.delete(`/appointments/holds/${encodeURIComponent(holdId)}`).catch(() => null);
+};
+
+export const joinAppointmentWaitlist = async (companyId, day = '') => {
+  const res = await api.post('/appointments/waitlist', { companyId, day });
+  return res.data;
+};
+
+export const rescheduleAppointment = async (id, date) => {
+  const res = await api.patch(`/appointments/${encodeURIComponent(id)}/reschedule`, { date });
+  return res.data;
+};
+
+export const getCompanyAppointmentStats = async (companyId) => {
+  const res = await api.get(`/appointments/company/${encodeURIComponent(companyId)}/stats`);
+  return res.data?.stats || null;
+};
+
+export const getCompanyBookingSettings = async (companyId) => {
+  const res = await api.get(`/companies/${encodeURIComponent(companyId)}/booking-settings`);
+  return {
+    bookingSettings: res.data?.bookingSettings || null,
+    services: Array.isArray(res.data?.services) ? res.data.services : [],
+  };
+};
+
+export const updateCompanyBookingSettings = async (companyId, bookingSettings, servicePrices = null) => {
+  const body = Array.isArray(servicePrices)
+    ? { bookingSettings, servicePrices }
+    : bookingSettings;
+  const res = await api.patch(`/companies/${encodeURIComponent(companyId)}/booking-settings`, body);
+  return {
+    bookingSettings: res.data?.bookingSettings || null,
+    services: Array.isArray(res.data?.services) ? res.data.services : [],
+  };
+};
+
 export const updatePushToken = async (userId, token, pushContext = null) => {
   if (!token) {
     return { skipped: true };

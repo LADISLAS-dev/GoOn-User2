@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { ArrowRight, Bell, Building2, CalendarDays, CheckCircle2, ChevronLeft, Clock3, LifeBuoy, Megaphone, MessageCircle, Package, ShoppingBag, Tag } from 'lucide-react-native';
+import { ArrowRight, Bell, Building2, CalendarDays, CheckCircle2, ChevronLeft, Clock3, LifeBuoy, Megaphone, MessageCircle, Package, ShoppingBag, Tag, Video } from 'lucide-react-native';
 import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
+import { shouldUseNativeVideo } from '../utils/nativeVideoSupport';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import FullScreenPhoto from '../components/FullScreenPhoto';
 import { useNotifications } from '../context/NotificationContext';
@@ -26,7 +27,8 @@ const CATEGORY = {
 };
 
 function NotificationDetailVideo({ uri }) {
-  const source = useMemo(() => (uri ? { uri } : null), [uri]);
+  const nativeVideoEnabled = shouldUseNativeVideo();
+  const source = useMemo(() => (nativeVideoEnabled && uri ? { uri } : null), [nativeVideoEnabled, uri]);
   const audioAllowed = Device.isDevice !== false;
   const player = useVideoPlayer(source, (instance) => {
     instance.muted = !audioAllowed;
@@ -40,7 +42,14 @@ function NotificationDetailVideo({ uri }) {
     });
     return () => subscription.remove();
   }, [audioAllowed, player]);
-  return <VideoView player={player} style={styles.mediaFrame} contentFit="contain" nativeControls />;
+  if (!nativeVideoEnabled) {
+    return (
+      <View style={[styles.mediaFrame, styles.videoFallback]}>
+        <Video size={30} color="#FFFFFF" strokeWidth={1.8} />
+      </View>
+    );
+  }
+  return <VideoView player={player} style={styles.mediaFrame} contentFit="contain" nativeControls allowsVideoFrameAnalysis={false} />;
 }
 
 function DetailHeader({ navigation, label, isFrench }) {
@@ -390,6 +399,7 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   mediaFrame: { width: '100%', height: '100%' },
+  videoFallback: { backgroundColor: '#19151D', alignItems: 'center', justifyContent: 'center' },
   announcementImage: { width: '100%', height: '100%' },
   mediaHint: { position: 'absolute', right: 12, bottom: 12, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: 'rgba(25, 23, 29, 0.58)' },
   mediaHintText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },

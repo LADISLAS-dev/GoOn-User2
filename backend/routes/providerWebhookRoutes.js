@@ -98,18 +98,49 @@ async function reconcileStripeEvent(req, event) {
   if (!intent.object?.includes('payment_intent')) return 'ignored';
   const order = await SalesOrder.findOne({ stripePaymentIntentId: intent.id });
   if (!order) {
-    if (event.type !== 'payment_intent.succeeded' || intent.status !== 'succeeded') return 'ignored';
     const appointment = await Appointment.findOne({ stripePaymentIntentId: intent.id, paymentMethod: 'stripe' });
     if (!appointment) return 'ignored';
     const company = await Company.findById(appointment.companyId).select('paymentAccounts');
     if (!company || getStripeAccountIdForOrder(appointment, company) !== String(event.account)) {
       throw webhookFailure(400, 'Compte Stripe non correspondant.');
     }
-    await recordCapturedAppointment({
-      appointmentId: appointment._id, companyId: appointment.companyId, provider: 'stripe', transactionId: intent.id,
-      amountMinor: intent.amount_received, currency: intent.currency,
-    });
-    return 'processed';
+    if (event.type === 'payment_intent.succeeded' && intent.status === 'succeeded') {
+      await recordCapturedAppointment({
+        appointmentId: appointment._id, companyId: appointment.companyId, provider: 'stripe', transactionId: intent.id,
+        amountMinor: intent.amount_received, currency: intent.currency,
+      });
+      return 'processed';
+    }
+    if (String(intent.currency || '').toUpperCase() !== String(appointment.currency || '').toUpperCase() || intent.amount !== appointment.totalMinor) {
+      throw webhookFailure(400, 'Montant Stripe non correspondant.');
+    }
+    if (event.type === 'payment_intent.amount_capturable_updated' && intent.status === 'requires_capture') {
+      if (appointment.paymentStatus === 'unpaid') {
+        appointment.paymentStatus = 'authorized';
+        await appointment.save();
+        await auditWebhookEvent(req, {
+          companyId: appointment.companyId,
+          actorId: null,
+          actorType: 'system',
+          action: 'appointment.payment',
+          entityType: 'appointment',
+          entityId: appointment._id,
+          changedFields: ['paymentStatus'],
+        });
+      }
+      return 'processed';
+    }
+    if (event.type === 'payment_intent.canceled' && appointment.paymentStatus !== 'paid') {
+      appointment.paymentStatus = 'voided';
+      await appointment.save();
+      return 'processed';
+    }
+    if (event.type === 'payment_intent.payment_failed') {
+      appointment.paymentStatus = 'failed';
+      await appointment.save();
+      return 'processed';
+    }
+    return 'ignored';
   }
   const company = await Company.findById(order.companyId).select('paymentAccounts');
   if (!company || getStripeAccountIdForOrder(order, company) !== String(event.account)) {

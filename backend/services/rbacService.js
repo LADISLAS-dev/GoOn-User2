@@ -173,7 +173,7 @@ async function resolveCompanyAccess({ firebaseUid, companyId, permission, anyEmp
   if (!user) return { error: { status: 401, message: 'Utilisateur authentifié introuvable.' } };
 
   const company = await Company.findById(companyId)
-    .select('_id ownerId name email categoryId categoryIds businessTypeId platformConfig enabledModules paymentAccounts setupStatus profileValidatedAt archive');
+    .select('_id ownerId name email categoryId categoryIds businessTypeId platformConfig enabledModules paymentAccounts setupStatus profileValidatedAt archive bookingSettings timezone services');
   if (!company) return { error: { status: 404, message: 'Entreprise introuvable.' } };
   if (company.archive?.archivedAt) return { error: { status: 403, message: 'Cette entreprise est archivée.' } };
 

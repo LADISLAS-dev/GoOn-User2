@@ -176,6 +176,33 @@ function ensurePaymentAccounts(company) {
   return company.paymentAccounts;
 }
 
+function paymentAccountAlreadyLinkedError(providerLabel) {
+  return Object.assign(
+    new Error(`Ce compte ${providerLabel} est déjà relié à une autre entreprise.`),
+    { status: 409, code: 'PAYMENT_ACCOUNT_ALREADY_LINKED' }
+  );
+}
+
+async function findConflictingStripeCompany(companyId, accountId) {
+  if (!accountId) return null;
+  const filter = {
+    $or: [
+      { 'paymentAccounts.stripe.accountId': accountId },
+      { 'paymentAccounts.stripe.testAccountId': accountId },
+      { 'paymentAccounts.stripe.liveAccountId': accountId },
+    ],
+  };
+  if (companyId) filter._id = { $ne: companyId };
+  return Company.findOne(filter).select('_id');
+}
+
+async function findConflictingPaypalCompany(companyId, merchantId) {
+  if (!merchantId) return null;
+  const filter = { 'paymentAccounts.paypal.merchantId': merchantId };
+  if (companyId) filter._id = { $ne: companyId };
+  return Company.findOne(filter).select('_id');
+}
+
 function stripeClient() {
   if (!process.env.STRIPE_SECRET_KEY) {
     throw configurationError('Stripe Connect n’est pas configuré sur le serveur.');
@@ -325,6 +352,11 @@ async function completeStripeOAuth({ code, state, error }) {
   const token = await stripeClient().oauth.token({ grant_type: 'authorization_code', code });
   if (!token?.stripe_user_id || token.livemode !== (mode === 'live')) {
     throw Object.assign(new Error('Le compte Stripe retourné ne correspond pas au mode configuré.'), { status: 409 });
+  }
+
+  const conflictingStripeCompany = await findConflictingStripeCompany(company._id, token.stripe_user_id);
+  if (conflictingStripeCompany) {
+    throw paymentAccountAlreadyLinkedError('Stripe');
   }
 
   const previousAccountId = stripeStatus.accountId;
@@ -477,7 +509,17 @@ async function getPaymentAccountStatus(company) {
   const paypalStatus = paymentAccounts.paypal;
   if (paypalStatus.trackingId && process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET && process.env.PAYPAL_PARTNER_ID) {
     const merchant = await getPaypalMerchantIntegration(paypalStatus.trackingId);
-    if (merchant?.merchant_id) paypalStatus.merchantId = merchant.merchant_id;
+    if (merchant?.merchant_id) {
+      const conflictingPaypalCompany = await findConflictingPaypalCompany(company._id, merchant.merchant_id);
+      if (conflictingPaypalCompany) {
+        paypalStatus.merchantId = '';
+        paypalStatus.trackingId = '';
+        paypalStatus.onboardingStatus = 'not_connected';
+        await company.save();
+        throw paymentAccountAlreadyLinkedError('PayPal');
+      }
+      paypalStatus.merchantId = merchant.merchant_id;
+    }
     const hasPartnerConsent = Array.isArray(merchant?.oauth_integrations)
       && merchant.oauth_integrations.some((integration) => Array.isArray(integration.oauth_third_party) && integration.oauth_third_party.length > 0);
     paypalStatus.onboardingStatus = merchant?.payments_receivable

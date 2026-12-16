@@ -1,4 +1,5 @@
 const Appointment = require('../models/Appointment');
+const AppointmentHold = require('../models/AppointmentHold');
 const Company = require('../models/company');
 const User = require('../models/User');
 const { extractAllPushTokens } = require('../utils/pushTokenSelection');
@@ -11,6 +12,7 @@ const {
 } = require('../utils/notificationLocalization');
 const { normalizeAppointmentRentalDetails, normalizeAppointmentServiceSelections, priceAppointmentServiceSelections } = require('../services/appointmentSelectionService');
 const { assertOnlinePaymentReady, createPaypalOrder, createStripeCheckoutSession } = require('../services/onlinePaymentService');
+const { computeDepositMinor, isSlotBookable } = require('../services/appointmentAvailabilityService');
 
 exports.createAppointment = async (req, res) => {
   try {
@@ -27,20 +29,106 @@ exports.createAppointment = async (req, res) => {
     let rentalDetails = null;
     let paymentMethod = String(req.body.paymentMethod || '').trim();
     let paymentTotalMinor = 0;
+    let paymentServiceTotalMinor = 0;
+    let paymentDepositMinor = 0;
     let paymentCompany = null;
+    let bookingHold = null;
+    let slotLockAcquired = false;
+    let autoAccepted = false;
     try {
       normalizedServiceSelections = normalizeAppointmentServiceSelections(serviceSelections, serviceSelection);
       rentalDetails = normalizeAppointmentRentalDetails(req.body.rentalDetails);
-      if (paymentMethod) {
-        if (!['stripe', 'paypal'].includes(paymentMethod)) {
+      try {
+        const companyQuery = Company.findById(companyId);
+        paymentCompany = companyQuery && typeof companyQuery.select === 'function'
+          ? await companyQuery.select('services paymentAccounts bookingSettings')
+          : await companyQuery;
+      } catch (companyLookupError) {
+        if (paymentMethod) throw companyLookupError;
+        paymentCompany = null;
+      }
+      if (!paymentCompany && paymentMethod) return res.status(404).json({ error: 'Company not found' });
+      const bookingSettings = paymentCompany?.bookingSettings;
+      const enforceSlot = Boolean(bookingSettings?.enabled) && !rentalDetails && !req.body.marketplaceListingId;
+      if (enforceSlot) {
+        const startDate = new Date(date);
+        if (!date || Number.isNaN(startDate.getTime()) || startDate.getTime() <= Date.now()) {
+          return res.status(400).json({ error: 'Choisissez un créneau disponible.' });
+        }
+        const rangeStart = new Date(startDate.getTime() - 2 * 86400000).toISOString();
+        const rangeEnd = new Date(startDate.getTime() + 2 * 86400000).toISOString();
+        const [existingAppointments, activeHolds] = await Promise.all([
+          Appointment.find({ companyId, status: { $in: ['pending', 'accepted'] }, date: { $gte: rangeStart, $lte: rangeEnd } })
+            .select('_id date status').lean(),
+          AppointmentHold.find({ companyId, expiresAt: { $gt: new Date() } })
+            .select('_id userId startAt expiresAt').lean(),
+        ]);
+        // The client's own hold must not block their own booking.
+        const otherHolds = activeHolds.filter((hold) => String(hold.userId) !== String(senderId));
+        const bookable = isSlotBookable({
+          settings: bookingSettings,
+          startAt: startDate,
+          appointments: existingAppointments,
+          holds: otherHolds,
+        });
+        if (!bookable.ok) {
+          return res.status(409).json({ error: bookable.reason });
+        }
+        if (req.body.holdId) {
+          bookingHold = await AppointmentHold.findOne({
+            _id: req.body.holdId,
+            companyId,
+            userId: senderId,
+            startAt: startDate,
+            expiresAt: { $gt: new Date() },
+          });
+          if (!bookingHold) {
+            return res.status(409).json({ error: 'Le créneau réservé a expiré. Choisissez un autre créneau.' });
+          }
+        } else {
+          const foreignHold = otherHolds.find((hold) => new Date(hold.startAt).getTime() === startDate.getTime());
+          if (foreignHold) {
+            return res.status(409).json({ error: 'Ce créneau est en cours de réservation par un autre client.' });
+          }
+          // Take a short atomic lock on this exact slot so two simultaneous requests cannot both win.
+          await AppointmentHold.deleteMany({ companyId, startAt: startDate, expiresAt: { $lte: new Date() } }).catch(() => null);
+          try {
+            bookingHold = await AppointmentHold.create({
+              companyId,
+              userId: senderId,
+              startAt: startDate,
+              expiresAt: new Date(Date.now() + 2 * 60 * 1000),
+            });
+            slotLockAcquired = true;
+          } catch (lockError) {
+            if (lockError?.code !== 11000) throw lockError;
+            const ownHold = await AppointmentHold.findOne({
+              companyId,
+              userId: senderId,
+              startAt: startDate,
+              expiresAt: { $gt: new Date() },
+            });
+            if (!ownHold) {
+              return res.status(409).json({ error: 'Ce créneau est en cours de réservation par un autre client.' });
+            }
+            bookingHold = ownHold;
+            slotLockAcquired = true;
+          }
+        }
+        autoAccepted = Boolean(bookingSettings.autoAccept && !paymentMethod);
+      }
+      if (paymentMethod || bookingSettings?.deposit?.enabled) {
+        if (paymentMethod && !['stripe', 'paypal'].includes(paymentMethod)) {
           return res.status(400).json({ error: 'Le mode de paiement en ligne est invalide.' });
         }
-        paymentCompany = await Company.findById(companyId).select('services paymentAccounts');
-        if (!paymentCompany) return res.status(404).json({ error: 'Company not found' });
         const priced = priceAppointmentServiceSelections(normalizedServiceSelections, paymentCompany.services || [], rentalDetails?.rentalDays || 1);
         normalizedServiceSelections = priced.selections;
-        paymentTotalMinor = priced.totalMinor;
-        assertOnlinePaymentReady(paymentMethod, 'USD', paymentCompany);
+        paymentServiceTotalMinor = priced.totalMinor;
+        paymentDepositMinor = computeDepositMinor(bookingSettings, paymentServiceTotalMinor);
+        if (paymentMethod) {
+          paymentTotalMinor = paymentDepositMinor > 0 ? paymentDepositMinor : paymentServiceTotalMinor;
+          assertOnlinePaymentReady(paymentMethod, 'USD', paymentCompany);
+        }
       }
     } catch (error) {
       return res.status(error.status || 400).json({ error: error.message });
@@ -65,7 +153,9 @@ exports.createAppointment = async (req, res) => {
     }
 
     // ================= CREATE APPOINTMENT =================
-    const appointment = await Appointment.create({
+    let appointment;
+    try {
+      appointment = await Appointment.create({
       companyId,
       senderId,
       receiverId,
@@ -81,11 +171,27 @@ exports.createAppointment = async (req, res) => {
         paymentMethod,
         paymentStatus: 'unpaid',
         totalMinor: paymentTotalMinor,
+        serviceTotalMinor: paymentServiceTotalMinor,
+        depositMinor: paymentDepositMinor,
         currency: 'USD',
-      } : {}),
-      status: 'pending',
+      } : (paymentServiceTotalMinor > 0 || paymentDepositMinor > 0 ? {
+        ...(paymentServiceTotalMinor > 0 ? { serviceTotalMinor: paymentServiceTotalMinor } : {}),
+        ...(paymentDepositMinor > 0 ? { depositMinor: paymentDepositMinor } : {}),
+        currency: 'USD',
+      } : {})),
+      status: autoAccepted ? 'accepted' : 'pending',
       type: 'appointment', // 🔥 FIX IMPORTANT
-    });
+      });
+    } catch (createError) {
+      if (slotLockAcquired && bookingHold?._id) {
+        await AppointmentHold.deleteOne({ _id: bookingHold._id }).catch(() => null);
+      }
+      throw createError;
+    }
+
+    if (bookingHold || (paymentCompany?.bookingSettings?.enabled && !rentalDetails && !req.body.marketplaceListingId)) {
+      await AppointmentHold.deleteMany({ companyId, startAt: new Date(date) }).catch(() => null);
+    }
 
     let checkoutUrl = '';
     if (paymentMethod) {

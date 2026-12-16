@@ -23,6 +23,8 @@ import {
   submitAppointmentAppreciation,
   getCompanyById,
   sendMessageApi,
+  getCompanyBookingAvailability,
+  rescheduleAppointment,
 } from '../services/api';
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -54,6 +56,7 @@ const STATUS_CONFIG = {
   pending:   { labelKey: 'statusPending',   color: C.warning, bg: C.warningLight, icon: '🕐' },
   accepted:  { labelKey: 'statusAccepted',  color: C.success, bg: C.successLight, icon: '✅' },
   rejected:  { labelKey: 'statusRejected',  color: C.danger,  bg: C.dangerLight,  icon: '❌' },
+  no_show:   { labelKey: 'statusNoShow',    color: C.danger,  bg: C.dangerLight,  icon: '🚫' },
   completed: { labelKey: 'statusCompleted', color: C.purple,  bg: C.purpleLight,  icon: '🎉' },
   cancelled: { labelKey: 'statusCancelled', color: C.gray,    bg: C.grayLight,    icon: '🚫' },
 };
@@ -331,6 +334,12 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
   const [ratingSelection, setRatingSelection] = useState(0);
   const [commentInput, setCommentInput] = useState('');
   const [companyContactPhone, setCompanyContactPhone] = useState('');
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [rescheduleAvailability, setRescheduleAvailability] = useState(null);
+  const [rescheduleDayKey, setRescheduleDayKey] = useState('');
+  const [rescheduleLoading, setRescheduleLoading] = useState(false);
+  const [rescheduleBusy, setRescheduleBusy] = useState(false);
+  const [rescheduleError, setRescheduleError] = useState('');
 
   useEffect(() => { loadAppointment(); }, []);
 
@@ -461,6 +470,56 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     ]);
   };
 
+  const openReschedule = async () => {
+    const companyId = String(data?.companyId?._id || data?.companyId || route?.params?.companyId || '');
+    if (!companyId) return;
+    setRescheduleOpen(true);
+    setRescheduleLoading(true);
+    setRescheduleError('');
+    try {
+      const availability = await getCompanyBookingAvailability(companyId, { days: 14 });
+      setRescheduleAvailability(availability);
+      if (!availability?.enabled) {
+        setRescheduleError(language === 'fr' ? 'La réservation en ligne n’est pas activée pour cette entreprise.' : 'Online booking is not enabled for this business.');
+        return;
+      }
+      const days = availability.days || [];
+      const firstOpen = days.find((day) => !day.closed && day.slots?.some((slot) => slot.available)) || days.find((day) => !day.closed) || days[0];
+      setRescheduleDayKey(firstOpen?.date || '');
+    } catch (error) {
+      setRescheduleError(error?.response?.data?.error || (language === 'fr' ? 'Impossible de charger les créneaux.' : 'Unable to load slots.'));
+    } finally {
+      setRescheduleLoading(false);
+    }
+  };
+
+  const confirmReschedule = (slot) => {
+    if (!slot?.available || rescheduleBusy) return;
+    const isFrench = language === 'fr';
+    Alert.alert(
+      isFrench ? 'Reporter le rendez-vous' : 'Reschedule appointment',
+      isFrench ? `Confirmer le nouveau créneau : ${slot.label} ?` : `Confirm the new slot: ${slot.label}?`,
+      [
+        { text: t('cancel'), style: 'cancel' },
+        {
+          text: isFrench ? 'Confirmer' : 'Confirm',
+          onPress: async () => {
+            setRescheduleBusy(true);
+            try {
+              await rescheduleAppointment(id, slot.start);
+              setData((prev) => ({ ...prev, date: slot.start }));
+              setRescheduleOpen(false);
+            } catch (error) {
+              Alert.alert(t('error'), error?.response?.data?.error || (isFrench ? 'Impossible de reporter ce rendez-vous.' : 'Unable to reschedule this appointment.'));
+            } finally {
+              setRescheduleBusy(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   // Annulation avec raison
   const handleCancelConfirm = async (reason) => {
     const canSend = await ensurePushReadyOrAlert({ source: 'appointment-cancel' });
@@ -505,7 +564,12 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
     );
   }
 
-  const statusCfg   = { ...STATUS_CONFIG[data.status] || STATUS_CONFIG.pending, label: t((STATUS_CONFIG[data.status] || STATUS_CONFIG.pending).labelKey) };
+  const statusCfg   = {
+    ...(STATUS_CONFIG[data.status] || STATUS_CONFIG.pending),
+    label: data.status === 'no_show'
+      ? (language === 'fr' ? 'Absent' : 'No-show')
+      : t((STATUS_CONFIG[data.status] || STATUS_CONFIG.pending).labelKey),
+  };
   const typeCfgRaw  = TYPE_CONFIG[data.type] || { labelKey: null, icon: '📅' };
   const typeCfg     = { ...typeCfgRaw, label: typeCfgRaw.labelKey ? t(typeCfgRaw.labelKey) : (data.type || '—') };
   const priorityCfgRaw = PRIORITY_CONFIG[data.priority] || PRIORITY_CONFIG.normal;
@@ -931,6 +995,19 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
             />
           </Card>
 
+          {data.depositMinor > 0 && data.serviceTotalMinor > 0 ? (
+            <>
+              <SectionLabel text={language === 'fr' ? 'Paiement' : 'Payment'} />
+              <Card>
+                <InfoRow icon="🧾" label={language === 'fr' ? 'Total du service' : 'Service total'} value={`$${(Number(data.serviceTotalMinor) / 100).toFixed(2)}`} />
+                <RowSeparator />
+                <InfoRow icon="💳" label={data.totalMinor > 0 ? (language === 'fr' ? 'Acompte en ligne' : 'Online deposit') : (language === 'fr' ? 'Acompte demandé' : 'Deposit required')} value={`$${(Number(data.depositMinor) / 100).toFixed(2)}`} />
+                <RowSeparator />
+                <InfoRow icon="🏦" label={language === 'fr' ? 'Reste à payer sur place' : 'Remaining on site'} value={`$${(Math.max(0, Number(data.serviceTotalMinor) - Number(data.depositMinor)) / 100).toFixed(2)}`} />
+              </Card>
+            </>
+          ) : null}
+
           {quickActions.length > 0 && (
             <>
               <SectionLabel text={t('quickAccess')} />
@@ -982,6 +1059,17 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
               <Text style={styles.messageText}>{data.note || t('noAdditionalNote')}</Text>
             </View>
           </Card>
+
+          {canCancel ? (
+            <TouchableOpacity
+              style={[styles.actionBtnFull, styles.rescheduleBtn, updating && styles.actionDisabled]}
+              onPress={openReschedule}
+              disabled={updating}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.actionBtnText, { color: C.primary }]}>📅{'  '}{language === 'fr' ? 'Reporter le rendez-vous' : 'Reschedule appointment'}</Text>
+            </TouchableOpacity>
+          ) : null}
 
           {/* ── Actions : en attente → Accepter / Refuser ── */}
           {isPending && (
@@ -1070,6 +1158,60 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
           onDismiss={() => setShowCancelSheet(false)}
           updating={updating}
         />
+
+        {rescheduleOpen ? (
+          <View style={styles.rescheduleOverlay}>
+            <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => { if (!rescheduleBusy) setRescheduleOpen(false); }} />
+            <View style={styles.rescheduleSheet}>
+              <View style={styles.sheetHandle} />
+              <Text style={styles.sheetTitle}>{language === 'fr' ? 'Choisir un nouveau créneau' : 'Choose a new slot'}</Text>
+              {rescheduleLoading ? (
+                <ActivityIndicator color={C.primary} style={{ marginVertical: 20 }} />
+              ) : rescheduleError ? (
+                <Text style={styles.rescheduleError}>{rescheduleError}</Text>
+              ) : (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rescheduleDaysRow}>
+                    {(rescheduleAvailability?.days || []).map((day) => {
+                      const date = new Date(`${day.date}T12:00:00`);
+                      const selected = day.date === rescheduleDayKey;
+                      const hasFree = day.slots?.some((slot) => slot.available);
+                      return (
+                        <TouchableOpacity
+                          key={day.date}
+                          style={[styles.rescheduleDay, selected && styles.rescheduleDaySelected, (day.closed || !hasFree) && styles.rescheduleDayMuted]}
+                          disabled={day.closed}
+                          onPress={() => setRescheduleDayKey(day.date)}
+                        >
+                          <Text style={[styles.rescheduleDayText, selected && styles.rescheduleDayTextSelected]}>
+                            {date.toLocaleDateString(language === 'fr' ? 'fr-FR' : 'en-US', { weekday: 'short', day: '2-digit', month: 'short' })}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                  <ScrollView style={{ maxHeight: 190 }}>
+                    <View style={styles.rescheduleSlots}>
+                      {((rescheduleAvailability?.days || []).find((day) => day.date === rescheduleDayKey)?.slots || []).map((slot) => (
+                        <TouchableOpacity
+                          key={slot.start}
+                          style={[styles.rescheduleSlot, !slot.available && styles.rescheduleSlotUnavailable]}
+                          disabled={!slot.available || rescheduleBusy}
+                          onPress={() => confirmReschedule(slot)}
+                        >
+                          <Text style={styles.rescheduleSlotText}>{slot.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </ScrollView>
+                </>
+              )}
+              <TouchableOpacity style={styles.sheetBtnCancel} onPress={() => setRescheduleOpen(false)} disabled={rescheduleBusy}>
+                <Text style={styles.sheetBtnCancelText}>{t('cancel')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
       </SafeAreaView>
     </KeyboardAvoidingView>
   );
@@ -1424,4 +1566,19 @@ const styles = StyleSheet.create({
   errorSub:    { fontSize: 14, color: C.textSecondary, textAlign: 'center', lineHeight: 20 },
   backBtn:     { marginTop: 24, paddingHorizontal: 28, paddingVertical: 12, backgroundColor: C.primary, borderRadius: 12 },
   backBtnText: { color: '#fff', fontWeight: '600', fontSize: 15 },
+
+  rescheduleBtn: { backgroundColor: C.primaryLight, marginBottom: 12 },
+  rescheduleOverlay: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end' },
+  rescheduleSheet: { backgroundColor: C.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: Platform.OS === 'ios' ? 36 : 24, gap: 12 },
+  rescheduleError: { fontSize: 14, color: C.danger, lineHeight: 20 },
+  rescheduleDaysRow: { gap: 8, paddingVertical: 4 },
+  rescheduleDay: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, borderWidth: 1, borderColor: C.separator, backgroundColor: C.bg },
+  rescheduleDaySelected: { backgroundColor: C.primary, borderColor: C.primary },
+  rescheduleDayMuted: { opacity: 0.45 },
+  rescheduleDayText: { fontSize: 12, fontWeight: '600', color: C.textSecondary, textTransform: 'capitalize' },
+  rescheduleDayTextSelected: { color: '#FFFFFF' },
+  rescheduleSlots: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 4 },
+  rescheduleSlot: { minWidth: 72, minHeight: 40, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: C.separator, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
+  rescheduleSlotUnavailable: { opacity: 0.35 },
+  rescheduleSlotText: { fontSize: 14, fontWeight: '700', color: C.textPrimary },
 });

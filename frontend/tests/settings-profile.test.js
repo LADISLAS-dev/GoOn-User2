@@ -31,7 +31,7 @@ test('home banners wait 6 seconds and restart the timer when the displayed banne
   const transitions = [];
   const run = vm.runInNewContext(`(${source.slice(effect.start, effect.end)})`, {
     activeBanners: [{}, {}], bannerIsDraggingRef: { current: false }, bannerIsAnimatingRef: { current: false },
-    bannerCurrentOffsetRef: { current: 0 }, BANNER_SNAP_INTERVAL: 100, BANNER_AUTO_SCROLL_MS: duration,
+    bannerCurrentOffsetRef: { current: 0 }, bannerUserInteractedAtRef: { current: 0 }, BANNER_SNAP_INTERVAL: 100, BANNER_AUTO_SCROLL_MS: duration,
     animateBannerToIndex: (index) => transitions.push(index),
     setInterval: (callback, interval) => { tick = callback; delay = interval; return 1; },
     clearInterval: () => {}, bannerAutoAnimRef: { current: null }, bannerAutoDriver: { stopAnimation: () => {} },

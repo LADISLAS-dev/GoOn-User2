@@ -21,6 +21,7 @@ const {
   getPublicPaymentOptions,
 } = require('../services/onlinePaymentService');
 const User = require('../models/User');
+const Company = require('../models/company');
 
 test('payment account status reports unconnected providers without external calls', async () => {
   const company = { paymentAccounts: { stripe: {}, paypal: {} } };
@@ -506,6 +507,100 @@ test('Stripe checkout refuses a connected account that cannot accept charges', (
       }),
       (error) => error.status === 409
     );
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});
+
+test('Stripe OAuth refuses a Stripe account already linked to another company', async (context) => {
+  const previousSecret = process.env.STRIPE_SECRET_KEY;
+  process.env.STRIPE_SECRET_KEY = 'sk_test_placeholder';
+  const stripePath = require.resolve('stripe');
+  const originalStripe = require(stripePath);
+  require.cache[stripePath].exports = function FakeStripe() {
+    this.oauth = {
+      token: async () => ({ stripe_user_id: 'acct_shared', livemode: false }),
+    };
+  };
+  const company = {
+    _id: 'company-1',
+    paymentAccounts: { stripe: {} },
+    async save() {},
+  };
+  let lookupCount = 0;
+  context.mock.method(Company, 'findOne', (filter) => {
+    lookupCount += 1;
+    if (lookupCount === 1) return { select: async () => company };
+    assert.equal(filter._id.$ne, 'company-1');
+    assert.ok(filter.$or.some((entry) => entry['paymentAccounts.stripe.accountId'] === 'acct_shared'));
+    assert.ok(filter.$or.some((entry) => entry['paymentAccounts.stripe.testAccountId'] === 'acct_shared'));
+    assert.ok(filter.$or.some((entry) => entry['paymentAccounts.stripe.liveAccountId'] === 'acct_shared'));
+    return { select: async () => ({ _id: 'other-company' }) };
+  });
+
+  try {
+    await assert.rejects(
+      completeStripeOAuth({ code: 'one-time-code', state: 's'.repeat(32) }),
+      (error) => error.status === 409 && error.code === 'PAYMENT_ACCOUNT_ALREADY_LINKED' && /déjà relié/.test(error.message)
+    );
+    assert.equal(company.paymentAccounts.stripe.accountId, undefined);
+  } finally {
+    require.cache[stripePath].exports = originalStripe;
+    if (previousSecret === undefined) delete process.env.STRIPE_SECRET_KEY;
+    else process.env.STRIPE_SECRET_KEY = previousSecret;
+  }
+});
+
+test('PayPal onboarding refuses a merchant already linked to another company', async (context) => {
+  const keys = [
+    'STRIPE_SECRET_KEY',
+    'PAYPAL_CLIENT_ID',
+    'PAYPAL_CLIENT_SECRET',
+    'PAYPAL_PARTNER_ID',
+  ];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  delete process.env.STRIPE_SECRET_KEY;
+  process.env.PAYPAL_CLIENT_ID = 'client-placeholder';
+  process.env.PAYPAL_CLIENT_SECRET = 'secret-placeholder';
+  process.env.PAYPAL_PARTNER_ID = 'partner-placeholder';
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).endsWith('/v1/oauth2/token')) {
+      return { ok: true, json: async () => ({ access_token: 'token-placeholder' }) };
+    }
+    return {
+      ok: true,
+      json: async () => ([
+        {
+          merchant_id: 'MERCHANT-SHARED',
+          payments_receivable: true,
+          primary_email_confirmed: true,
+          oauth_integrations: [{ oauth_third_party: [{}] }],
+        },
+      ]),
+    };
+  });
+  const company = {
+    _id: 'company-paypal',
+    paymentAccounts: { stripe: {}, paypal: { trackingId: 'track-1', onboardingStatus: 'pending' } },
+    async save() {},
+  };
+  context.mock.method(Company, 'findOne', (filter) => {
+    assert.equal(filter['paymentAccounts.paypal.merchantId'], 'MERCHANT-SHARED');
+    assert.equal(filter._id.$ne, 'company-paypal');
+    return { select: async () => ({ _id: 'other-company' }) };
+  });
+
+  try {
+    await assert.rejects(
+      getPaymentAccountStatus(company),
+      (error) => error.status === 409 && error.code === 'PAYMENT_ACCOUNT_ALREADY_LINKED' && /PayPal/.test(error.message) && /déjà relié/.test(error.message)
+    );
+    assert.equal(company.paymentAccounts.paypal.merchantId, '');
+    assert.equal(company.paymentAccounts.paypal.trackingId, '');
+    assert.equal(company.paymentAccounts.paypal.onboardingStatus, 'not_connected');
   } finally {
     for (const key of keys) {
       if (previous[key] === undefined) delete process.env[key];

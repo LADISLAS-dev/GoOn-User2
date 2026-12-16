@@ -49,7 +49,11 @@ const appointmentSchema = new mongoose.Schema(
     },
     paymentMethod: { type: String, enum: ['', 'stripe', 'paypal'], default: '' },
     paymentStatus: { type: String, enum: ['unpaid', 'authorized', 'paid', 'failed', 'voided', 'partially_refunded', 'refunded'], default: 'unpaid' },
+    // totalMinor is the amount charged online (deposit when one is configured, full price otherwise).
     totalMinor: { type: Number, min: 0, default: 0 },
+    // Full service price, kept for display when an online deposit is charged.
+    serviceTotalMinor: { type: Number, min: 0, default: 0 },
+    depositMinor: { type: Number, min: 0, default: 0 },
     paidMinor: { type: Number, min: 0, default: 0 },
     refundedMinor: { type: Number, min: 0, default: 0 },
     currency: { type: String, uppercase: true, default: 'USD' },
@@ -68,12 +72,17 @@ const appointmentSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      default: 'pending', // pending | accepted | rejected
+      default: 'pending', // pending | accepted | rejected | completed | cancelled | no_show
     },
 
     cancellationReason: {
       type: String,
       default: '',
+    },
+
+    rescheduledAt: {
+      type: Date,
+      default: null,
     },
   },
   { timestamps: true }

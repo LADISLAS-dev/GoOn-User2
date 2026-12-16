@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const router = express.Router();
 
 const Appointment = require('../models/Appointment');
+const AppointmentHold = require('../models/AppointmentHold');
+const AppointmentWaitlist = require('../models/AppointmentWaitlist');
 const Company = require('../models/company');
 const MarketplaceListing = require('../models/MarketplaceListing');
 const User = require('../models/User');
@@ -18,6 +20,19 @@ const AppointmentAppreciation = require('../models/AppointmentAppreciation');
 const { hasPermission, resolveCompanyAccess } = require('../services/rbacService');
 const { logAuditEvent } = require('../services/auditLogService');
 const { captureOnlinePayment, getPublicPaymentOptions, recordCapturedAppointment, voidOnlinePayment } = require('../services/onlinePaymentService');
+const { refundPayment } = require('../services/paymentRefundService');
+const { buildAppointmentStats } = require('../services/appointmentBookingStatsService');
+const {
+  HOLD_DURATION_MINUTES,
+  addDaysToDateKey,
+  formatDateKey,
+  getAvailabilityDays,
+  getPublicBookingSettings,
+  isDepositRefundable,
+  isSlotBookable,
+  isValidDateKey,
+  normalizeBookingSettings,
+} = require('../services/appointmentAvailabilityService');
 const { businessEventEngine } = require('../services/businessEventEngine');
 const { buildAppointmentCancelledEvent, buildReviewCreatedEvent } = require('../services/businessEventPayloads');
 
@@ -42,6 +57,211 @@ router.get('/public/company/:companyId/payment-options', async (req, res) => {
     return res.status(500).json({ error: 'Impossible de charger les moyens de paiement.' });
   }
 });
+
+router.get('/public/company/:companyId/availability', async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.companyId)) {
+      return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    }
+    const company = await Company.findById(req.params.companyId).select('bookingSettings').lean();
+    if (!company) return res.status(404).json({ error: 'Entreprise introuvable.' });
+    const settings = normalizeBookingSettings(company.bookingSettings);
+    const publicSettings = getPublicBookingSettings(settings);
+    if (!settings.enabled) {
+      return res.json({ success: true, availability: { ...publicSettings, enabled: false, days: [] } });
+    }
+    const now = new Date();
+    const timeZone = settings.timezone;
+    const todayKey = formatDateKey(now, timeZone);
+    const from = isValidDateKey(req.query.from) && req.query.from >= todayKey ? req.query.from : todayKey;
+    const days = Math.min(Math.max(Number(req.query.days) || 14, 1), 31);
+    const rangeStart = new Date(`${addDaysToDateKey(from, -1)}T00:00:00Z`).toISOString();
+    const rangeEnd = new Date(`${addDaysToDateKey(from, days + 2)}T00:00:00Z`).toISOString();
+    const [appointments, holds] = await Promise.all([
+      Appointment.find({ companyId: company._id, status: { $in: ['pending', 'accepted'] }, date: { $gte: rangeStart, $lte: rangeEnd } })
+        .select('_id date status').lean(),
+      AppointmentHold.find({ companyId: company._id, expiresAt: { $gt: now } })
+        .select('_id userId startAt expiresAt').lean(),
+    ]);
+    const availabilityDays = getAvailabilityDays({ settings, from, days, now, appointments, holds });
+    return res.json({ success: true, availability: { ...publicSettings, days: availabilityDays } });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger les disponibilités.' });
+  }
+});
+
+router.post('/holds', authMiddleware, async (req, res) => {
+  try {
+    const currentUser = await getCurrentMongoUser(req);
+    if (!currentUser) return res.status(401).json({ error: 'Authenticated user not found in MongoDB' });
+    const { companyId } = req.body || {};
+    const startDate = new Date(req.body?.startAt);
+    if (!mongoose.Types.ObjectId.isValid(companyId)) return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    if (!req.body?.startAt || Number.isNaN(startDate.getTime())) return res.status(400).json({ error: 'Créneau invalide.' });
+    const company = await Company.findById(companyId).select('bookingSettings').lean();
+    if (!company) return res.status(404).json({ error: 'Entreprise introuvable.' });
+    const settings = normalizeBookingSettings(company.bookingSettings);
+    if (!settings.enabled) return res.status(400).json({ error: 'La réservation en ligne n’est pas activée pour cette entreprise.' });
+
+    // A client holds one slot at a time: picking a new slot releases the previous hold.
+    await AppointmentHold.deleteMany({ companyId, userId: currentUser._id });
+    const now = new Date();
+    await AppointmentHold.deleteMany({ companyId, expiresAt: { $lte: now } });
+    const { appointments, holds } = await loadSlotConflicts({ companyId, startDate });
+    const bookable = isSlotBookable({ settings, startAt: startDate, now, appointments, holds });
+    if (!bookable.ok) return res.status(409).json({ error: bookable.reason });
+
+    const expiresAt = new Date(now.getTime() + HOLD_DURATION_MINUTES * 60000);
+    let hold;
+    try {
+      hold = await AppointmentHold.create({ companyId, userId: currentUser._id, startAt: startDate, expiresAt });
+    } catch (error) {
+      if (error?.code === 11000) {
+        return res.status(409).json({ error: 'Ce créneau est en cours de réservation par un autre client.' });
+      }
+      throw error;
+    }
+    return res.status(201).json({
+      success: true,
+      hold: { id: String(hold._id), startAt: hold.startAt, expiresAt: hold.expiresAt, durationMinutes: HOLD_DURATION_MINUTES },
+    });
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message || 'Impossible de bloquer ce créneau.' });
+  }
+});
+
+router.delete('/holds/:id', authMiddleware, async (req, res) => {
+  try {
+    const currentUser = await getCurrentMongoUser(req);
+    if (!currentUser) return res.status(401).json({ error: 'Authenticated user not found in MongoDB' });
+    if (mongoose.Types.ObjectId.isValid(req.params.id)) {
+      await AppointmentHold.deleteOne({ _id: req.params.id, userId: currentUser._id });
+    }
+    return res.json({ success: true });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de libérer ce créneau.' });
+  }
+});
+
+router.post('/waitlist', authMiddleware, async (req, res) => {
+  try {
+    const currentUser = await getCurrentMongoUser(req);
+    if (!currentUser) return res.status(401).json({ error: 'Authenticated user not found in MongoDB' });
+    const { companyId } = req.body || {};
+    if (!mongoose.Types.ObjectId.isValid(companyId)) return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    const day = String(req.body?.day || '').trim();
+    if (day && !isValidDateKey(day)) return res.status(400).json({ error: 'Date invalide.' });
+    const company = await Company.findById(companyId).select('_id').lean();
+    if (!company) return res.status(404).json({ error: 'Entreprise introuvable.' });
+    await AppointmentWaitlist.findOneAndUpdate(
+      { companyId, userId: currentUser._id, day },
+      { $set: { notifiedAt: null } },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
+    return res.status(201).json({ success: true });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de vous inscrire sur la liste d’attente.' });
+  }
+});
+
+router.get('/company/:companyId/stats', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.companyId)) {
+      return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    }
+    const access = await resolveCompanyAccess({
+      firebaseUid: req.user?.uid,
+      companyId: req.params.companyId,
+      permission: 'appointments:read',
+    });
+    if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+    const ownerId = String(access.company.ownerId || '');
+    const appointments = await Appointment.find({
+      companyId: access.company._id,
+      $or: [{ senderId: ownerId }, { receiverId: ownerId }],
+    }).select('date createdAt status paymentStatus paidMinor totalMinor').lean();
+    const stats = buildAppointmentStats({ company: access.company, appointments, now: new Date(), addDaysToDateKey });
+    return res.json({ success: true, stats });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger les statistiques des rendez-vous.' });
+  }
+});
+
+async function loadSlotConflicts({ companyId, startDate, excludeAppointmentId = null }) {
+  const now = new Date();
+  const rangeStart = new Date(startDate.getTime() - 2 * 86400000).toISOString();
+  const rangeEnd = new Date(startDate.getTime() + 2 * 86400000).toISOString();
+  const [appointments, holds] = await Promise.all([
+    Appointment.find({ companyId, status: { $in: ['pending', 'accepted'] }, date: { $gte: rangeStart, $lte: rangeEnd } })
+      .select('_id date status').lean(),
+    AppointmentHold.find({ companyId, expiresAt: { $gt: now } })
+      .select('_id userId startAt expiresAt').lean(),
+  ]);
+  return {
+    appointments: excludeAppointmentId
+      ? appointments.filter((item) => String(item._id) !== String(excludeAppointmentId))
+      : appointments,
+    holds,
+  };
+}
+
+async function notifyWaitlistForFreedSlot({ companyId, date, excludeUserId = null }) {
+  try {
+    const dateValue = new Date(date);
+    if (Number.isNaN(dateValue.getTime())) return;
+    const company = await Company.findById(companyId).select('bookingSettings name').lean();
+    const settings = normalizeBookingSettings(company?.bookingSettings);
+    const dayKey = formatDateKey(dateValue, settings.timezone);
+    const entries = await AppointmentWaitlist.find({
+      companyId,
+      notifiedAt: null,
+      $or: [{ day: dayKey }, { day: '' }, { day: null }],
+      ...(excludeUserId ? { userId: { $ne: excludeUserId } } : {}),
+    }).limit(50).lean();
+    if (!entries.length) return;
+    const users = await User.find({ _id: { $in: entries.map((entry) => entry.userId) } })
+      .select('name language notificationPreferences expoPushToken expoPushTokens expoPushRegistrations')
+      .lean();
+    const usersById = new Map(users.map((user) => [String(user._id), user]));
+    for (const entry of entries) {
+      const receiver = usersById.get(String(entry.userId));
+      if (!receiver) continue;
+      const language = getUserNotificationLanguage(receiver);
+      const title = language === 'en' ? 'Slot available' : 'Créneau disponible';
+      const message = language === 'en'
+        ? `A slot is now free for ${company?.name || 'this business'} on ${dayKey}. Book it before someone else.`
+        : `Un créneau s’est libéré chez ${company?.name || 'cette entreprise'} le ${dayKey}. Réservez-le avant quelqu’un d’autre.`;
+      try {
+        await notificationEngine.notify({
+          receiver,
+          notification: {
+            companyId,
+            title,
+            message,
+            type: 'appointment',
+            status: 'slot_available',
+            read: false,
+            idempotencyKey: `waitlist:${entry._id}:${dayKey}:${dateValue.toISOString()}`,
+          },
+          data: { companyId: String(companyId), type: 'waitlist', day: dayKey },
+          push: { title, body: message },
+          pushOptions: { tokens: extractAllPushTokens(receiver) },
+          skipDelivery: extractAllPushTokens(receiver).length === 0,
+        });
+      } catch (_) {}
+    }
+    await AppointmentWaitlist.updateMany(
+      { _id: { $in: entries.map((entry) => entry._id) } },
+      { $set: { notifiedAt: new Date() } },
+    );
+  } catch (_) {}
+}
+
+function formatIcsDate(date) {
+  const value = new Date(date);
+  if (Number.isNaN(value.getTime())) return '';
+  return value.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
 
 function summarizeAppreciations(appreciations = []) {
   const total = appreciations.length;
@@ -472,6 +692,135 @@ router.get('/:id', authMiddleware, async (req, res) => {
   }
 });
 
+router.patch('/:id/reschedule', authMiddleware, async (req, res) => {
+  try {
+    const currentUser = await getCurrentMongoUser(req);
+    if (!currentUser) return res.status(401).json({ error: 'Authenticated user not found in MongoDB' });
+    const appointment = await Appointment.findById(req.params.id);
+    if (!appointment) return res.status(404).json({ error: 'Appointment not found' });
+    const isParticipant = [appointment.senderId, appointment.receiverId]
+      .some((participantId) => String(participantId) === String(currentUser._id));
+    const companyAccess = await resolveCompanyAccess({
+      firebaseUid: req.user?.uid,
+      companyId: appointment.companyId,
+      permission: 'appointments:manage',
+    });
+    const isCompanyManager = !companyAccess.error;
+    if (!isParticipant && !isCompanyManager) return res.status(403).json({ error: 'Forbidden' });
+    if (!['pending', 'accepted'].includes(String(appointment.status || '').toLowerCase())) {
+      return res.status(409).json({ error: 'Ce rendez-vous ne peut plus être reporté.' });
+    }
+    const newDate = new Date(req.body?.date);
+    if (!req.body?.date || Number.isNaN(newDate.getTime()) || newDate.getTime() <= Date.now()) {
+      return res.status(400).json({ error: 'Choisissez une date et une heure futures.' });
+    }
+    const company = await Company.findById(appointment.companyId).select('bookingSettings name').lean();
+    if (!company) return res.status(404).json({ error: 'Entreprise introuvable.' });
+    const settings = normalizeBookingSettings(company.bookingSettings);
+    if (settings.enabled) {
+      const { appointments, holds } = await loadSlotConflicts({
+        companyId: appointment.companyId,
+        startDate: newDate,
+        excludeAppointmentId: appointment._id,
+      });
+      const otherHolds = holds.filter((hold) => String(hold.userId) !== String(currentUser._id));
+      const bookable = isSlotBookable({ settings, startAt: newDate, appointments, holds: otherHolds });
+      if (!bookable.ok) return res.status(409).json({ error: bookable.reason });
+    }
+    const previousDate = appointment.date;
+    appointment.date = newDate.toISOString();
+    appointment.rescheduledAt = new Date();
+    await appointment.save();
+
+    const counterpartId = isCompanyManager
+      ? (String(appointment.senderId) === String(companyAccess.company.ownerId) ? appointment.receiverId : appointment.senderId)
+      : (String(appointment.senderId) === String(currentUser._id) ? appointment.receiverId : appointment.senderId);
+    const counterpart = await User.findById(counterpartId);
+    if (counterpart) {
+      const language = getUserNotificationLanguage(counterpart);
+      const title = language === 'en' ? 'Appointment moved' : 'Rendez-vous reporté';
+      const message = language === 'en'
+        ? `The appointment with ${company.name || 'the business'} is now on ${newDate.toISOString()}.`
+        : `Le rendez-vous avec ${company.name || 'l’entreprise'} est maintenant prévu le ${newDate.toISOString()}.`;
+      try {
+        await notificationEngine.notify({
+          receiver: counterpart,
+          notification: {
+            companyId: appointment.companyId,
+            appointmentId: appointment._id,
+            senderId: currentUser._id,
+            title,
+            message,
+            type: 'appointment',
+            status: 'rescheduled',
+            date: appointment.date,
+            read: false,
+            idempotencyKey: `appointment:${appointment._id}:rescheduled:${appointment.date}`,
+          },
+          data: { appointmentId: String(appointment._id), companyId: String(appointment.companyId), status: 'rescheduled' },
+          push: { title, body: message },
+          pushOptions: { tokens: extractAllPushTokens(counterpart) },
+          skipDelivery: extractAllPushTokens(counterpart).length === 0,
+        });
+      } catch (_) {}
+    }
+    if (previousDate) {
+      await notifyWaitlistForFreedSlot({ companyId: appointment.companyId, date: previousDate, excludeUserId: currentUser._id });
+    }
+    return res.json({ success: true, appointment });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Impossible de reporter ce rendez-vous.' });
+  }
+});
+
+router.get('/:id/calendar.ics', authMiddleware, async (req, res) => {
+  try {
+    const currentUser = await getCurrentMongoUser(req);
+    if (!currentUser) return res.status(401).json({ error: 'Authenticated user not found in MongoDB' });
+    const appointment = await Appointment.findById(req.params.id).lean();
+    if (!appointment) return res.status(404).json({ error: 'Appointment not found' });
+    const isParticipant = [appointment.senderId, appointment.receiverId]
+      .some((participantId) => String(participantId) === String(currentUser._id));
+    if (!isParticipant) {
+      const access = await resolveCompanyAccess({
+        firebaseUid: req.user?.uid,
+        companyId: appointment.companyId,
+        permission: 'appointments:read',
+      });
+      if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+    }
+    const company = await Company.findById(appointment.companyId).select('name location bookingSettings').lean();
+    const settings = normalizeBookingSettings(company?.bookingSettings);
+    const start = new Date(appointment.date);
+    if (Number.isNaN(start.getTime())) return res.status(400).json({ error: 'Date du rendez-vous invalide.' });
+    const end = new Date(start.getTime() + settings.slotDurationMinutes * 60000);
+    const escape = (value) => String(value || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
+    const summary = escape(String(appointment.title || appointment.message || 'Rendez-vous GoOn').split('\n')[0].slice(0, 120));
+    const description = escape(String(appointment.message || '').slice(0, 500));
+    const location = escape(company?.location || '');
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//GoOn//Appointments//FR',
+      'BEGIN:VEVENT',
+      `UID:${appointment._id}@goonapp.com`,
+      `DTSTAMP:${formatIcsDate(new Date())}`,
+      `DTSTART:${formatIcsDate(start)}`,
+      `DTEND:${formatIcsDate(end)}`,
+      `SUMMARY:${summary}`,
+      `DESCRIPTION:${description}`,
+      ...(location ? [`LOCATION:${location}`] : []),
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="goon-rdv-${appointment._id}.ics"`);
+    return res.send(ics);
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de générer le fichier calendrier.' });
+  }
+});
+
 router.patch('/:id', authMiddleware, async (req, res) => {
   try {
     const currentUser = await getCurrentMongoUser(req);
@@ -503,14 +852,17 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     }
 
     const nextStatus = String(req.body.status || '').toLowerCase();
-    const allowedStatuses = ['pending', 'accepted', 'rejected', 'completed', 'cancelled'];
+    const allowedStatuses = ['pending', 'accepted', 'rejected', 'completed', 'cancelled', 'no_show'];
     if (!allowedStatuses.includes(nextStatus)) {
       return res.status(400).json({ error: 'Invalid status' });
+    }
+    if (nextStatus === 'no_show' && !isCompanyManager) {
+      return res.status(403).json({ error: 'Seul le responsable de l’entreprise peut marquer une absence.' });
     }
     if (existing.paymentMethod && ['accepted', 'rejected'].includes(nextStatus) && companyAccess.error) {
       return res.status(403).json({ error: 'Seul le responsable de l’entreprise peut confirmer ou refuser un rendez-vous avec paiement.' });
     }
-    if (existing.paymentStatus === 'paid' && ['rejected', 'cancelled'].includes(nextStatus)) {
+    if (existing.paymentStatus === 'paid' && ['rejected', 'cancelled'].includes(nextStatus) && !(existing.depositMinor > 0)) {
       return res.status(409).json({ error: 'Le paiement a déjà été prélevé. Contacte l’entreprise pour gérer une annulation ou un remboursement.' });
     }
 
@@ -520,7 +872,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     }
 
     if (existing.paymentMethod && ['stripe', 'paypal'].includes(existing.paymentMethod)) {
-      const company = await Company.findById(existing.companyId).select('paymentAccounts');
+      const company = await Company.findById(existing.companyId).select('name paymentAccounts bookingSettings');
       if (!company) return res.status(404).json({ error: 'Entreprise introuvable.' });
       if (nextStatus === 'accepted' && existing.paymentStatus !== 'authorized' && existing.paymentStatus !== 'paid') {
         return res.status(409).json({ error: 'Le paiement doit être autorisé avant de confirmer ce rendez-vous.' });
@@ -539,6 +891,28 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       } else if (['rejected', 'cancelled'].includes(nextStatus) && existing.paymentStatus === 'authorized') {
         await voidOnlinePayment(existing, company);
         updatePayload.paymentStatus = 'voided';
+      } else if (['rejected', 'cancelled'].includes(nextStatus) && existing.paymentStatus === 'paid' && existing.depositMinor > 0) {
+        const refundable = isDepositRefundable({
+          settings: company.bookingSettings,
+          appointmentDate: existing.date,
+          now: new Date(),
+          rejectedByBusiness: nextStatus === 'rejected' && isCompanyManager,
+        });
+        if (refundable) {
+          try {
+            await refundPayment({
+              provider: existing.paymentMethod,
+              target: existing,
+              targetType: 'appointment',
+              company,
+              actorId: currentUser._id,
+              reason: nextStatus === 'rejected' ? 'Rendez-vous refusé par l’entreprise' : 'Annulation du rendez-vous',
+            });
+          } catch (refundError) {
+            return res.status(refundError.status || 502).json({ error: refundError.message || 'Impossible de rembourser l’acompte.' });
+          }
+        }
+        // When the cancellation happens inside the refund window, the deposit stays acquired.
       } else if (['rejected', 'cancelled'].includes(nextStatus) && existing.paymentStatus === 'unpaid') {
         updatePayload.paymentStatus = 'voided';
       }
@@ -574,6 +948,13 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       } catch (eventError) {
         console.error('APPOINTMENT_CANCELLED event persistence failed:', eventError?.message || eventError);
       }
+    }
+    if (statusChanged && ['cancelled', 'rejected'].includes(nextStatus) && existing.date) {
+      await notifyWaitlistForFreedSlot({
+        companyId: existing.companyId,
+        date: existing.date,
+        excludeUserId: currentUser._id,
+      });
     }
     if (statusChanged) {
       const companyOwnerId = String(companyAccess.company?.ownerId || '');

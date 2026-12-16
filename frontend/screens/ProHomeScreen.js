@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import {
+  AccessibilityInfo,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -24,6 +25,7 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
+import { shouldUseNativeVideo } from '../utils/nativeVideoSupport';
 import { Swipeable } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -72,15 +74,15 @@ import HeaderDecorationLayer from '../components/HeaderDecorationLayer';
 
 const { width } = Dimensions.get('window');
 // Apple style: the card sits in the middle and both neighbours show on the sides.
-const BANNER_GAP = 12;
-const BANNER_PEEK = 20;
+const BANNER_GAP = 2;
+const BANNER_PEEK = 34;
 const BANNER_SIDE_PADDING = BANNER_PEEK + BANNER_GAP;
 const BANNER_CARD_WIDTH = width - BANNER_SIDE_PADDING * 2;
 const BANNER_SNAP_INTERVAL = BANNER_CARD_WIDTH + BANNER_GAP;
 // Same proportions as an App Store card from the Today tab.
-const BANNER_CARD_HEIGHT = Math.round(BANNER_CARD_WIDTH * 0.64);
+const BANNER_CARD_HEIGHT = Math.round(BANNER_CARD_WIDTH * 0.62);
 const GOON_LOGO_ICON = require('../assets/icon.png');
-const BANNER_AUTO_SCROLL_MS = 3800;
+const BANNER_AUTO_SCROLL_MS = 6000;
 
 // ─── Palette (reprend les couleurs de l'app) ──────────────────────────────────
 const C = {
@@ -314,7 +316,8 @@ function BannerVideo({
   nativeControls = false,
   pointerEvents,
 }) {
-  const source = useMemo(() => (uri ? { uri } : null), [uri]);
+  const nativeVideoEnabled = shouldUseNativeVideo();
+  const source = useMemo(() => (nativeVideoEnabled && uri ? { uri } : null), [nativeVideoEnabled, uri]);
 
   const safePlayerCall = useCallback((operation) => {
     try {
@@ -375,6 +378,7 @@ function BannerVideo({
   }, [audioAllowed, player, safePlayerCall]);
 
   if (!uri) return null;
+  if (!nativeVideoEnabled) return <View style={style} pointerEvents="none" />;
 
   return (
     <VideoView
@@ -382,6 +386,7 @@ function BannerVideo({
       style={style}
       contentFit={contentFit}
       nativeControls={nativeControls}
+      allowsVideoFrameAnalysis={false}
       playsInline
       pointerEvents={pointerEvents}
     />
@@ -392,6 +397,7 @@ function BannerVideo({
 function BannerCard({
   item,
   index,
+  activeIndex = null,
   scrollX,
   onPressView,
   onPressEdit,
@@ -412,25 +418,37 @@ function BannerCard({
 
   const cardScale = scrollX.interpolate({
     inputRange,
-    outputRange: [0.94, 1, 0.94],
+    outputRange: [0.95, 1, 0.95],
+    extrapolate: 'clamp',
+  });
+
+  const cardTranslateX = scrollX.interpolate({
+    inputRange,
+    outputRange: [-48, 0, 48],
     extrapolate: 'clamp',
   });
 
   const cardTranslateY = scrollX.interpolate({
     inputRange,
-    outputRange: [8, 0, 8],
+    outputRange: [12, 0, 12],
+    extrapolate: 'clamp',
+  });
+
+  const cardRotateY = scrollX.interpolate({
+    inputRange,
+    outputRange: ['-35deg', '0deg', '35deg'],
     extrapolate: 'clamp',
   });
 
   const cardOpacity = scrollX.interpolate({
     inputRange,
-    outputRange: [0.86, 1, 0.86],
+    outputRange: [0.84, 1, 0.84],
     extrapolate: 'clamp',
   });
 
   const contentParallax = scrollX.interpolate({
     inputRange,
-    outputRange: [14, 0, -14],
+    outputRange: [6, 0, -6],
     extrapolate: 'clamp',
   });
 
@@ -464,6 +482,8 @@ function BannerCard({
     videosEnabled &&
     item?.mediaType === 'video' &&
     hasSafeMediaUrl;
+  // Only the centered card plays its video; neighbours keep the still poster.
+  const isActiveCard = activeIndex == null || index === activeIndex;
   // With an image, the poster carries its own text: nothing is drawn on top of it.
   const hasMedia = showImage || showVideo;
   // A still frame keeps the card visible while the video loads, and for neighbours.
@@ -486,11 +506,16 @@ function BannerCard({
 
   return (
     <Animated.View
+      renderToHardwareTextureAndroid
       style={{
+        backfaceVisibility: 'hidden',
         transform: [
+          { perspective: 600 },
+          { translateX: cardTranslateX },
           { translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
-          { scale: cardScale },
           { translateY: cardTranslateY },
+          { scale: cardScale },
+          { rotateY: cardRotateY },
         ],
         opacity: Animated.multiply(cardOpacity, entrance),
       }}
@@ -502,12 +527,13 @@ function BannerCard({
         </View>
       ) : null}
       {showImage ? (
-        <ImageBackground source={{ uri: mediaUrl }} style={styles.bannerMediaBg} imageStyle={styles.bannerMediaImage}>
-        </ImageBackground>
+        <View style={styles.bannerMediaBg}>
+          <ImageBackground source={{ uri: mediaUrl }} style={styles.bannerMediaBg} imageStyle={styles.bannerMediaImage} resizeMode="cover" />
+        </View>
       ) : showVideo ? (
         <View style={styles.bannerMediaVideoWrap}>
           {posterUrl ? (
-            <Image source={{ uri: posterUrl }} style={styles.bannerMediaBg} resizeMode="cover" />
+            <ImageBackground source={{ uri: posterUrl }} style={styles.bannerMediaBg} imageStyle={styles.bannerMediaImage} resizeMode="cover" />
           ) : null}
           <BannerVideo
             uri={mediaUrl}
@@ -516,7 +542,7 @@ function BannerCard({
             looping
             autoPlay
             muted
-            isActive={showVideo}
+            isActive={showVideo && isActiveCard}
             nativeControls={false}
           />
         </View>
@@ -912,6 +938,8 @@ export default function HomeScreen() {
     }
   }, [pushSyncing, pushWarningText, refreshPushReadiness, resyncPushToken]);
   const [bannerIndex, setBannerIndex] = useState(0);
+  const bannerIndexRef = useRef(bannerIndex);
+  bannerIndexRef.current = bannerIndex;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
@@ -953,7 +981,15 @@ export default function HomeScreen() {
   const bannerIsDraggingRef = useRef(false);
   const bannerIsAnimatingRef = useRef(false);
   const bannerAutoAnimRef = useRef(null);
+  const bannerUserInteractedAtRef = useRef(0);
   const modeSwitchTimeoutRef = useRef(null);
+  const [reduceMotion, setReduceMotion] = useState(null);
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((enabled) => { if (active) setReduceMotion(enabled); }).catch(() => { if (active) setReduceMotion(true); });
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => { if (active) setReduceMotion(enabled); });
+    return () => { active = false; subscription.remove(); };
+  }, []);
 
   // Read the scroll position from the animated value, not from the native event.
   // The native event of a native-driven scroll is released before this listener runs.
@@ -1027,6 +1063,12 @@ export default function HomeScreen() {
   );
 
   const [bannerMediaVersion, setBannerMediaVersion] = useState(0);
+  // Keep this component type stable: a new function on bannerIndex change remounts every cell and flashes the media.
+  const renderBannerCell = useCallback(({ children, index, style, onLayout }) => (
+    <View style={[style, { zIndex: index === bannerIndexRef.current ? 2 : 0 }]} onLayout={onLayout}>
+      {children}
+    </View>
+  ), []);
   useEffect(() => {
     loadBannerMediaMap();
     return subscribeBannerMedia(() => setBannerMediaVersion((version) => version + 1));
@@ -1495,6 +1537,13 @@ export default function HomeScreen() {
       return;
     }
 
+    if (reduceMotion !== false) {
+      bannerCurrentOffsetRef.current = targetOffset;
+      bannerListRef.current?.scrollToOffset?.({ offset: targetOffset, animated: false });
+      setBannerIndex(boundedIndex);
+      return;
+    }
+
     bannerAutoAnimRef.current?.stop?.();
     bannerIsAnimatingRef.current = true;
     bannerAutoDriver.stopAnimation();
@@ -1523,20 +1572,26 @@ export default function HomeScreen() {
       bannerCurrentOffsetRef.current = targetOffset;
       setBannerIndex(boundedIndex);
     });
-  }, [bannerAutoDriver, activeBanners.length]);
+  }, [bannerAutoDriver, activeBanners.length, reduceMotion]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (activeBanners.length <= 1) return undefined;
 
     const intervalId = setInterval(() => {
       if (bannerIsDraggingRef.current || bannerIsAnimatingRef.current) return;
+      if (Date.now() - bannerUserInteractedAtRef.current < BANNER_AUTO_SCROLL_MS) return;
       const currentIndex = Math.round(bannerCurrentOffsetRef.current / BANNER_SNAP_INTERVAL);
       const nextIndex = (currentIndex + 1) % activeBanners.length;
       animateBannerToIndex(nextIndex);
     }, BANNER_AUTO_SCROLL_MS);
 
-    return () => clearInterval(intervalId);
-  }, [animateBannerToIndex, activeBanners.length]);
+    return () => {
+      clearInterval(intervalId);
+      bannerAutoAnimRef.current?.stop?.();
+      bannerAutoDriver.stopAnimation();
+      bannerIsAnimatingRef.current = false;
+    };
+  }, [animateBannerToIndex, activeBanners.length, bannerAutoDriver]));
 
   const openCreateBanner = () => {
     setBannerEditId(null);
@@ -2424,6 +2479,7 @@ export default function HomeScreen() {
         {activeBanners.length > 0 && <Animated.FlatList
           ref={bannerListRef}
           data={activeBanners}
+          CellRendererComponent={renderBannerCell}
           horizontal
           snapToInterval={BANNER_SNAP_INTERVAL}
           decelerationRate="fast"
@@ -2432,11 +2488,12 @@ export default function HomeScreen() {
           showsHorizontalScrollIndicator={false}
           scrollEventThrottle={16}
           keyExtractor={(item, i) => String(item?._id || item?.id || i)}
-          extraData={bannerMediaVersion}
+          extraData={`${bannerMediaVersion}:${bannerIndex}`}
           renderItem={({ item, index }) => (
             <BannerCard
               item={item}
               index={index}
+              activeIndex={bannerIndex}
               scrollX={bannerScrollX}
               onPressView={() => setBannerStoryIndex(index)}
               canManage={String(item?.ownerId?._id || item?.ownerId || '') === String(user?._id || '')}
@@ -2456,12 +2513,15 @@ export default function HomeScreen() {
           onScrollBeginDrag={() => {
             bannerIsDraggingRef.current = true;
             bannerIsAnimatingRef.current = false;
+            bannerUserInteractedAtRef.current = Date.now();
             bannerAutoAnimRef.current?.stop?.();
           }}
           onScrollEndDrag={() => {
             bannerIsDraggingRef.current = false;
+            bannerUserInteractedAtRef.current = Date.now();
           }}
           onMomentumScrollEnd={e => {
+            if (bannerIsAnimatingRef.current) return;
             const nextIndex = Math.round(e.nativeEvent.contentOffset.x / BANNER_SNAP_INTERVAL);
             const clampedIndex = Math.max(0, Math.min(nextIndex, activeBanners.length - 1));
             bannerCurrentOffsetRef.current = clampedIndex * BANNER_SNAP_INTERVAL;
@@ -2471,7 +2531,7 @@ export default function HomeScreen() {
           contentContainerStyle={{ paddingHorizontal: BANNER_SIDE_PADDING, gap: BANNER_GAP }}
         />}
         {/* Indicateurs */}
-        {activeBanners.length > 0 && <View style={styles.dots}>
+        {activeBanners.length > 1 && <View style={styles.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           {activeBanners.map((_, i) => (
             <View key={i} style={[styles.dot, i === bannerIndex && styles.dotActive]} />
           ))}

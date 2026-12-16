@@ -48,6 +48,43 @@ const serviceAreaSchema = new mongoose.Schema({
   cities: { type: [{ type: String, trim: true, maxlength: 80 }], default: [] },
 }, { _id: false });
 
+const bookingWeeklyDaySchema = new mongoose.Schema({
+  day: { type: Number, min: 0, max: 6, required: true },
+  closed: { type: Boolean, default: true },
+  open: { type: String, default: '09:00', trim: true, maxlength: 5 },
+  close: { type: String, default: '17:00', trim: true, maxlength: 5 },
+  breakStart: { type: String, default: '', trim: true, maxlength: 5 },
+  breakEnd: { type: String, default: '', trim: true, maxlength: 5 },
+}, { _id: false });
+
+const bookingExceptionSchema = new mongoose.Schema({
+  date: { type: String, required: true, trim: true, maxlength: 10 },
+  closed: { type: Boolean, default: true },
+  open: { type: String, default: '', trim: true, maxlength: 5 },
+  close: { type: String, default: '', trim: true, maxlength: 5 },
+  reason: { type: String, default: '', trim: true, maxlength: 80 },
+}, { _id: false });
+
+const bookingSettingsSchema = new mongoose.Schema({
+  enabled: { type: Boolean, default: false },
+  slotDurationMinutes: { type: Number, min: 5, max: 480, default: 60 },
+  bufferMinutes: { type: Number, min: 0, max: 240, default: 10 },
+  minNoticeMinutes: { type: Number, min: 0, max: 43200, default: 120 },
+  maxAdvanceDays: { type: Number, min: 1, max: 365, default: 60 },
+  maxParallelBookings: { type: Number, min: 1, max: 50, default: 1 },
+  autoAccept: { type: Boolean, default: false },
+  timezone: { type: String, default: 'Africa/Libreville', trim: true, maxlength: 64 },
+  weekly: { type: [bookingWeeklyDaySchema], default: [] },
+  exceptions: { type: [bookingExceptionSchema], default: [] },
+  deposit: {
+    enabled: { type: Boolean, default: false },
+    type: { type: String, enum: ['fixed', 'percent'], default: 'percent' },
+    value: { type: Number, min: 0, max: 100000, default: 20 },
+    minAmount: { type: Number, min: 0, max: 100000, default: 0 },
+    refundWindowHours: { type: Number, min: 0, max: 720, default: 24 },
+  },
+}, { _id: false });
+
 const companySchema = new mongoose.Schema(
   {
     name: { type: String, required: true },
@@ -61,6 +98,7 @@ const companySchema = new mongoose.Schema(
     state: { type: String, trim: true, default: '', maxlength: 120 },
     country: { type: String, trim: true, default: '', maxlength: 120 },
     openingHours: { type: String, trim: true, default: '', maxlength: 180 },
+    bookingSettings: { type: bookingSettingsSchema, default: () => ({}) },
     businessTypeId: { type: String, trim: true, default: '' },
     aiContentDraft: { type: aiContentDraftSchema, default: undefined, select: false },
     platformConfig: {

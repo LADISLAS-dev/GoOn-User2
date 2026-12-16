@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import { ArrowUpRight, CalendarDays, CheckSquare, CreditCard, FileText, Grid2X2, Package, Pencil, ShoppingBag, Sparkles, UsersRound } from 'lucide-react-native';
+import { ArrowUpRight, CalendarClock, CalendarDays, CheckSquare, CreditCard, FileText, Grid2X2, Package, Pencil, ShoppingBag, Sparkles, UsersRound } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
 import { getAppointmentsByCompany, getBusinessTasks, getCompanyById, getProducts, getSalesOrders } from '../services/api';
 import { getCategoryLabel } from '../utils/categoryLabels';
@@ -129,6 +129,7 @@ export default function ProBusinessDashboardScreen({ companyId, moduleConfigs = 
     { key: 'info', icon: Pencil, label: copy.editInfo, onPress: () => navigation.navigate('CompanyOverview', { companyId, editInfo: true }), color: categoryVisual.accent },
     { key: 'services', icon: Sparkles, label: copy.manageServices, onPress: goToStorefront, color: categoryVisual.accent },
     ...(hasModule('appointments') ? [{ key: 'appointments', icon: CalendarDays, label: copy.appointments, onPress: () => navigateToModule('Booking'), color: COLORS.green }] : []),
+    ...(hasModule('appointments') ? [{ key: 'booking-settings', icon: CalendarClock, label: isFrench ? 'Horaires & réservations' : 'Hours & booking', onPress: () => navigation.navigate('ProBookingSettings', { companyId }), color: COLORS.violetLight }] : []),
     ...(hasModule('sales_orders') ? [{ key: 'sales', icon: ShoppingBag, label: copy.sales, onPress: () => navigateToModule('SalesOrders'), color: COLORS.amber }] : []),
     ...(hasModule('inventory') ? [{ key: 'inventory', icon: Package, label: copy.inventory, onPress: () => navigateToModule('Inventory'), color: COLORS.accent }] : []),
     ...(hasModule('tasks') ? [{ key: 'tasks', icon: CheckSquare, label: copy.tasks, onPress: () => navigateToModule('Tasks'), color: COLORS.green }] : []),

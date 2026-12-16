@@ -43,6 +43,7 @@ const {
 const { normalizePlatformConfig } = require('../services/platformTemplateService');
 const { businessEventEngine } = require('../services/businessEventEngine');
 const { removePublicationViews } = require('../services/publicationViewCleanup');
+const { getPublicBookingSettings, normalizeBookingSettings } = require('../services/appointmentAvailabilityService');
 const { getUniqueBusinessContentViews } = require('../services/publicationViewCounts');
 const { buildCoordinateFilter, distanceBetweenCoordinatesKm, isValidCoordinate } = require('../services/nearbyBusinessService');
 const {
@@ -1316,6 +1317,99 @@ router.delete('/:id/follow', authMiddleware, async (req, res) => {
   }
 });
 
+const serializeBookingServices = (services = []) => (Array.isArray(services) ? services : [])
+  .filter((service) => service && service.name)
+  .map((service) => ({
+    _id: String(service._id),
+    name: String(service.name),
+    price: Number(service.price) > 0 ? Number(service.price) : 0,
+  }));
+
+router.get('/:id/booking-settings', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    const access = await resolveCompanyAccess({
+      firebaseUid: req.user?.uid,
+      companyId: req.params.id,
+      permission: 'appointments:read',
+    });
+    if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+    const settings = normalizeBookingSettings(access.company.bookingSettings);
+    return res.json({
+      success: true,
+      bookingSettings: getPublicBookingSettings(settings),
+      services: serializeBookingServices(access.company.services),
+    });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger les réglages de réservation.' });
+  }
+});
+
+router.patch('/:id/booking-settings', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Identifiant d’entreprise invalide.' });
+    const access = await resolveCompanyAccess({
+      firebaseUid: req.user?.uid,
+      companyId: req.params.id,
+      permission: 'appointments:manage',
+    });
+    if (access.error) return res.status(access.error.status).json({ error: access.error.message });
+    // Accept both a raw settings object and a { bookingSettings } wrapper for backward compatibility.
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const settingsInput = body.bookingSettings && typeof body.bookingSettings === 'object' && !Array.isArray(body.bookingSettings)
+      ? body.bookingSettings
+      : body;
+    const settings = normalizeBookingSettings(settingsInput, access.company.bookingSettings);
+    const companyServices = Array.isArray(access.company.services) ? access.company.services : [];
+    const servicePriceUpdates = [];
+    if (Array.isArray(body.servicePrices)) {
+      for (const item of body.servicePrices) {
+        const serviceId = String(item?.serviceId || item?._id || '').trim();
+        if (!serviceId || !companyServices.some((service) => String(service._id) === serviceId)) {
+          return res.status(400).json({ error: 'Service introuvable pour ce prix.' });
+        }
+        const price = Number(item?.price);
+        if (!Number.isFinite(price) || price < 0) {
+          return res.status(400).json({ error: 'Prix de service invalide.' });
+        }
+        servicePriceUpdates.push({ serviceId, price });
+      }
+    }
+    const updated = await Company.findByIdAndUpdate(
+      access.company._id,
+      { $set: { bookingSettings: settings } },
+      { new: true, runValidators: true },
+    ).select('bookingSettings services').lean();
+    if (!updated) return res.status(404).json({ error: 'Entreprise introuvable.' });
+    if (servicePriceUpdates.length) {
+      await Company.bulkWrite(servicePriceUpdates.map(({ serviceId, price }) => ({
+        updateOne: {
+          filter: { _id: access.company._id, 'services._id': serviceId },
+          update: { $set: { 'services.$.price': price } },
+        },
+      })));
+    }
+    const finalCompany = servicePriceUpdates.length
+      ? await Company.findById(access.company._id).select('services').lean()
+      : updated;
+    await logAuditEvent(req, {
+      companyId: access.company._id,
+      actorId: access.user?._id,
+      action: 'company.booking_settings.update',
+      entityType: 'company',
+      entityId: access.company._id,
+      changedFields: servicePriceUpdates.length ? ['bookingSettings', 'services.price'] : ['bookingSettings'],
+    }).catch(() => null);
+    return res.json({
+      success: true,
+      bookingSettings: getPublicBookingSettings(settings),
+      services: serializeBookingServices(finalCompany?.services),
+    });
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message || 'Impossible d’enregistrer les réglages de réservation.' });
+  }
+});
+
 router.get('/:id', async (req, res) => {
   try {
     const requesterContext = await resolveRequesterContextFromToken(req);
@@ -1433,7 +1527,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     // Vérifier la propriété
     // Ne pas dépendre de populate() ici: si la relation User est incomplète,
     // populate peut masquer ownerId et provoquer des faux "access denied".
-    const company = await Company.findById(id).select('ownerId categoryId categoryIds businessTypeId setupStatus profileValidatedAt location neighborhood city state country serviceArea openingHours deliveryZones carouselImages galleryImages updatedAt archive');
+    const company = await Company.findById(id).select('ownerId categoryId categoryIds businessTypeId setupStatus profileValidatedAt location neighborhood city state country serviceArea openingHours deliveryZones carouselImages galleryImages updatedAt archive bookingSettings');
     if (!company) {
       return res.status(404).json({ error: 'Entreprise non trouvée' });
     }
@@ -1492,6 +1586,14 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     // Construire le payload
     const payload = { ...req.body };
 
+    if (Object.prototype.hasOwnProperty.call(payload, 'bookingSettings')) {
+      try {
+        payload.bookingSettings = normalizeBookingSettings(payload.bookingSettings, company.bookingSettings);
+      } catch (settingsError) {
+        return res.status(settingsError.status || 400).json({ error: settingsError.message });
+      }
+    }
+
     // Backward compatibility with legacy clients sending `images` for gallery.
     if (payload.galleryImages === undefined && Array.isArray(payload.images)) {
       payload.galleryImages = payload.images;
@@ -1520,6 +1622,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       'categoryIds',
       'beautyServiceCategories',
       'serviceCategories',
+      'bookingSettings',
       'logo',
       'backgroundImage',
       'carouselImages',

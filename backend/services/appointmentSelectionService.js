@@ -48,7 +48,15 @@ function priceAppointmentServiceSelections(selections, companyServices = [], ren
     if (!service || !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(unitPriceMinor) || unitPriceMinor <= 0) {
       throw invalidSelection('Un tarif valide est requis pour chaque prestation payée.');
     }
-    const lineTotalMinor = unitPriceMinor * selection.quantity * rentalDays;
+    const priceUnit = ['day', 'week', 'month'].includes(String(service.priceUnit || '').toLowerCase())
+      ? String(service.priceUnit).toLowerCase()
+      : 'day';
+    const billingUnits = priceUnit === 'week'
+      ? Math.ceil(rentalDays / 7)
+      : priceUnit === 'month'
+        ? Math.ceil(rentalDays / 30)
+        : rentalDays;
+    const lineTotalMinor = unitPriceMinor * selection.quantity * billingUnits;
     if (!Number.isSafeInteger(lineTotalMinor) || !Number.isSafeInteger(totalMinor + lineTotalMinor)) {
       throw invalidSelection('Le total du rendez-vous est trop élevé.');
     }
@@ -63,6 +71,7 @@ function priceAppointmentServiceSelections(selections, companyServices = [], ren
       categoryId: String(service.categoryId || '').trim().slice(0, 36),
       category: String(service.category || '').trim().slice(0, 36),
       price: unitPriceMinor / 100,
+      priceUnit,
       selectedImage: serviceImages.includes(selection.selectedImage) ? selection.selectedImage : serviceImages[0] || '',
     };
   });

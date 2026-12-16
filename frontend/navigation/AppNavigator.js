@@ -51,6 +51,7 @@ import ProfileScreen   from "../screens/ProfileScreen";
 import ProProfileScreen from "../screens/ProProfileScreen";
 import PaymentMethodsScreen from "../screens/PaymentMethodsScreen";
 import ProPaymentSettingsScreen from "../screens/ProPaymentSettingsScreen";
+import ProBookingSettingsScreen from "../screens/ProBookingSettingsScreen";
 import MyOrdersScreen from "../screens/MyOrdersScreen";
 import GoOnRewardsScreen from "../screens/GoOnRewardsScreen";
 import GoOnRewardDetailScreen from "../screens/GoOnRewardDetailScreen";
@@ -290,7 +291,7 @@ function MainTabs({ route }) {
         name="CompanyHome"
         options={({ route }) => {
           const nestedRoute = getFocusedRouteNameFromRoute(route) ?? "CompanyOverview";
-          const hideTabBarRoutes = ['ServiceDetail', 'CreateAppointment', 'AppointmentDetails', 'CompanyPaymentSettings'];
+          const hideTabBarRoutes = ['ServiceDetail', 'CreateAppointment', 'AppointmentDetails', 'CompanyPaymentSettings', 'ProBookingSettings'];
           return {
             tabBarLabel: "Home",
             tabBarStyle: hideTabBarRoutes.includes(nestedRoute) ? { display: "none" } : undefined,
@@ -381,6 +382,8 @@ function ProCompanyTabStack({ route, moduleConfigs, isRestaurantCompany, isBeaut
             'CompanyHome',
             'CompanyOverview',
             'CompanyPaymentSettings',
+            'ProBookingSettings',
+            'AIContentDraft',
             'AppointmentDetails',
             'CreateAppointment',
             'ServiceDetail',
@@ -440,6 +443,11 @@ function ProCompanyTabStack({ route, moduleConfigs, isRestaurantCompany, isBeaut
       <CompanyStack.Screen
         name="CompanyPaymentSettings"
         component={ProPaymentSettingsScreen}
+        initialParams={{ companyId }}
+      />
+      <CompanyStack.Screen
+        name="ProBookingSettings"
+        component={ProBookingSettingsScreen}
         initialParams={{ companyId }}
       />
       <CompanyStack.Screen name="ServiceDetail" component={ProServiceDetailScreen} />
@@ -559,7 +567,7 @@ function ProMainTabs({ route }) {
         name="CompanyHome"
         options={({ route }) => {
           const nestedRoute = getFocusedRouteNameFromRoute(route) ?? "CompanyOverview";
-          const hideTabBarRoutes = ['ServiceDetail', 'CreateAppointment', 'AppointmentDetails', 'CompanyPaymentSettings'];
+          const hideTabBarRoutes = ['ServiceDetail', 'CreateAppointment', 'AppointmentDetails', 'CompanyPaymentSettings', 'ProBookingSettings'];
           return {
             tabBarLabel: "Home",
             tabBarStyle: hideTabBarRoutes.includes(nestedRoute) ? { display: "none" } : undefined,

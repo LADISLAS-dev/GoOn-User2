@@ -13,7 +13,8 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRoute, useNavigation, useFocusEffect } from "@react-navigation/native";
-import api, { getCompanyById } from "../services/api";
+import api, { getCompanyAppointmentStats, getCompanyById } from "../services/api";
+import { CalendarClock } from "lucide-react-native";
 import { Image } from "react-native";
 import { API_URL } from "../env";
 import { useUser } from "../context/UserContext";
@@ -69,6 +70,7 @@ const getStatusStyles = (t) => ({
   pending: { bg: "#FEF3C7", color: AMBER, label: t('statusPending', 'En attente') },
   cancelled: { bg: "#FFE4E6", color: RED, label: t('statusCancelled', 'Annule') },
   rejected: { bg: "#FFE4E6", color: RED, label: t('statusRejected', 'Refuse') },
+  no_show: { bg: "#FFE4E6", color: RED, label: t('statusNoShow', 'Absent') },
   completed: { bg: BRAND_SOFT, color: BRAND_DARK, label: t('statusCompleted', 'Finalise') },
 });
 
@@ -179,6 +181,7 @@ export default function BookingScreen(props) {
 
   const [company, setCompany]         = useState(null);
   const [appointments, setAppointments] = useState([]);
+  const [statsOverview, setStatsOverview] = useState(null);
   const [selectedBeautyDay, setSelectedBeautyDay] = useState('');
   const [loading, setLoading]         = useState(true);
   const [refreshing, setRefreshing]   = useState(false);
@@ -229,6 +232,8 @@ export default function BookingScreen(props) {
         (a, b) => new Date(a.date) - new Date(b.date)
       );
       setAppointments(sorted);
+      const overview = await getCompanyAppointmentStats(companyId).catch(() => null);
+      if (overview) setStatsOverview(overview);
     } catch (e) {
       console.warn("BookingScreen load error:", e);
     } finally {
@@ -352,6 +357,15 @@ export default function BookingScreen(props) {
     });
   };
 
+  const goToBookingSettings = () => {
+    if (!companyId) return;
+    navigation.navigate("CompanyHome", {
+      screen: "ProBookingSettings",
+      params: { companyId },
+    });
+  };
+  const isFrenchCopy = activeLanguage === 'fr';
+
   // ── Pas de companyId → état vide générique ──────────────────────────────────
   if (!companyId) {
     return (
@@ -398,13 +412,25 @@ export default function BookingScreen(props) {
             </View>
           </View>
 
-          <TouchableOpacity
-            style={[styles.headerBookingBtn, isBeautyCompany && styles.beautyHeaderBookingBtn]}
-            onPress={() => goToCreate()}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.headerBookingBtnText, isBeautyCompany && styles.beautyHeaderBookingBtnText]}>+ {t('reserveService')}</Text>
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              style={styles.headerSettingsBtn}
+              onPress={goToBookingSettings}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={isFrenchCopy ? 'Horaires et réservations' : 'Hours and booking'}
+            >
+              <CalendarClock size={15} color="#fff" />
+              <Text style={styles.headerSettingsBtnText}>{isFrenchCopy ? 'Horaires' : 'Hours'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.headerBookingBtn, isBeautyCompany && styles.beautyHeaderBookingBtn]}
+              onPress={() => goToCreate()}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.headerBookingBtnText, isBeautyCompany && styles.beautyHeaderBookingBtnText]}>+ {t('reserveService')}</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={styles.statsRow}>
@@ -452,6 +478,36 @@ export default function BookingScreen(props) {
         contentContainerStyle={styles.list}
         ListHeaderComponent={
           <View>
+            {statsOverview ? (
+              <View style={styles.insightsCard}>
+                <View style={styles.insightsHead}>
+                  <Text style={styles.insightsTitle}>{isFrenchCopy ? 'Aperçu des réservations' : 'Booking overview'}</Text>
+                  {statsOverview.topHours?.[0] ? (
+                    <Text style={styles.insightsPeak}>
+                      {isFrenchCopy ? 'Pic ' : 'Peak '}{statsOverview.topHours[0].hour}
+                    </Text>
+                  ) : null}
+                </View>
+                <View style={styles.insightsRow}>
+                  <View style={styles.insightItem}>
+                    <Text style={styles.insightValue}>{statsOverview.fillRate !== null && statsOverview.fillRate !== undefined ? `${statsOverview.fillRate}%` : '—'}</Text>
+                    <Text style={styles.insightLabel}>{isFrenchCopy ? 'Remplissage' : 'Fill rate'}</Text>
+                  </View>
+                  <View style={styles.insightItem}>
+                    <Text style={[styles.insightValue, { color: AMBER }]}>{statsOverview.cancellationRate ?? 0}%</Text>
+                    <Text style={styles.insightLabel}>{isFrenchCopy ? 'Annulations' : 'Cancelled'}</Text>
+                  </View>
+                  <View style={styles.insightItem}>
+                    <Text style={[styles.insightValue, { color: RED }]}>{statsOverview.noShow ?? 0}</Text>
+                    <Text style={styles.insightLabel}>{isFrenchCopy ? 'Absences' : 'No-shows'}</Text>
+                  </View>
+                  <View style={styles.insightItem}>
+                    <Text style={[styles.insightValue, { color: GREEN }]}>${((statsOverview.revenueMinor || 0) / 100).toFixed(0)}</Text>
+                    <Text style={styles.insightLabel}>{isFrenchCopy ? 'Encaissé' : 'Collected'}</Text>
+                  </View>
+                </View>
+              </View>
+            ) : null}
             {isBeautyCompany && beautyDayChoices.length ? (
               <View style={styles.beautyDaysWrap}>
                 <Text style={styles.beautyDayHeading}>{beautyCopy.appointments}</Text>
@@ -568,8 +624,11 @@ const styles = StyleSheet.create({
     left: -20,
     bottom: -50,
   },
-  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  headerIdentityWrap: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1 },
+  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  headerIdentityWrap: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  headerSettingsBtn: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 9, backgroundColor: "rgba(255,255,255,0.18)" },
+  headerSettingsBtnText: { color: "#fff", fontSize: 10, fontWeight: "800" },
   headerLogo: { width: 48, height: 48, borderRadius: 14, backgroundColor: "#fff" },
   headerLogoPlaceholder: {
     width: 48, height: 48, borderRadius: 14,
@@ -623,6 +682,14 @@ const styles = StyleSheet.create({
   serviceChipPrice: { fontSize: 13, fontWeight: "800", color: BRAND_DARK },
 
   list: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 110 },
+  insightsCard: { backgroundColor: "#fff", borderRadius: 16, borderWidth: 1, borderColor: "#EDE0F7", padding: 12, marginBottom: 12 },
+  insightsHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
+  insightsTitle: { fontSize: 12, fontWeight: "800", color: "#4B3566", textTransform: "uppercase", letterSpacing: 0.4 },
+  insightsPeak: { fontSize: 11, fontWeight: "700", color: BRAND },
+  insightsRow: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+  insightItem: { flex: 1, alignItems: "center" },
+  insightValue: { fontSize: 16, fontWeight: "800", color: "#1F1F2D" },
+  insightLabel: { fontSize: 10, fontWeight: "600", color: "#7A7392", marginTop: 2, textAlign: "center" },
 
   filtersWrap: { marginBottom: 12 },
   filterChip: {
