@@ -8,6 +8,7 @@ const {
   getStoreDownloads,
   normalizePrivateKey,
   parseAppleDownloads,
+  parseGoogleCountries,
   parseGoogleInstalls,
 } = require('../services/storeDownloadService');
 
@@ -72,6 +73,40 @@ test('Google Play installs parser reads UTF-16 reports and sums daily installs',
   assert.equal(parsed.totalInstalls, 20);
   assert.equal(parsed.totalUserInstalls, 18);
   assert.equal(parsed.totalUninstalls, 3);
+});
+
+test('Apple downloads parser aggregates downloads by territory without updates', () => {
+  const tsv = [
+    'Date\tApp Apple Identifier\tDownload Type\tTerritory\tCounts',
+    '2026-12-01\t6783525610\tFirst-time Download\tFRA\t6',
+    '2026-12-01\t6783525610\tRedownload\tFRA\t2',
+    '2026-12-01\t6783525610\tAuto-update\tFRA\t90',
+    '2026-12-01\t6783525610\tFirst-time Download\tUSA\t5',
+    '2026-12-02\t6783525610\tFirst-time Download\tUSA\t7',
+  ].join('\n');
+  const parsed = parseAppleDownloads([[tsv], [tsv]]);
+  assert.equal(parsed.totalDownloads, 20);
+  assert.equal(parsed.countryCount, 2);
+  assert.deepEqual(parsed.countries, [
+    { country: 'USA', downloads: 12 },
+    { country: 'FRA', downloads: 8 },
+  ]);
+});
+
+test('Google Play country parser sums installs per country from UTF-16 CSV', () => {
+  const csv = [
+    'Date,Package Name,Country,Daily Device Installs,Daily User Installs',
+    '2026-11-01,com.notificationapp.test,France,12,11',
+    '2026-11-02,com.notificationapp.test,France,5,4',
+    '2026-11-02,com.notificationapp.test,Canada,3,3',
+  ].join('\r\n');
+  const utf16 = Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from(csv, 'utf16le')]);
+  const { decodeReportBuffer } = require('../services/storeDownloadService');
+  const parsed = parseGoogleCountries([decodeReportBuffer(utf16)]);
+  assert.deepEqual(parsed, [
+    { country: 'France', installs: 17 },
+    { country: 'Canada', installs: 3 },
+  ]);
 });
 
 test('store configuration reports missing credentials without exposing secrets', (context) => {
@@ -167,6 +202,12 @@ test('Google Play integration reads UTF-16 installs reports from Cloud Storage',
     '2026-11-02,com.notificationapp.test,110,90,8,2,0,100,103,7,2',
   ].join('\r\n');
   const utf16 = Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from(csv, 'utf16le')]);
+  const countryCsv = [
+    'Date,Package Name,Country,Daily Device Installs,Daily User Installs',
+    '2026-11-01,com.notificationapp.test,France,9,8',
+    '2026-11-01,com.notificationapp.test,Belgique,3,3',
+  ].join('\r\n');
+  const countryUtf16 = Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from(countryCsv, 'utf16le')]);
   const fetchImpl = async (url, options = {}) => {
     const textUrl = String(url);
     if (textUrl === 'https://oauth2.googleapis.com/token') {
@@ -176,14 +217,15 @@ test('Google Play integration reads UTF-16 installs reports from Cloud Storage',
     }
     if (textUrl.includes('storage.googleapis.com/storage/v1/b/')) {
       assert.equal(options.headers.Authorization, 'Bearer google-token');
-      if (textUrl.includes('&alt=media')) {
-        return { ok: true, status: 200, arrayBuffer: async () => utf16.buffer.slice(utf16.byteOffset, utf16.byteOffset + utf16.byteLength) };
+      if (textUrl.includes('alt=media')) {
+        const body = decodeURIComponent(textUrl).includes('_country.csv') ? countryUtf16 : utf16;
+        return { ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) };
       }
       if (textUrl.includes('/o?')) {
-        return { ok: true, status: 200, json: async () => ({ items: [{ name: 'stats/installs/installs_com.notificationapp.test_202611_overview.csv' }] }) };
-      }
-      if (textUrl.includes('/o/stats')) {
-        return { ok: true, status: 200, arrayBuffer: async () => utf16.buffer.slice(utf16.byteOffset, utf16.byteOffset + utf16.byteLength) };
+        return { ok: true, status: 200, json: async () => ({ items: [
+          { name: 'stats/installs/installs_com.notificationapp.test_202611_overview.csv' },
+          { name: 'stats/installs/installs_com.notificationapp.test_202611_country.csv' },
+        ] }) };
       }
     }
     throw new Error(`Unexpected URL: ${textUrl}`);
@@ -195,5 +237,10 @@ test('Google Play integration reads UTF-16 installs reports from Cloud Storage',
   assert.equal(data.google.totalUninstalls, 3);
   assert.equal(data.google.periodStart, '2026-11-01');
   assert.equal(data.google.reportMonth, '202611');
+  assert.equal(data.google.countryMonths, 1);
+  assert.deepEqual(data.google.countries, [
+    { country: 'France', installs: 9 },
+    { country: 'Belgique', installs: 3 },
+  ]);
   assert.equal(data.apple.status, 'not_configured');
 });

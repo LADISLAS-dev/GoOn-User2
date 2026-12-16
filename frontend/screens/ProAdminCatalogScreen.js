@@ -20,6 +20,7 @@ import {
   getAdminAuditLogs,
   getAdminBusinesses,
   getAdminCatalog,
+  getAdminLiveUsers,
   getAdminOverview,
   getAdminRestaurantPayments,
   getAdminStoreDownloads,
@@ -42,6 +43,16 @@ const COLORS = {
 };
 
 const EMPTY_TYPE = { key: '', en: '', fr: '', icon: '🏢', moduleKeys: [], active: true, sortOrder: 100 };
+
+function formatLiveAgo(value, isFrench) {
+  if (!value) return '—';
+  const minutes = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60000));
+  if (Number.isNaN(minutes)) return '—';
+  if (minutes < 1) return isFrench ? 'à l’instant' : 'just now';
+  if (minutes < 60) return isFrench ? `il y a ${minutes} min` : `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  return isFrench ? `il y a ${hours} h` : `${hours} h ago`;
+}
 
 function formatPaymentAmount(amountMinor, currency, locale) {
   const code = currency || 'XOF';
@@ -76,6 +87,9 @@ export default function ProAdminCatalogScreen() {
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
   const [storeDownloads, setStoreDownloads] = useState(null);
   const [isLoadingDownloads, setIsLoadingDownloads] = useState(false);
+  const [liveData, setLiveData] = useState(null);
+  const [isLoadingLive, setIsLoadingLive] = useState(false);
+  const [liveError, setLiveError] = useState('');
   const [selectedUser, setSelectedUser] = useState(null);
   const [userDetailLoading, setUserDetailLoading] = useState(false);
   const [userReason, setUserReason] = useState('');
@@ -92,7 +106,8 @@ export default function ProAdminCatalogScreen() {
   const copy = isFrench
     ? {
         title: 'Administration GoOn', subtitle: 'Domaines métier, modules et historique plateforme.',
-        overview: 'Vue globale', downloads: 'Téléchargements', users: 'Utilisateurs', businesses: 'Entreprises', types: 'Domaines', modules: 'Modules', audit: 'Historique', payments: 'Paiements restaurant', addType: 'Nouveau domaine',
+        overview: 'Vue globale', live: 'Connectés', downloads: 'Téléchargements', users: 'Utilisateurs', businesses: 'Entreprises', types: 'Domaines', modules: 'Modules', audit: 'Historique', payments: 'Paiements restaurant', addType: 'Nouveau domaine',
+        liveTitle: 'Utilisateurs connectés', liveAuto: 'Actualisation auto : 15 s', liveUpdated: 'Mis à jour', liveNow: 'Connectés (5 min)', liveHour: 'Dernière heure', liveDay: '24 heures', liveWeek: '7 jours', liveMonth: '30 jours', liveTotal: 'Comptes', liveNewToday: 'Nouveaux aujourd’hui', liveListTitle: 'Personnes connectées', liveLanguages: 'Langues actives (30 j)', liveEmpty: 'Aucun utilisateur actif dans les 5 dernières minutes.', liveSuspended: 'Suspendu', liveNote: 'Un utilisateur est compté connecté quand son application a envoyé une requête dans les 5 dernières minutes.',
         downloadsTitle: 'Téléchargements de l’app', refresh: 'Actualiser', appStore: 'App Store', playStore: 'Play Store', totalDownloads: 'Téléchargements sur la période', installs: 'Installations', configured: 'Configuré',
         firstTime: 'Premiers téléchargements', redownloads: 'Retéléchargements', userInstalls: 'Installations utilisateurs', uninstalls: 'Désinstallations', period: 'Période',
         downloadsPerDay: 'Téléchargements par jour', installsPerDay: 'Installations par jour', maxPerDay: 'Max',
@@ -141,7 +156,8 @@ export default function ProAdminCatalogScreen() {
       }
     : {
         title: 'GoOn administration', subtitle: 'Business types, modules and platform history.',
-        overview: 'Overview', downloads: 'Downloads', users: 'Users', businesses: 'Businesses', types: 'Business types', modules: 'Modules', audit: 'History', payments: 'Restaurant payments', addType: 'New business type',
+        overview: 'Overview', live: 'Online', downloads: 'Downloads', users: 'Users', businesses: 'Businesses', types: 'Business types', modules: 'Modules', audit: 'History', payments: 'Restaurant payments', addType: 'New business type',
+        liveTitle: 'Online users', liveAuto: 'Auto refresh: 15 s', liveUpdated: 'Updated', liveNow: 'Online (5 min)', liveHour: 'Last hour', liveDay: '24 hours', liveWeek: '7 days', liveMonth: '30 days', liveTotal: 'Accounts', liveNewToday: 'New today', liveListTitle: 'People online', liveLanguages: 'Active languages (30d)', liveEmpty: 'No user was active in the last 5 minutes.', liveSuspended: 'Suspended', liveNote: 'A user counts as online when their app sent a request in the last 5 minutes.',
         downloadsTitle: 'App downloads', refresh: 'Refresh', appStore: 'App Store', playStore: 'Play Store', totalDownloads: 'Downloads in period', installs: 'Installs', configured: 'Configured',
         firstTime: 'First-time downloads', redownloads: 'Redownloads', userInstalls: 'User installs', uninstalls: 'Uninstalls', period: 'Period',
         downloadsPerDay: 'Downloads per day', installsPerDay: 'Installs per day', maxPerDay: 'Max',
@@ -254,6 +270,19 @@ export default function ProAdminCatalogScreen() {
     }
   }, [copy.loadError]);
 
+  const loadLive = useCallback(async (silent = false) => {
+    if (!silent) setIsLoadingLive(true);
+    setLiveError('');
+    try {
+      const result = await getAdminLiveUsers();
+      setLiveData(result);
+    } catch (loadError) {
+      setLiveError(loadError?.response?.data?.error || loadError?.message || copy.loadError);
+    } finally {
+      setIsLoadingLive(false);
+    }
+  }, [copy.loadError]);
+
   const loadUsers = useCallback(async (page = 1, append = false) => {
     setIsLoadingUsers(true);
     setError('');
@@ -284,6 +313,13 @@ export default function ProAdminCatalogScreen() {
     loadStoreDownloads(false);
     return undefined;
   }, [activeSection, loadStoreDownloads, storeDownloads]);
+
+  useEffect(() => {
+    if (activeSection !== 'live') return undefined;
+    loadLive(false);
+    const timer = setInterval(() => loadLive(true), 15000);
+    return () => clearInterval(timer);
+  }, [activeSection, loadLive]);
 
   useEffect(() => {
     if (activeSection !== 'users') return undefined;
@@ -588,6 +624,20 @@ export default function ProAdminCatalogScreen() {
     );
   };
 
+  const liveStats = liveData?.stats || {};
+  const liveUsers = Array.isArray(liveData?.onlineUsers) ? liveData.onlineUsers : [];
+  const liveLanguages = Array.isArray(liveData?.languages) ? liveData.languages : [];
+  const liveWindows = [
+    { key: 'online', label: copy.liveNow, value: Number(liveStats.online || 0) },
+    { key: 'hour', label: copy.liveHour, value: Number(liveStats.lastHour || 0) },
+    { key: 'day', label: copy.liveDay, value: Number(liveStats.last24h || 0) },
+    { key: 'week', label: copy.liveWeek, value: Number(liveStats.last7d || 0) },
+    { key: 'month', label: copy.liveMonth, value: Number(liveStats.last30d || 0) },
+  ];
+  const liveUpdatedLabel = liveData?.generatedAt
+    ? new Date(liveData.generatedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : '';
+
   const sectionData = activeSection === 'users'
     ? users
     : activeSection === 'businesses'
@@ -609,7 +659,7 @@ export default function ProAdminCatalogScreen() {
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sectionTabs} contentContainerStyle={styles.sectionTabsContent}>
-        {['overview', 'downloads', 'users', 'businesses', 'types', 'modules', 'payments', 'audit'].map((section) => (
+        {['overview', 'live', 'downloads', 'users', 'businesses', 'types', 'modules', 'payments', 'audit'].map((section) => (
           <TouchableOpacity key={section} style={[styles.sectionTab, activeSection === section && styles.sectionTabActive]} onPress={() => setActiveSection(section)}>
             <Text style={[styles.sectionTabText, activeSection === section && styles.sectionTabTextActive]}>{copy[section]}</Text>
           </TouchableOpacity>
@@ -624,6 +674,66 @@ export default function ProAdminCatalogScreen() {
 
       {!!notice && <Text style={styles.notice}>{notice}</Text>}
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+
+      {activeSection === 'live' && (
+        <ScrollView contentContainerStyle={styles.overviewContent}>
+          <View style={styles.downloadsHeaderRow}>
+            <Text style={styles.permissionsHeading}>{copy.liveTitle}</Text>
+            <TouchableOpacity style={styles.refreshButton} onPress={() => loadLive(false)} disabled={isLoadingLive} accessibilityRole="button">
+              <Text style={styles.refreshButtonText}>{isLoadingLive ? '…' : copy.refresh}</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.liveAuto}>{copy.liveAuto}{liveUpdatedLabel ? ` · ${copy.liveUpdated} ${liveUpdatedLabel}` : ''}</Text>
+          {!!liveError && <Text accessibilityRole="alert" style={styles.error}>{liveError}</Text>}
+          {isLoadingLive && !liveData ? (
+            <ActivityIndicator color={COLORS.accent} style={styles.loader} />
+          ) : liveData ? (
+            <>
+              <View style={styles.statGrid}>
+                {liveWindows.map((item) => (
+                  <View key={item.key} style={styles.statItem}>
+                    <Text style={styles.statValue}>{item.value.toLocaleString(locale)}</Text>
+                    <Text style={styles.statLabel}>{item.label}</Text>
+                  </View>
+                ))}
+                <View style={styles.statItem}>
+                  <Text style={styles.statValue}>{Number(liveStats.totalUsers || 0).toLocaleString(locale)}</Text>
+                  <Text style={styles.statLabel}>{copy.liveTotal}</Text>
+                </View>
+                <View style={styles.statItem}>
+                  <Text style={styles.statValue}>{Number(liveStats.newToday || 0).toLocaleString(locale)}</Text>
+                  <Text style={styles.statLabel}>{copy.liveNewToday}</Text>
+                </View>
+              </View>
+              <Text style={styles.permissionsHeading}>{copy.liveListTitle}</Text>
+              {liveUsers.length ? liveUsers.map((user) => (
+                <View key={String(user._id)} style={styles.liveUserRow}>
+                  <View style={styles.liveUserIcon}><Text style={styles.liveUserInitial}>{(user.name || user.email || '?').slice(0, 1).toUpperCase()}</Text></View>
+                  <View style={styles.itemCopy}>
+                    <Text style={styles.itemTitle} numberOfLines={1}>{user.name || user.email}</Text>
+                    <Text style={styles.itemMeta} numberOfLines={1}>{user.email}</Text>
+                    <Text style={styles.itemMeta}>{user.language ? String(user.language).toUpperCase() : '—'}{user.adminAccessStatus === 'suspended' ? ` · ${copy.liveSuspended}` : ''}</Text>
+                  </View>
+                  <Text style={styles.liveUserTime}>{formatLiveAgo(user.lastActiveAt, isFrench)}</Text>
+                </View>
+              )) : <Text style={styles.empty}>{copy.liveEmpty}</Text>}
+              {!!liveLanguages.length && (
+                <>
+                  <Text style={styles.permissionsHeading}>{copy.liveLanguages}</Text>
+                  <View style={styles.paymentTotalsRow}>
+                    {liveLanguages.map((item) => (
+                      <View key={item.language} style={styles.liveLanguageChip}>
+                        <Text style={styles.liveLanguageText}>{String(item.language || 'inconnu').toUpperCase()} · {Number(item.count || 0).toLocaleString(locale)}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </>
+              )}
+              <Text style={styles.liveNote}>{copy.liveNote}</Text>
+            </>
+          ) : null}
+        </ScrollView>
+      )}
 
       {activeSection === 'downloads' && (
         <ScrollView contentContainerStyle={styles.overviewContent}>
@@ -829,7 +939,7 @@ export default function ProAdminCatalogScreen() {
 
       {isLoading || (activeSection === 'payments' && isLoadingPayments && !restaurantPayments.length) || (activeSection === 'users' && isLoadingUsers && !users.length) ? (
         <ActivityIndicator size="large" color={COLORS.accent} style={styles.loader} />
-      ) : activeSection !== 'overview' && (
+      ) : !['overview', 'downloads', 'live'].includes(activeSection) && (
         <FlatList
           key={activeSection}
           data={sectionData}
@@ -1081,6 +1191,14 @@ const styles = StyleSheet.create({
   dailyBarZero: { opacity: 0.35 },
   dailyChartAxis: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
   dailyChartAxisLabel: { color: COLORS.textSoft, fontSize: 8 },
+  liveAuto: { color: COLORS.textSoft, fontSize: 10, marginBottom: 8 },
+  liveUserRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  liveUserIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1EAFE' },
+  liveUserInitial: { color: COLORS.accent, fontSize: 12, fontWeight: '900' },
+  liveUserTime: { color: COLORS.textSoft, fontSize: 9, fontWeight: '700' },
+  liveLanguageChip: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
+  liveLanguageText: { color: COLORS.text, fontSize: 10, fontWeight: '700' },
+  liveNote: { color: COLORS.textSoft, fontSize: 10, lineHeight: 15, marginTop: 12 },
   configBox: { padding: 12, marginBottom: 10, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
   configTitle: { color: COLORS.text, fontSize: 13, fontWeight: '900', marginBottom: 4 },
   configMeta: { color: COLORS.textSoft, fontSize: 11, lineHeight: 16, marginTop: 4 },

@@ -752,6 +752,10 @@ export const getAdminStoreDownloads = async (params = {}) => {
   const res = await api.get('/admin/store-downloads', { params });
   return res.data?.data || null;
 };
+export const getAdminLiveUsers = async () => {
+  const res = await api.get('/admin/live-users');
+  return res.data?.data || null;
+};
 export const getAdminUsers = async (params = {}) => {
   const res = await api.get('/admin/users', { params });
   return res.data;

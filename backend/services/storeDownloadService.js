@@ -251,6 +251,20 @@ function toCount(value) {
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
+function normalizeCountry(value) {
+  const label = String(value || '').replace(/\s+/g, ' ').trim();
+  if (!label || /^(unknown|inconnu|n\/a|none|-)$/i.test(label)) return '';
+  return label.slice(0, 80);
+}
+
+function topCountries(totals, valueKey) {
+  return [...totals.entries()]
+    .filter(([, count]) => count > 0)
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .slice(0, 12)
+    .map(([country, count]) => ({ country, [valueKey]: count }));
+}
+
 function decodeReportBuffer(buffer) {
   if (buffer.length >= 2 && buffer[0] === 0xFF && buffer[1] === 0xFE) {
     return buffer.subarray(2).toString('utf16le');
@@ -272,6 +286,7 @@ function decodeReportBuffer(buffer) {
 
 function parseAppleDownloads(instancesText) {
   const byDate = new Map();
+  const countryTotals = new Map();
   for (const entry of instancesText || []) {
     const texts = Array.isArray(entry) ? entry : [entry];
     const instanceDates = new Map();
@@ -281,15 +296,24 @@ function parseAppleDownloads(instancesText) {
         if (!date) continue;
         const downloadType = String(pickField(row, ['download type']) || '').toLowerCase();
         const counts = toCount(pickField(row, ['counts', 'count']));
-        const current = instanceDates.get(date) || { firstTime: 0, redownloads: 0, updates: 0 };
-        if (downloadType.includes('first-time') || downloadType.includes('first time')) current.firstTime += counts;
-        else if (downloadType.includes('redownload')) current.redownloads += counts;
-        else current.updates += counts;
+        const country = normalizeCountry(pickField(row, ['territory', 'country', 'country/region', 'store territory']));
+        const current = instanceDates.get(date) || { firstTime: 0, redownloads: 0, updates: 0, countries: new Map() };
+        if (downloadType.includes('first-time') || downloadType.includes('first time')) {
+          current.firstTime += counts;
+          if (country && counts) current.countries.set(country, (current.countries.get(country) || 0) + counts);
+        } else if (downloadType.includes('redownload')) {
+          current.redownloads += counts;
+          if (country && counts) current.countries.set(country, (current.countries.get(country) || 0) + counts);
+        } else current.updates += counts;
         instanceDates.set(date, current);
       }
     }
     for (const [date, totals] of instanceDates.entries()) {
-      if (!byDate.has(date)) byDate.set(date, totals);
+      if (byDate.has(date)) continue;
+      byDate.set(date, totals);
+      for (const [country, count] of totals.countries.entries()) {
+        countryTotals.set(country, (countryTotals.get(country) || 0) + count);
+      }
     }
   }
   const daily = [...byDate.entries()]
@@ -305,6 +329,8 @@ function parseAppleDownloads(instancesText) {
     firstTimeDownloads: daily.reduce((sum, entry) => sum + entry.firstTimeDownloads, 0),
     redownloads: daily.reduce((sum, entry) => sum + entry.redownloads, 0),
     totalDownloads: daily.reduce((sum, entry) => sum + entry.downloads, 0),
+    countries: topCountries(countryTotals, 'downloads'),
+    countryCount: countryTotals.size,
   };
 }
 
@@ -414,6 +440,8 @@ async function fetchAppleDownloads(config, fetchImpl) {
       firstTimeDownloads: parsed.firstTimeDownloads,
       redownloads: parsed.redownloads,
       daily: parsed.daily.slice(-30),
+      countries: parsed.countries,
+      countryCount: parsed.countryCount,
     };
   } catch (error) {
     const status = Number(error?.status || 0);
@@ -483,6 +511,22 @@ function parseGoogleInstalls(texts) {
   };
 }
 
+function parseGoogleCountries(texts) {
+  const totals = new Map();
+  for (const text of texts || []) {
+    for (const row of parseDelimited(text, ',')) {
+      const date = String(pickField(row, ['date']) || '').trim();
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      const country = normalizeCountry(pickField(row, ['country', 'country/region', 'country or region']));
+      if (!country) continue;
+      const installs = toCount(pickField(row, ['daily device installs', 'daily user installs']));
+      if (!installs) continue;
+      totals.set(country, (totals.get(country) || 0) + installs);
+    }
+  }
+  return topCountries(totals, 'installs');
+}
+
 async function fetchGoogleDownloads(config, fetchImpl) {
   if (!config.configured) {
     return {
@@ -530,7 +574,7 @@ async function fetchGoogleDownloads(config, fetchImpl) {
         message: 'Aucun rapport d’installation disponible dans le bucket Google Play.',
       };
     }
-    const texts = await Promise.all(reportFiles.map(async (file) => {
+    const downloadReport = async (file) => {
       const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(config.bucket)}/o/${encodeURIComponent(file.name)}?alt=media`;
       const response = await fetchWithTimeout(fetchImpl, url, { headers });
       if (!response.ok) {
@@ -538,7 +582,14 @@ async function fetchGoogleDownloads(config, fetchImpl) {
       }
       const buffer = Buffer.from(await response.arrayBuffer());
       return decodeReportBuffer(buffer);
-    }));
+    };
+    const countryPattern = new RegExp(`^stats/installs/installs_${escapedPackage}_(\\d{6})_country\\.csv$`, 'i');
+    const countryFiles = objects
+      .filter((item) => countryPattern.test(String(item.name || '')))
+      .sort((left, right) => String(right.name).localeCompare(String(left.name)))
+      .slice(0, 12);
+    const texts = await Promise.all(reportFiles.map(downloadReport));
+    const countryTexts = await Promise.all(countryFiles.map((file) => downloadReport(file).catch(() => '')));
     const parsed = parseGoogleInstalls(texts);
     if (!parsed.daily.length) {
       return {
@@ -564,6 +615,8 @@ async function fetchGoogleDownloads(config, fetchImpl) {
       totalUserInstalls: parsed.totalUserInstalls,
       totalUninstalls: parsed.totalUninstalls,
       daily: parsed.daily.slice(-30),
+      countries: parseGoogleCountries(countryTexts),
+      countryMonths: countryFiles.length,
     };
   } catch (error) {
     const status = Number(error?.status || 0);
@@ -626,5 +679,6 @@ module.exports = {
   normalizePrivateKey,
   parseAppleDownloads,
   parseDelimited,
+  parseGoogleCountries,
   parseGoogleInstalls,
 };

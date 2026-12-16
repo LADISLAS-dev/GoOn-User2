@@ -92,5 +92,6 @@ const userSchema = new mongoose.Schema({
 
 // Supports the digest worker's equality filter and deterministic _id pagination.
 userSchema.index({ 'notificationPreferences.digestEnabled': 1, 'notificationPreferences.masterEnabled': 1, _id: 1 });
+userSchema.index({ lastActiveAt: -1 });
 
 module.exports = mongoose.model('User', userSchema);

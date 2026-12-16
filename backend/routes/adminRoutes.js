@@ -906,6 +906,108 @@ router.get('/overview', async (req, res) => {
   }
 });
 
+router.get('/live-users', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const now = new Date();
+    const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
+    const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+    const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const todayStart = new Date(now);
+    todayStart.setUTCHours(0, 0, 0, 0);
+
+    const [
+      totalUsers,
+      online,
+      lastHour,
+      last24h,
+      last7d,
+      last30d,
+      newToday,
+      new7d,
+      new30d,
+      suspendedTotal,
+      onlineUsers,
+      languageRows,
+    ] = await Promise.all([
+      User.countDocuments({}),
+      User.countDocuments({ lastActiveAt: { $gte: fiveMinutesAgo } }),
+      User.countDocuments({ lastActiveAt: { $gte: oneHourAgo } }),
+      User.countDocuments({ lastActiveAt: { $gte: oneDayAgo } }),
+      User.countDocuments({ lastActiveAt: { $gte: sevenDaysAgo } }),
+      User.countDocuments({ lastActiveAt: { $gte: thirtyDaysAgo } }),
+      User.countDocuments({ createdAt: { $gte: todayStart } }),
+      User.countDocuments({ createdAt: { $gte: sevenDaysAgo } }),
+      User.countDocuments({ createdAt: { $gte: thirtyDaysAgo } }),
+      User.countDocuments({ adminAccessStatus: 'suspended' }),
+      User.find({ lastActiveAt: { $gte: fiveMinutesAgo } })
+        .select('_id name email phone avatar language lastActiveAt createdAt firebaseUid +adminAccessStatus')
+        .sort({ lastActiveAt: -1, _id: -1 })
+        .limit(60)
+        .lean(),
+      User.aggregate([
+        { $match: { lastActiveAt: { $gte: thirtyDaysAgo } } },
+        { $group: { _id: { $ifNull: ['$language', 'unknown'] }, count: { $sum: 1 } } },
+        { $sort: { count: -1, _id: 1 } },
+        { $limit: 8 },
+      ]),
+    ]);
+
+    const onlineUserIds = onlineUsers.map((user) => user._id);
+    const businessesByUser = new Map(onlineUserIds.map((id) => [String(id), new Set()]));
+    if (onlineUserIds.length) {
+      const [ownedBusinesses, employeeRows] = await Promise.all([
+        Company.find({ ownerId: { $in: onlineUserIds } }).select('_id ownerId').lean(),
+        Employee.find({ userId: { $in: onlineUserIds }, status: 'active' }).select('userId companyId').lean(),
+      ]);
+      for (const business of ownedBusinesses) businessesByUser.get(String(business.ownerId))?.add(String(business._id));
+      for (const employee of employeeRows) businessesByUser.get(String(employee.userId))?.add(String(employee.companyId));
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        generatedAt: now.toISOString(),
+        onlineWindowMinutes: 5,
+        refreshSeconds: 15,
+        stats: {
+          online,
+          lastHour,
+          last24h,
+          last7d,
+          last30d,
+          totalUsers,
+          newToday,
+          new7d,
+          new30d,
+          suspendedTotal,
+        },
+        onlineUsers: onlineUsers.map((user) => ({
+          _id: user._id,
+          name: user.name || '',
+          email: user.email || '',
+          phone: user.phone || '',
+          avatar: user.avatar || '',
+          language: user.language || '',
+          lastActiveAt: user.lastActiveAt || null,
+          createdAt: user.createdAt || null,
+          adminAccessStatus: user.adminAccessStatus || 'active',
+          isSuperAdmin: superAdminMiddleware.isSuperAdmin({ uid: user.firebaseUid }),
+          businessCount: businessesByUser.get(String(user._id))?.size || 0,
+        })),
+        languages: languageRows.map((row) => ({
+          language: row._id || 'unknown',
+          count: row.count,
+        })),
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger les utilisateurs connectés.' });
+  }
+});
+
 router.get('/store-downloads', async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   try {

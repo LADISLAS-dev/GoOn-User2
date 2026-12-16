@@ -4,7 +4,7 @@ import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword,
 import {
   Activity, AlertTriangle, ArrowRight, BatteryFull, Bell, Building2, CalendarDays, Check,
   ChevronDown, ChevronLeft, ChevronRight, CircleDashed, Clock3, CreditCard, FileText, Headset, Heart, Home, LayoutDashboard,
-  Eye, LockKeyhole, LogOut, MapPin, MessageCircle, Package, RefreshCw, Rocket, Search, Send, ShieldCheck, ShoppingBag, SlidersHorizontal,
+  Eye, LockKeyhole, LogOut, MapPin, MessageCircle, Package, Phone, RefreshCw, Rocket, Search, Send, ShieldCheck, ShoppingBag, SlidersHorizontal,
   UserCog, UserRound, Users, Wifi, X, ArrowUpRight, Plus, Copy, KeyRound, Save, Paperclip, ShoppingCart, Image, Pencil, Trash2, Gift,
   Trophy, Sparkles, Layers, Download,
 } from 'lucide-react'
@@ -33,6 +33,7 @@ const previewUser = previewMode ? {
 const navigation = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, available: true },
   { id: 'downloads', label: 'Téléchargements', icon: Download, available: true },
+  { id: 'live', label: 'Connectés', icon: Wifi, available: true },
   { id: 'businesses', label: 'Businesses', icon: Building2, available: true },
   { id: 'payments', label: 'Payments', icon: CreditCard, available: true },
   { id: 'catalog', label: 'Catalog', icon: Package, available: true },
@@ -262,6 +263,7 @@ function App() {
         <div className="page-content" ref={pageContentRef}>
           {section === 'overview' && <OverviewPage tokenUser={user} onReviewBusinesses={() => { setBusinessVerificationNavigation('unverified'); setSection('businesses') }} onReviewModeration={() => setSection('moderation')} onReviewSupport={() => { setSupportPriorityNavigation('urgent'); setSection('support') }} />}
           {section === 'downloads' && <StoreDownloadsPage tokenUser={user} />}
+          {section === 'live' && <LiveUsersPage tokenUser={user} />}
           {section === 'businesses' && <BusinessesPage tokenUser={user} initialCompanyId={businessNavigationId} initialVerificationFilter={businessVerificationNavigation} />}
           {section === 'orders' && <OrdersPage tokenUser={user} />}
           {section === 'subscriptions' && <SubscriptionsPage tokenUser={user} />}
@@ -486,6 +488,219 @@ function MetricCard({ label, value, note, icon: Icon, tone }) {
   return <article className="metric-card"><div className={`metric-icon ${tone}`}><Icon size={18} /></div><span className="metric-label">{label}</span><strong className="metric-value">{value ?? '—'}</strong><span className="metric-note">{note}</span></article>
 }
 
+function LiveUsersPage({ tokenUser }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(!previewMode)
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+  const [query, setQuery] = useState('')
+  const [detailBase, setDetailBase] = useState(null)
+  const [detail, setDetail] = useState(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  const [detailReloadKey, setDetailReloadKey] = useState(0)
+  function closeDetail() {
+    setDetailBase(null)
+    setDetail(null)
+    setDetailError('')
+    setDetailLoading(false)
+  }
+  useEffect(() => {
+    if (!detailBase) return undefined
+    const onKey = (event) => { if (event.key === 'Escape') closeDetail() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [detailBase])
+  useEffect(() => {
+    if (previewMode || !detailBase?._id) return undefined
+    let active = true
+    setDetail(null)
+    setDetailLoading(true)
+    setDetailError('')
+    tokenFor(tokenUser).then((token) => apiRequest(`/admin/users/${detailBase._id}`, { token }))
+      .then((result) => { if (active) setDetail(result.data || null) })
+      .catch((loadError) => { if (active) setDetailError(String(loadError.message || 'Impossible de charger cette fiche.')) })
+      .finally(() => { if (active) setDetailLoading(false) })
+    return () => { active = false }
+  }, [tokenUser, detailBase, detailReloadKey])
+  useEffect(() => {
+    if (previewMode) return undefined
+    let active = true
+    let timer = null
+    async function load(initial) {
+      if (initial) setLoading(true)
+      else setRefreshing(true)
+      try {
+        const token = await tokenFor(tokenUser)
+        const result = await apiRequest('/admin/live-users', { token })
+        if (!active) return
+        setData(result.data || null)
+        setError('')
+      } catch (loadError) {
+        if (!active) return
+        const message = String(loadError.message || '')
+        setError(/not found|404/i.test(message) ? 'La route des utilisateurs connectés n’est pas encore déployée sur le backend.' : message)
+      } finally {
+        if (active) { setLoading(false); setRefreshing(false) }
+      }
+    }
+    load(true)
+    timer = window.setInterval(() => load(false), 15000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [tokenUser, reloadKey])
+  const stats = data?.stats || {}
+  const onlineUsers = Array.isArray(data?.onlineUsers) ? data.onlineUsers : []
+  const languages = Array.isArray(data?.languages) ? data.languages : []
+  const totalUsers = Math.max(1, Number(stats.totalUsers || 0))
+  const active24Percent = Math.min(100, Math.round((Number(stats.last24h || 0) / totalUsers) * 100))
+  const onlineCount = Number(stats.online || 0)
+  const waiting = loading && !data
+  const windows = [
+    { key: 'online', label: 'Connectés', hint: '5 dernières minutes', value: Number(stats.online || 0), online: true },
+    { key: 'hour', label: 'Dernière heure', hint: '60 dernières minutes', value: Number(stats.lastHour || 0) },
+    { key: 'day', label: '24 heures', hint: 'Dernières 24 heures', value: Number(stats.last24h || 0) },
+    { key: 'week', label: '7 jours', hint: '7 derniers jours', value: Number(stats.last7d || 0) },
+    { key: 'month', label: '30 jours', hint: '30 derniers jours', value: Number(stats.last30d || 0) },
+  ]
+  const term = query.trim().toLowerCase()
+  const filteredUsers = term
+    ? onlineUsers.filter((user) => `${user.name || ''} ${user.email || ''}`.toLowerCase().includes(term))
+    : onlineUsers
+  const updated = data?.generatedAt ? new Date(data.generatedAt) : null
+  const updatedLabel = updated && !Number.isNaN(updated.getTime())
+    ? new Intl.DateTimeFormat('fr-FR', { timeStyle: 'medium' }).format(updated)
+    : ''
+  const refresh = () => setReloadKey((key) => key + 1)
+  return <div className="live-page">
+    <PageHeading eyebrow="ACTIVITÉ EN DIRECT" title="Utilisateurs connectés" description="Vue en direct des personnes actives sur GoOn et analyse de l’audience." action={<div className="live-actions"><span className="live-updated"><span className={`live-dot ${refreshing ? 'is-refreshing' : ''}`} />{refreshing ? 'Actualisation…' : updatedLabel ? `Live · ${updatedLabel}` : 'Auto toutes les 15 s'}</span><button className="secondary-button" onClick={refresh} disabled={loading || refreshing}><RefreshCw size={15} /> Actualiser</button></div>} />
+    {error && !previewMode && <ErrorBanner message={error} onRetry={refresh} />}
+    <section className="live-hero">
+      <span className="live-hero-glow" aria-hidden="true" />
+      <div className="live-hero-main">
+        <span className="live-hero-kicker"><span className="live-pulse-dot" /> En direct · 5 dernières minutes</span>
+        <div className="live-hero-number">{waiting ? '…' : previewMode ? '—' : number(onlineCount)}</div>
+        <p className="live-hero-label">{onlineCount === 1 ? 'personne connectée maintenant' : 'personnes connectées maintenant'}</p>
+      </div>
+      <div className="live-hero-stats">
+        <div><span>Dernière heure</span><b>{waiting ? '…' : previewMode ? '—' : number(stats.lastHour)}</b></div>
+        <div><span>24 heures</span><b>{waiting ? '…' : previewMode ? '—' : number(stats.last24h)}</b></div>
+        <div><span>7 jours</span><b>{waiting ? '…' : previewMode ? '—' : number(stats.last7d)}</b></div>
+      </div>
+    </section>
+    <div className="live-layout">
+      <section className="panel live-audience-panel">
+        <div className="panel-heading"><div><span className="eyebrow">ANALYSE</span><h2>Activité des utilisateurs</h2></div><span className="panel-meta">{waiting ? '…' : `${number(stats.totalUsers)} comptes`}</span></div>
+        <div className="live-overview">
+          <div className="live-ring-wrap">
+            <div className="live-ring" style={{ '--live-pct': `${waiting ? 0 : active24Percent}%` }} role="img" aria-label={`${waiting ? 'Chargement' : `${active24Percent}% des comptes actifs sur 24 heures`}`}>
+              <div className="live-ring-inner"><strong>{waiting ? '…' : `${active24Percent}%`}</strong><span>actifs 24 h</span></div>
+            </div>
+            <div className="live-ring-copy"><b>Comptes actifs</b><span>{waiting ? '…' : `${number(stats.last24h)} sur ${number(stats.totalUsers)}`}</span></div>
+          </div>
+          <div className="live-window-list">
+            {windows.map((item) => {
+              const percent = Math.max(0, Math.min(100, Math.round((item.value / totalUsers) * 100)))
+              return <div className="live-window" key={item.key}>
+                <div className="live-window-head"><span><b>{item.label}</b><small>{item.hint}</small></span><strong>{waiting ? '…' : number(item.value)}<em>{waiting ? '' : `${percent}%`}</em></strong></div>
+                <div className="live-track"><span className={item.online ? 'is-online' : ''} style={{ width: `${item.value > 0 ? Math.max(2, percent) : 0}%` }} /></div>
+              </div>
+            })}
+          </div>
+        </div>
+        <div className="live-mini-grid">
+          <div><span>Nouveaux aujourd’hui</span><b>{waiting ? '…' : number(stats.newToday)}</b></div>
+          <div><span>Nouveaux 7 jours</span><b>{waiting ? '…' : number(stats.new7d)}</b></div>
+          <div><span>Nouveaux 30 jours</span><b>{waiting ? '…' : number(stats.new30d)}</b></div>
+          <div><span>Comptes suspendus</span><b>{waiting ? '…' : number(stats.suspendedTotal)}</b></div>
+        </div>
+        {!!languages.length && <div className="live-languages">
+          <span className="live-block-label">Langues actives (30 jours)</span>
+          <div className="live-language-chips">
+            {languages.map((item) => <span key={item.language}>{String(item.language || 'inconnu').toUpperCase()} <b>{number(item.count)}</b></span>)}
+          </div>
+        </div>}
+      </section>
+      <section className="panel live-list-panel">
+        <div className="panel-heading"><div><span className="eyebrow">EN DIRECT</span><h2>Personnes connectées</h2></div><span className="live-count-badge"><span className="live-count-dot" />{waiting ? '…' : onlineUsers.length}</span></div>
+        <label className="live-search"><Search size={14} aria-hidden="true" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un nom ou un e-mail" aria-label="Rechercher un utilisateur connecté" /></label>
+        {waiting ? <LoadingLine /> : filteredUsers.length ? (
+          <div className="live-user-list">
+            {filteredUsers.map((user) => {
+              const initial = (user.name || user.email || '?').slice(0, 1).toUpperCase()
+              return <button type="button" className="live-user-row" key={String(user._id)} onClick={() => setDetailBase(user)} aria-label={`Voir les détails de ${user.name || user.email}`}>
+                <span className="live-user-avatar">{user.avatar ? <img src={user.avatar} alt="" /> : initial}<i className="live-user-online" aria-hidden="true" /></span>
+                <div className="live-user-copy">
+                  <b>{user.name || user.email}</b>
+                  <span>{user.email}</span>
+                  <small>
+                    <em>{user.language ? String(user.language).toUpperCase() : '—'}</em>
+                    {user.isSuperAdmin ? <em className="is-admin">Super Admin</em> : null}
+                    {Number(user.businessCount || 0) > 0 ? <em>{number(user.businessCount)} boutique{Number(user.businessCount) > 1 ? 's' : ''}</em> : null}
+                    {user.adminAccessStatus === 'suspended' ? <em className="is-suspended">Suspendu</em> : null}
+                  </small>
+                </div>
+                <span className="live-user-side">
+                  <span className="live-user-time"><span className="live-online-dot" /><time dateTime={user.lastActiveAt || undefined} title={shortDate(user.lastActiveAt, true)}>{relativeTime(user.lastActiveAt)}</time></span>
+                  <ChevronRight size={14} className="live-user-chevron" aria-hidden="true" />
+                </span>
+              </button>
+            })}
+          </div>
+        ) : <EmptyState title={onlineUsers.length ? 'Aucun résultat' : 'Personne connectée'} text={onlineUsers.length ? 'Essaie un autre nom ou e-mail.' : 'Aucun utilisateur n’a été actif dans les 5 dernières minutes.'} />}
+        <p className="live-note">Un utilisateur est compté connecté quand son application a envoyé une requête dans les 5 dernières minutes. Clique sur une ligne pour voir sa fiche détaillée. Mise à jour automatique toutes les 15 secondes.</p>
+      </section>
+    </div>
+    {detailBase && <div className="live-detail-backdrop" role="presentation" onClick={closeDetail}>
+      <section className="live-detail-drawer" role="dialog" aria-modal="true" aria-label={`Détails de ${detailBase.name || detailBase.email || 'l’utilisateur'}`} onClick={(event) => event.stopPropagation()}>
+        <header className="live-detail-head">
+          <div className="live-detail-identity">
+            <span className="live-user-avatar live-detail-avatar">{(detail?.name || detailBase.name || detailBase.email || '?').slice(0, 1).toUpperCase()}<i className="live-user-online" aria-hidden="true" /></span>
+            <div>
+              <span className="eyebrow">FICHE UTILISATEUR</span>
+              <h2>{detail?.name || detailBase.name || 'Compte sans nom'}</h2>
+              <p>{detail?.email || detailBase.email}</p>
+            </div>
+          </div>
+          <button type="button" className="live-detail-close" onClick={closeDetail} aria-label="Fermer la fiche"><X size={17} /></button>
+        </header>
+        <div className="live-detail-tags">
+          <em className={`live-detail-tag ${(detail?.adminAccessStatus || detailBase.adminAccessStatus) === 'suspended' ? 'is-suspended' : 'is-active'}`}>{(detail?.adminAccessStatus || detailBase.adminAccessStatus) === 'suspended' ? 'Suspendu' : 'Compte actif'}</em>
+          <em className="live-detail-tag is-live"><span className="live-count-dot" />En ligne maintenant</em>
+          {detailBase.isSuperAdmin ? <em className="live-detail-tag is-admin">Super Admin</em> : null}
+          {detailBase.language ? <em className="live-detail-tag">{String(detailBase.language).toUpperCase()}</em> : null}
+        </div>
+        {detailError ? <ErrorBanner message={detailError} onRetry={() => setDetailReloadKey((key) => key + 1)} /> : detailLoading || !detail ? <LoadingLine /> : (
+          <>
+            <div className="live-detail-grid">
+              <div><span><Phone size={12} /> Téléphone</span><b>{detail.phone || detailBase.phone || 'Non renseigné'}</b></div>
+              <div><span>Langue</span><b>{detail.language ? String(detail.language).toUpperCase() : 'Non renseignée'}</b></div>
+              <div><span>Inscrit le</span><b>{shortDate(detail.createdAt)}</b></div>
+              <div><span>Dernière activité</span><b>{relativeTime(detail.lastActiveAt)}</b><small>{shortDate(detail.lastActiveAt, true)}</small></div>
+            </div>
+            <div className="live-detail-stats">
+              <div><span>Boutiques liées</span><b>{number(detail.businesses?.length || 0)}</b></div>
+              <div><span>Rendez-vous</span><b>{number((detail.statistics?.appointmentsSent || 0) + (detail.statistics?.appointmentsReceived || 0))}</b></div>
+              <div><span>Messages</span><b>{number((detail.statistics?.messagesSent || 0) + (detail.statistics?.messagesReceived || 0))}</b></div>
+              <div><span>Notifications</span><b>{number(detail.statistics?.notificationsTotal || 0)}</b><small>{number(detail.statistics?.notificationsUnread || 0)} non lue(s)</small></div>
+            </div>
+            {detail.adminAccessStatus === 'suspended' && <div className="live-detail-alert"><AlertTriangle size={15} /><div><b>Compte suspendu</b><span>{detail.adminAccessReason || 'Aucun motif indiqué.'}</span></div></div>}
+            <div className="live-detail-businesses">
+              <span className="live-block-label">Boutiques liées</span>
+              {detail.businesses?.length ? detail.businesses.slice(0, 8).map((business) => (
+                <div className="live-detail-business" key={String(business._id)}>
+                  <span><b>{business.name || 'Boutique'}</b><small>{business.accessRole || 'Membre'}{business.isVerified ? ' · Vérifiée' : ''}</small></span>
+                  {business.setupStatus ? <em>{business.setupStatus === 'ready' ? 'Prête' : business.setupStatus === 'draft' ? 'Brouillon' : 'Archivée'}</em> : null}
+                </div>
+              )) : <p className="live-detail-empty">Aucune boutique liée à ce compte.</p>}
+            </div>
+          </>
+        )}
+      </section>
+    </div>}
+  </div>
+}
+
 const STORE_DOWNLOAD_SETUP = {
   apple: {
     title: 'App Store Connect',
@@ -522,11 +737,42 @@ const STORE_DOWNLOAD_SETUP = {
   },
 }
 
+const COUNTRY_ALPHA3 = {
+  FRA: 'FR', USA: 'US', CAN: 'CA', BEL: 'BE', CHE: 'CH', GBR: 'GB', DEU: 'DE', ESP: 'ES', ITA: 'IT', PRT: 'PT',
+  NLD: 'NL', LUX: 'LU', CIV: 'CI', SEN: 'SN', CMR: 'CM', MLI: 'ML', BFA: 'BF', BEN: 'BJ', TGO: 'TG', GIN: 'GN',
+  MAR: 'MA', DZA: 'DZ', TUN: 'TN', COD: 'CD', COG: 'CG', GAB: 'GA', MDG: 'MG', MUS: 'MU', HTI: 'HT', BRA: 'BR',
+  IND: 'IN', JPN: 'JP', CHN: 'CN', AUS: 'AU', MEX: 'MX', ARG: 'AR',
+}
+
+function countryLabel(value) {
+  const raw = String(value || '').trim()
+  if (!raw) return 'Inconnu'
+  const upper = raw.toUpperCase()
+  const region = /^[A-Z]{2}$/.test(upper) ? upper : COUNTRY_ALPHA3[upper] || ''
+  if (!region) return raw
+  try {
+    return new Intl.DisplayNames(['fr'], { type: 'region', fallback: 'code' }).of(region) || raw
+  } catch (_) {
+    return raw
+  }
+}
+
+function storeDayValue(day, isApple) {
+  return Math.max(0, Number(isApple ? (day.downloads ?? (Number(day.firstTimeDownloads || 0) + Number(day.redownloads || 0))) : day.installs) || 0)
+}
+
+function formatShare(value, total) {
+  if (!total) return '—'
+  const share = (value / total) * 100
+  return `${share >= 10 ? Math.round(share) : Math.round(share * 10) / 10}%`
+}
+
 function StoreDownloadsPage({ tokenUser }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(!previewMode)
   const [error, setError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
+  const [showGuide, setShowGuide] = useState(false)
   useEffect(() => {
     if (previewMode) return undefined
     let active = true
@@ -550,6 +796,11 @@ function StoreDownloadsPage({ tokenUser }) {
     if (!data) return 'unavailable'
     return platform?.status || 'error'
   }
+  const bothConfigured = ['ok', 'pending'].includes(stateOf(apple)) && ['ok', 'pending'].includes(stateOf(google))
+  const updated = data?.generatedAt ? new Date(data.generatedAt) : null
+  const updatedLabel = updated && !Number.isNaN(updated.getTime())
+    ? new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(updated)
+    : ''
   const statusLabel = (state) => ({
     ok: 'Connecté', pending: 'En attente', not_configured: 'Non configuré', error: 'Erreur', loading: 'Chargement', unavailable: 'Indisponible',
   }[state] || 'Erreur')
@@ -564,6 +815,15 @@ function StoreDownloadsPage({ tokenUser }) {
     const state = stateOf(platform)
     const isApple = key === 'apple'
     const meta = isApple ? `App ID ${platform.appId || '6783525610'}` : (platform.packageName || 'com.notificationapp.test')
+    const days = Array.isArray(platform.daily) ? platform.daily : []
+    const lastDay = days[days.length - 1]
+    const lastDayValue = lastDay ? storeDayValue(lastDay, isApple) : 0
+    const dayValues = days.map((day) => storeDayValue(day, isApple))
+    const bestIndex = dayValues.reduce((best, value, index, list) => (value > list[best] ? index : best), 0)
+    const bestValue = dayValues[bestIndex] || 0
+    const bestDayDate = days[bestIndex]?.date
+    const averagePerDay = dayValues.length ? Math.round(dayValues.reduce((sum, value) => sum + value, 0) / dayValues.length) : 0
+    const activeDays = dayValues.filter((value) => value > 0).length
     const stateCopy = {
       pending: { title: 'Rapports en cours de préparation', text: platform.message || 'Les données seront disponibles après le traitement par le store.' },
       not_configured: { title: 'Identifiants manquants', text: 'Ajoute les variables du guide ci-dessous, puis actualise.' },
@@ -587,7 +847,10 @@ function StoreDownloadsPage({ tokenUser }) {
           <>
             <div className="store-dl-hero">
               <strong>{previewMode ? '—' : number(isApple ? platform.totalDownloads : platform.totalInstalls)}</strong>
-              <span>{isApple ? 'téléchargements sur la période' : 'installations sur la période'}</span>
+              <div className="store-dl-hero-copy">
+                <span>{isApple ? 'téléchargements sur la période' : 'installations sur la période'}</span>
+                {lastDay && <small>Dernier jour · {lastDay.date} : <b>{number(lastDayValue)}</b></small>}
+              </div>
             </div>
             <div className="store-dl-breakdown">
               {isApple ? (
@@ -602,6 +865,13 @@ function StoreDownloadsPage({ tokenUser }) {
                 </>
               )}
             </div>
+            {days.length > 0 && (
+              <div className="store-dl-kpis">
+                <div><span>Moyenne / jour</span><b>{number(averagePerDay)}</b></div>
+                <div><span>Meilleur jour</span><b>{number(bestValue)}</b><small>{bestDayDate || '—'}</small></div>
+                <div><span>Jours actifs</span><b>{number(activeDays)}</b><small>sur {number(days.length)}</small></div>
+              </div>
+            )}
             {(() => {
               const days = Array.isArray(platform.daily) ? platform.daily : []
               if (!days.length) return null
@@ -634,9 +904,19 @@ function StoreDownloadsPage({ tokenUser }) {
             </div>
           </>
         ) : (
-          <div className="store-dl-state">
+          <div className={`store-dl-state store-dl-state-${state}`}>
+            <span className={`store-dl-state-icon ${statusTone(state)}`}>
+              {state === 'pending' ? <Clock3 size={18} /> : state === 'unavailable' ? <Wifi size={18} /> : <AlertTriangle size={18} />}
+            </span>
             <b>{stateCopy.title}</b>
             <p>{stateCopy.text}</p>
+            {state === 'pending' && (
+              <div className="store-dl-timeline">
+                <span className="done"><Check size={11} /> Clé API validée</span>
+                <span className="done"><Check size={11} /> Demande créée</span>
+                <span className="waiting"><Clock3 size={11} /> Rapports sous 24–48 h</span>
+              </div>
+            )}
           </div>
         )}
       </article>
@@ -685,24 +965,72 @@ function StoreDownloadsPage({ tokenUser }) {
   }
 
   const showCards = previewMode || loading && !data || Boolean(data)
+  const countryPlatforms = [
+    { key: 'apple', label: 'App Store', status: stateOf(apple), total: Number(apple.totalDownloads || 0), valueKey: 'downloads', countries: Array.isArray(apple.countries) ? apple.countries : [], note: 'Top territoires sur la période' },
+    { key: 'google', label: 'Play Store', status: stateOf(google), total: Number(google.totalInstalls || 0), valueKey: 'installs', countries: Array.isArray(google.countries) ? google.countries : [], note: google.countryMonths ? `Top pays · ${google.countryMonths} dernier(s) mois` : 'Top pays' },
+  ]
+  const hasCountries = Boolean(data) && countryPlatforms.some((platform) => platform.status === 'ok' && platform.countries.length > 0)
 
   return <div className="store-dl-page">
-    <PageHeading eyebrow="DIFFUSION DE L’APP" title="Téléchargements des stores" description="Statistiques App Store et Google Play via les API officielles." action={<button className="secondary-button" onClick={refresh} disabled={loading}><RefreshCw size={15} /> Actualiser</button>} />
+    <PageHeading eyebrow="DIFFUSION DE L’APP" title="Téléchargements des stores" description="Statistiques App Store et Google Play via les API officielles." action={<div className="store-dl-actions"><span className="store-dl-updated"><span className="store-dl-update-dot" />{updatedLabel ? `Mis à jour à ${updatedLabel}` : 'Actualisation auto'}</span><button className="secondary-button" onClick={refresh} disabled={loading}><RefreshCw size={15} /> Actualiser</button></div>} />
     {friendlyError && !previewMode && <ErrorBanner message={friendlyError} onRetry={refresh} />}
     {showCards && <div className="store-dl-summary-grid">
       {renderStoreCard('apple', apple)}
       {renderStoreCard('google', google)}
     </div>}
-    <section className="store-dl-guide">
-      <div className="store-dl-section-head">
-        <div><span className="eyebrow">CONFIGURATION</span><h2>Identifiants et étapes de connexion</h2></div>
-        <span className="panel-meta">Variables d’environnement du backend</span>
-      </div>
-      <div className="store-dl-guide-grid">
-        {renderGuide('apple', apple)}
-        {renderGuide('google', google)}
-      </div>
-    </section>
+    {hasCountries && (
+      <section className="store-dl-countries">
+        <div className="store-dl-section-head">
+          <div><span className="eyebrow">RÉPARTITION GÉOGRAPHIQUE</span><h2>Top pays et territoires</h2></div>
+          <span className="panel-meta">Données fournies par Apple et Google</span>
+        </div>
+        <div className="store-dl-country-grid">
+          {countryPlatforms.filter((platform) => platform.status === 'ok').map((platform) => {
+            const maxValue = Math.max(1, ...platform.countries.map((item) => Number(item[platform.valueKey] || 0)))
+            return <article className={`store-dl-country-card ${platform.key}`} key={platform.key}>
+              <div className="store-dl-country-head">
+                <span><b>{platform.label}</b><small>{platform.note}</small></span>
+                <strong>{platform.countries.length ? `${number(platform.countries.length)} pays` : '—'}</strong>
+              </div>
+              {platform.countries.length ? (
+                <div className="store-dl-country-list">
+                  {platform.countries.slice(0, 8).map((item, index) => {
+                    const value = Number(item[platform.valueKey] || 0)
+                    return <div className="store-dl-country-row" key={item.country}>
+                      <span className="store-dl-country-rank">{index + 1}</span>
+                      <span className="store-dl-country-name">{countryLabel(item.country)}</span>
+                      <span className="store-dl-country-track"><i style={{ width: `${Math.max(3, Math.round((value / maxValue) * 100))}%` }} /></span>
+                      <b>{number(value)}</b>
+                      <small>{formatShare(value, platform.total)}</small>
+                    </div>
+                  })}
+                </div>
+              ) : <p className="store-dl-country-empty">Aucune donnée par pays pour le moment.</p>}
+            </article>
+          })}
+        </div>
+      </section>
+    )}
+    {bothConfigured && !showGuide && (
+      <button type="button" className="store-dl-guide-toggle" onClick={() => setShowGuide(true)}>
+        <KeyRound size={14} /> Afficher la configuration des identifiants
+      </button>
+    )}
+    {(!bothConfigured || showGuide) && (
+      <section className="store-dl-guide">
+        <div className="store-dl-section-head">
+          <div><span className="eyebrow">CONFIGURATION</span><h2>Identifiants et étapes de connexion</h2></div>
+          <div className="store-dl-guide-actions">
+            <span className="panel-meta">Variables d’environnement du backend</span>
+            {bothConfigured && <button type="button" className="store-dl-guide-hide" onClick={() => setShowGuide(false)}>Masquer</button>}
+          </div>
+        </div>
+        <div className="store-dl-guide-grid">
+          {renderGuide('apple', apple)}
+          {renderGuide('google', google)}
+        </div>
+      </section>
+    )}
   </div>
 }
 
