@@ -3,13 +3,15 @@ import { Alert, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } 
 import { ArrowUpRight, Expand, ImageOff, RefreshCw, X } from 'lucide-react-native';
 import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
+import { getCachedBannerMediaUri } from '../utils/bannerMediaCache';
 
 export default function BannerDetailsContent({ banner, language = 'en', onClose, onOpenImage, renderVideo }) {
   const isFrench = language === 'fr';
   const copy = isFrench
     ? { ad: 'Publicité', close: 'Fermer', about: 'À propos', visit: 'Visiter le site', expand: 'Agrandir le visuel', unavailable: 'Visuel indisponible', retry: 'Réessayer', linkError: 'Impossible d’ouvrir ce lien.' }
     : { ad: 'Advertisement', close: 'Close', about: 'About', visit: 'Visit website', expand: 'Expand image', unavailable: 'Image unavailable', retry: 'Retry', linkError: 'Unable to open this link.' };
-  const mediaUrl = resolveAvatarUri(String(banner?.mediaUrl || '').trim(), API_URL);
+  const rawMediaUrl = String(banner?.mediaUrl || '').trim();
+  const mediaUrl = getCachedBannerMediaUri(rawMediaUrl) || resolveAvatarUri(rawMediaUrl, API_URL);
   const [imageFailed, setImageFailed] = useState(false);
   const [imageRatio, setImageRatio] = useState(16 / 10);
   const [imageAttempt, setImageAttempt] = useState(0);
@@ -35,7 +37,7 @@ export default function BannerDetailsContent({ banner, language = 'en', onClose,
     ? createdAt.toLocaleDateString(language, { day: 'numeric', month: 'short', year: 'numeric' })
     : '';
   const ownerName = String(banner?.ownerId?.name || '').trim();
-  const hasMedia = /^https?:\/\//i.test(mediaUrl);
+  const hasMedia = /^https?:\/\//i.test(mediaUrl) || /^file:\/\//i.test(mediaUrl);
 
   if (!banner) return null;
 

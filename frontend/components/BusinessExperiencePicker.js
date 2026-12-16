@@ -94,7 +94,7 @@ export default function BusinessExperiencePicker({ value, onChange, language = '
 
 const styles = StyleSheet.create({
   container: { gap: 10 },
-  layouts: { gap: 8, paddingBottom: 2 },
+  layouts: { gap: 8, paddingBottom: 2, paddingRight: 8 },
   layoutOption: { width: 140, padding: 9, borderRadius: 10, borderWidth: 1, borderColor: TOKENS.color.light.border, backgroundColor: '#FFFFFF' },
   layoutOptionSelected: { borderWidth: 2, borderColor: TOKENS.color.brand, padding: 8, backgroundColor: '#F8F3FC' },
   layoutPreview: { height: 54, padding: 6, borderRadius: 6, backgroundColor: '#F0EEF2', gap: 4, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-start', overflow: 'hidden' },
@@ -113,5 +113,5 @@ const styles = StyleSheet.create({
   sectionChipRequired: { borderColor: TOKENS.color.brand, backgroundColor: '#F2EAFB' },
   sectionChipText: { color: TOKENS.color.inkSoft, fontSize: 10, fontWeight: '700' },
   sectionChipTextSelected: { color: TOKENS.color.brandPressed },
-  layoutNote: { color: TOKENS.color.muted, fontSize: 10, lineHeight: 14 },
+  layoutNote: { color: TOKENS.color.muted, fontSize: 10, lineHeight: 14, marginTop: 2 },
 });

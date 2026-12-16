@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Image, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Archive, ArrowRight, Building2, CalendarDays, Check, LifeBuoy, Megaphone, MessageCircle, Package, Share2, ShoppingBag, Tag } from 'lucide-react-native';
+import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Swipeable } from 'react-native-gesture-handler';
 import { useNotifications } from '../context/NotificationContext';
@@ -48,10 +49,19 @@ const CATEGORY = {
 
 function NotificationVideo({ uri, style, contentFit = 'cover' }) {
   const source = useMemo(() => (uri ? { uri } : null), [uri]);
+  const audioAllowed = Device.isDevice !== false;
   const player = useVideoPlayer(source, (instance) => {
     instance.muted = true;
     instance.loop = false;
   });
+  useEffect(() => {
+    if (audioAllowed) return undefined;
+    try { player.muted = true; } catch (_) {}
+    const subscription = player.addListener('mutedChange', ({ muted: nextMuted }) => {
+      if (!nextMuted) { try { player.muted = true; } catch (_) {} }
+    });
+    return () => subscription.remove();
+  }, [audioAllowed, player]);
   return <VideoView player={player} style={style} contentFit={contentFit} nativeControls />;
 }
 

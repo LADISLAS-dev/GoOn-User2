@@ -1113,10 +1113,11 @@ function BannerVideo({
     }
   }, []);
 
+  const audioAllowed = Device.isDevice !== false;
   const player = useVideoPlayer(source, (instance) => {
     safePlayerCall(() => {
       instance.loop = looping;
-      instance.muted = muted;
+      instance.muted = muted || !audioAllowed;
     });
   });
 
@@ -1150,6 +1151,17 @@ function BannerVideo({
       safePlayerCall(() => player.pause());
     };
   }, [player, safePlayerCall]);
+
+  useEffect(() => {
+    if (audioAllowed) return undefined;
+    safePlayerCall(() => {
+      player.muted = true;
+    });
+    const subscription = player.addListener('mutedChange', ({ muted: nextMuted }) => {
+      if (!nextMuted) safePlayerCall(() => { player.muted = true; });
+    });
+    return () => subscription.remove();
+  }, [audioAllowed, player, safePlayerCall]);
 
   if (!uri) return null;
 
@@ -1230,7 +1242,9 @@ function BannerCard({
   // With an image, the poster carries its own text: nothing is drawn on top of it.
   const hasMedia = showImage || showVideo;
   // A still frame keeps the card visible while the video loads, and for neighbours.
-  const posterUrl = showVideo ? videoPosterUrl(rawMediaUrl) : '';
+  const posterUrl = showVideo
+    ? (getCachedBannerMediaUri(videoPosterUrl(rawMediaUrl)) || videoPosterUrl(rawMediaUrl))
+    : '';
   const bannerLogo = resolveAvatarUri(String(item?.logo || item?.ownerId?.logo || item?.ownerId?.avatar || '').trim(), API_URL);
   const hasBannerLogo = /^(https?|file):\/\//i.test(bannerLogo);
 
@@ -2065,7 +2079,18 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
       }
     };
 
+    const hydrateCachedBanners = async () => {
+      try {
+        const cachedBanners = await readBannerListCache();
+        if (!isMounted || !cachedBanners.length) return;
+        setBannerAds((current) => (current.length ? current : cachedBanners));
+      } catch (_) {
+        // Keep the network refresh as the fallback.
+      }
+    };
+
     hydrateCachedCompanies();
+    hydrateCachedBanners();
     refreshHomeData();
 
     const unsubscribeCache = subscribeOfflineApiCache(({ url }) => {
@@ -3150,7 +3175,7 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
             <View style={styles.bannerMediaViewerBody}>
               {bannerMediaViewer?.type === 'video' && !!bannerMediaViewerUrl ? (
                 <BannerVideo
-                  uri={isSafeHttpUrl(bannerMediaViewerUrl) ? bannerMediaViewerUrl : ''}
+                  uri={isSafeHttpUrl(bannerMediaViewerUrl) || /^file:\/\//i.test(bannerMediaViewerUrl) ? bannerMediaViewerUrl : ''}
                   style={styles.bannerMediaViewerVideo}
                   contentFit="contain"
                   autoPlay
@@ -4090,8 +4115,8 @@ const styles = StyleSheet.create({
     height: BANNER_CARD_HEIGHT,
     borderRadius: 24,
     padding: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.24)',
+    borderWidth: 2,
+    borderColor: '#9CA3AF',
     overflow: 'hidden',
     justifyContent: 'flex-end',
     shadowColor: '#140b2a',

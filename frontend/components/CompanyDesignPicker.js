@@ -148,7 +148,7 @@ const styles = StyleSheet.create({
   selectionHeader: { paddingHorizontal: 2 },
   selectionTitle: { color: TOKENS.color.ink, fontSize: TOKENS.type.body, fontWeight: '800' },
   selectionHint: { color: TOKENS.color.inkSoft, fontSize: 10, marginTop: 2 },
-  options: { gap: 8, paddingBottom: 2 },
+  options: { gap: 8, paddingBottom: 2, paddingRight: 8 },
   option: { width: 112, minHeight: 68, padding: 8, borderRadius: 10, borderWidth: 1, borderColor: TOKENS.color.light.border, backgroundColor: TOKENS.color.light.surface },
   swatches: { flexDirection: 'row', gap: 5, marginBottom: 7 },
   swatch: { width: 13, height: 13, borderRadius: 7, borderWidth: 1, borderColor: 'rgba(0,0,0,0.08)' },

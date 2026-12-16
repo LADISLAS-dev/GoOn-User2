@@ -1,12 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
+import { API_URL } from '../env';
+import { resolveAvatarUri } from './profileUtils';
 
 // Keeps the banner list and its media on the phone.
 // When the network or the database fails, the home screen still shows the posters.
 
 const LIST_KEY = '@goon:banner-list-cache:v1';
 const MEDIA_KEY = '@goon:banner-media-cache:v1';
-const MEDIA_DIR = `${FileSystem.cacheDirectory || ''}banner-media/`;
+// Document directory survives app restarts; cacheDirectory can be cleared by the system.
+const MEDIA_ROOT = FileSystem.documentDirectory || FileSystem.cacheDirectory || '';
+const MEDIA_DIR = `${MEDIA_ROOT}banner-media/`;
 /** First frame of a Cloudinary video, used as a still poster. */
 export function videoPosterUrl(mediaUrl) {
   const url = String(mediaUrl || '').trim();
@@ -106,10 +110,9 @@ export async function readBannerListCache() {
 
 /** Downloads the poster or the video once, so it plays again with no network. */
 export async function downloadBannerMedia(banners) {
-  if (!FileSystem.cacheDirectory) return;
+  if (!MEDIA_ROOT) return;
   const map = await loadBannerMediaMap();
   const list = (Array.isArray(banners) ? banners : []).slice(0, MAX_MEDIA);
-  let changed = false;
 
   try {
     const dirInfo = await FileSystem.getInfoAsync(MEDIA_DIR);
@@ -118,30 +121,42 @@ export async function downloadBannerMedia(banners) {
     return;
   }
 
-  for (const banner of list) {
-    const url = String(banner?.mediaUrl || '').trim();
-    if (!/^https?:\/\//i.test(url) || map[url]) continue;
-    const target = `${MEDIA_DIR}${fileKey(url)}.${fileExtension(url, banner?.mediaType)}`;
-    try {
-      const info = await FileSystem.getInfoAsync(target);
-      if (!info.exists || Number(info.size || 0) <= 0) {
-        if (info.exists) await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
-        await FileSystem.downloadAsync(url, target);
-      }
-      const saved = await FileSystem.getInfoAsync(target);
-      const size = Number(saved?.size || 0);
-      const tooBigVideo = banner?.mediaType === 'video' && size > MAX_VIDEO_BYTES;
-      if (!saved?.exists || size <= 0 || tooBigVideo) {
-        await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
-        continue;
-      }
-      map[url] = target;
-      changed = true;
-    } catch (_) {}
-  }
-
-  if (changed) {
+  const persistMap = async () => {
     try { await AsyncStorage.setItem(MEDIA_KEY, JSON.stringify(map)); } catch (_) {}
     notify();
+  };
+
+  for (const banner of list) {
+    const rawUrl = String(banner?.mediaUrl || '').trim();
+    if (!rawUrl) continue;
+    const posterUrl = banner?.mediaType === 'video' ? videoPosterUrl(rawUrl) : '';
+    const mediaItems = [
+      ...(posterUrl ? [{ key: posterUrl, mediaType: 'image' }] : []),
+      { key: rawUrl, mediaType: banner?.mediaType },
+    ];
+
+    for (const media of mediaItems) {
+      if (map[media.key]) continue;
+      const sourceUrl = resolveAvatarUri(media.key, API_URL);
+      if (!/^https?:\/\//i.test(sourceUrl)) continue;
+      const target = `${MEDIA_DIR}${fileKey(media.key)}.${fileExtension(media.key, media.mediaType)}`;
+      try {
+        const info = await FileSystem.getInfoAsync(target);
+        if (!info.exists || Number(info.size || 0) <= 0) {
+          if (info.exists) await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
+          await FileSystem.downloadAsync(sourceUrl, target);
+        }
+        const saved = await FileSystem.getInfoAsync(target);
+        const size = Number(saved?.size || 0);
+        const tooBigVideo = media.mediaType === 'video' && size > MAX_VIDEO_BYTES;
+        if (!saved?.exists || size <= 0 || tooBigVideo) {
+          await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
+          continue;
+        }
+        map[media.key] = target;
+        // Save each file at once so a later close does not lose the downloaded banners.
+        await persistMap();
+      } catch (_) {}
+    }
   }
 }

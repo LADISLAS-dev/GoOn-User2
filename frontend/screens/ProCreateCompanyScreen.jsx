@@ -34,6 +34,7 @@ import { getCompanyCategoryVisual } from '../components/CompanyCategoryVisual';
 import BusinessExperiencePicker from '../components/BusinessExperiencePicker';
 import BusinessServiceAreaEditor from '../components/BusinessServiceAreaEditor';
 import { createBusinessExperience, recommendBusinessLayout } from '../utils/businessExperienceLayouts';
+import { sanitizePhoneDigits } from '../utils/businessContact';
 
 const C = {
   purple:       '#8B2FC9',
@@ -146,10 +147,34 @@ function FieldCard({ children }) {
   return <View style={styles.fieldCard}>{children}</View>;
 }
 
-function Field({ icon, label, placeholder, value, onChangeText, multiline, keyboardType, maxLength, editable = true }) {
-  const [focused, setFocused] = useState(false);
+function ContactField({ icon, label, placeholder, value, onChangeText, keyboardType, autoComplete, autoCapitalize = 'sentences', autoCorrect = true, maxLength }) {
   return (
-    <View style={[styles.field, focused && styles.fieldFocused]}>
+    <View style={styles.contactRow}>
+      <View style={styles.contactIconWrap}>{icon}</View>
+      <View style={styles.contactBody}>
+        <Text style={styles.contactLabel}>{label}</Text>
+        <TextInput
+          style={styles.contactInput}
+          placeholder={placeholder}
+          placeholderTextColor={C.textTertiary}
+          value={value}
+          onChangeText={onChangeText}
+          keyboardType={keyboardType || 'default'}
+          autoComplete={autoComplete}
+          autoCapitalize={autoCapitalize}
+          autoCorrect={autoCorrect}
+          maxLength={maxLength}
+          returnKeyType="next"
+          selectionColor={C.purple}
+        />
+      </View>
+    </View>
+  );
+}
+
+function Field({ icon, label, placeholder, value, onChangeText, multiline, keyboardType, maxLength, editable = true }) {
+  return (
+    <View style={styles.field}>
       <View style={styles.fieldHeader}>
         {icon ? <View style={styles.fieldIconWrap}>{icon}</View> : null}
         <Text style={styles.fieldLabel}>{label}</Text>
@@ -166,8 +191,6 @@ function Field({ icon, label, placeholder, value, onChangeText, multiline, keybo
         maxLength={maxLength}
         returnKeyType={multiline ? 'default' : 'next'}
         selectionColor={C.purple}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
       />
       {maxLength && value.length > 0 && (
         <Text style={styles.charCount}>{value.length}/{maxLength}</Text>
@@ -195,6 +218,10 @@ export default function CreateCompanyScreen() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [phone, setPhone] = useState('');
+  const handlePhoneChange = useCallback((value) => {
+    const digits = sanitizePhoneDigits(value);
+    setPhone((current) => (current === digits ? current : digits));
+  }, []);
   const [email, setEmail] = useState('');
   const [website, setWebsite] = useState('');
   const [location, setLocation] = useState('');
@@ -209,7 +236,6 @@ export default function CreateCompanyScreen() {
   const [businessExperience, setBusinessExperience] = useState(() => (
     createBusinessExperience(recommendBusinessLayout(defaultCategoryId), activeLanguage)
   ));
-  const [isVerified, setIsVerified] = useState(false);
   const [loading, setLoading] = useState(false);
   const [aiBrief, setAiBrief] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -549,7 +575,6 @@ export default function CreateCompanyScreen() {
         }));
       }
       formData.append('categoryIds', JSON.stringify(selectedCategoryIds));
-      formData.append('isVerified', String(isVerified));
       formData.append('useStarterTemplate', String(useStarterTemplate));
       formData.append('language', activeLanguage);
       const selectedServices = (aiDraft?.services || [])
@@ -626,11 +651,7 @@ export default function CreateCompanyScreen() {
     }
   };
 
-  return (
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+  const screenContent = (
       <View style={styles.root}>
         <StatusBar barStyle="light-content" backgroundColor={C.purple} />
 
@@ -669,7 +690,9 @@ export default function CreateCompanyScreen() {
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
-          keyboardDismissMode="on-drag"
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
+          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           {/* SECTION LOGO */}
@@ -966,22 +989,24 @@ export default function CreateCompanyScreen() {
                 : 'Choose a visual direction. It will be applied to your business storefront.',
             )}
           </Text>
-          <CompanyDesignPicker
-            selectedId={designPresetId}
-            recommendedId={recommendBusinessDesignPresetId(selectedCategoryIds[0] || defaultCategoryId)}
-            onSelect={setDesignPresetId}
-            language={activeLanguage}
-            companyName={name}
-            description={description}
-            location={location}
-            categoryIcon={selectedCategory?.icon}
-            categoryVisual={getCompanyCategoryVisual(
-              selectedCategoryIds[0],
-              localizedCategories,
-              tr('sectorsLabel', 'Business'),
-              'signature',
-            )}
-          />
+          <View style={styles.vitrineBlock}>
+            <CompanyDesignPicker
+              selectedId={designPresetId}
+              recommendedId={recommendBusinessDesignPresetId(selectedCategoryIds[0] || defaultCategoryId)}
+              onSelect={setDesignPresetId}
+              language={activeLanguage}
+              companyName={name}
+              description={description}
+              location={location}
+              categoryIcon={selectedCategory?.icon}
+              categoryVisual={getCompanyCategoryVisual(
+                selectedCategoryIds[0],
+                localizedCategories,
+                tr('sectorsLabel', 'Business'),
+                'signature',
+              )}
+            />
+          </View>
 
           <SectionLabel text={activeLanguage === 'fr' ? 'Structure de la vitrine' : 'Storefront structure'} />
           <Text style={styles.categoryHelperText}>
@@ -989,11 +1014,13 @@ export default function CreateCompanyScreen() {
               ? 'Choisis une organisation adaptée au métier, puis active les sections utiles.'
               : 'Choose a business layout, then enable the sections you need.'}
           </Text>
-          <BusinessExperiencePicker
-            value={businessExperience}
-            onChange={setBusinessExperience}
-            language={activeLanguage}
-          />
+          <View style={styles.vitrineBlock}>
+            <BusinessExperiencePicker
+              value={businessExperience}
+              onChange={setBusinessExperience}
+              language={activeLanguage}
+            />
+          </View>
 
           <View style={styles.templateOption}>
             <View style={styles.templateIconWrap}>
@@ -1020,32 +1047,42 @@ export default function CreateCompanyScreen() {
 
           {/* Contact */}
           <SectionLabel text={ui.sectionContact} />
-          <FieldCard>
-            <Field
+          <View style={styles.contactCard}>
+            <ContactField
               icon={<Phone size={18} color={C.purple} strokeWidth={2.2} />}
               label={t('phone')}
               placeholder={t('phonePlaceholderEx', '+221 77 000 00 00')}
               value={phone}
-              onChangeText={setPhone}
-              keyboardType="phone-pad"
+              onChangeText={handlePhoneChange}
+              keyboardType="number-pad"
+              autoComplete="tel"
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={15}
             />
-            <Field
+            <ContactField
               icon={<Mail size={18} color={C.purple} strokeWidth={2.2} />}
               label={t('email')}
               placeholder={t('emailPlaceholderEx', 'contact@entreprise.com')}
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
+              autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect={false}
             />
-            <Field
+            <ContactField
               icon={<Globe size={18} color={C.purple} strokeWidth={2.2} />}
               label={t('website')}
               placeholder={t('websitePlaceholderEx', 'https://www.entreprise.com')}
               value={website}
               onChangeText={setWebsite}
               keyboardType="url"
+              autoComplete="url"
+              autoCapitalize="none"
+              autoCorrect={false}
             />
-          </FieldCard>
+          </View>
 
           {/* Localisation */}
           <SectionLabel text={ui.sectionLocation} />
@@ -1149,16 +1186,9 @@ export default function CreateCompanyScreen() {
                 </View>
                 <View style={styles.optionCopy}>
                   <Text style={styles.optionLabel}>{t('verifiedCompany', 'Entreprise vérifiée')}</Text>
-                  <Text style={styles.optionSub}>{t('verifiedBadgeHint', 'Affiche un badge de confiance')}</Text>
+                  <Text style={styles.optionSub}>{t('verifiedAdminNote', 'La vérification est effectuée par l’équipe GoOn après contrôle. Le badge de confiance s’affiche ensuite sur votre fiche.')}</Text>
                 </View>
               </View>
-              <GoonSwitch
-                value={isVerified}
-                onValueChange={setIsVerified}
-                trackColor={{ false: '#E5D8F2', true: C.purple }}
-                thumbColor={C.white}
-                ios_backgroundColor="#E5D8F2"
-              />
             </View>
           </View>
 
@@ -1185,6 +1215,11 @@ export default function CreateCompanyScreen() {
           <View style={{ height: 40 }} />
         </ScrollView>
       </View>
+  );
+  if (Platform.OS === 'ios') return screenContent;
+  return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      {screenContent}
     </KeyboardAvoidingView>
   );
 }
@@ -1210,8 +1245,8 @@ const styles = StyleSheet.create({
   navCreateBtnDisabled: { opacity: 0.45, shadowOpacity: 0 },
   navCreate: { fontSize: 13, fontWeight: '800', color: C.white },
 
-  sectionLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 22, marginBottom: 12, marginHorizontal: 20 },
-  sectionLabelBar: { width: 4, height: 14, borderRadius: 2, backgroundColor: C.orange },
+  sectionLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 22, marginBottom: 12, marginHorizontal: 16 },
+  sectionLabelBar: { width: 4, height: 14, borderRadius: 2, backgroundColor: C.purple },
   sectionLabel: { fontSize: 11, fontWeight: '800', color: C.purpleDark, letterSpacing: 1.1 },
 
   logoSection: { alignItems: 'center', marginHorizontal: 16, marginBottom: 8, position: 'relative' },
@@ -1232,12 +1267,18 @@ const styles = StyleSheet.create({
 
   fieldCard: { backgroundColor: C.card, borderRadius: 22, marginHorizontal: 16, padding: 10, gap: 8, borderWidth: 1, borderColor: C.separator, shadowColor: '#4B0F72', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
   field: { paddingHorizontal: 12, paddingVertical: 12, borderRadius: 16, backgroundColor: '#FBF9FE', borderWidth: 1, borderColor: '#F4EEFA' },
-  fieldFocused: { borderColor: C.purple, backgroundColor: C.white, shadowColor: C.purple, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 6, elevation: 1 },
   fieldHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   fieldIconWrap: { width: 30, height: 30, borderRadius: 10, backgroundColor: C.purpleLight, alignItems: 'center', justifyContent: 'center' },
   fieldIcon: { fontSize: 18 },
   fieldLabel: { flex: 1, fontSize: 12, fontWeight: '700', color: C.textSecondary, letterSpacing: 0.2 },
   fieldInput: { fontSize: 15, color: C.textPrimary, padding: 0, paddingLeft: 38 },
+
+  contactCard: { backgroundColor: C.card, borderRadius: 22, marginHorizontal: 16, padding: 12, gap: 10, borderWidth: 1, borderColor: C.separator, shadowColor: '#4B0F72', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
+  contactRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 16, backgroundColor: '#FBF9FE', borderWidth: 1, borderColor: '#F1E9FA' },
+  contactIconWrap: { width: 40, height: 40, borderRadius: 14, backgroundColor: C.purpleLight, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  contactBody: { flex: 1, minWidth: 0, gap: 3 },
+  contactLabel: { fontSize: 11, fontWeight: '800', color: C.textSecondary, letterSpacing: 0.2 },
+  contactInput: { fontSize: 15, color: C.textPrimary, padding: 0, paddingVertical: 2, minHeight: 24 },
   fieldInputMulti: { minHeight: 72, textAlignVertical: 'top' },
   fieldDivider: { height: 0 },
   charCount: { fontSize: 10, color: C.textTertiary, textAlign: 'right', marginTop: 4 },
@@ -1274,8 +1315,9 @@ const styles = StyleSheet.create({
   templateOptionTitle: { color: C.textPrimary, fontSize: 13, fontWeight: '800' },
   templateOptionSubtitle: { color: C.textSecondary, fontSize: 11, lineHeight: 16, marginTop: 4 },
 
-  categoryHelperText: { fontSize: 12, lineHeight: 17, color: C.textSecondary, marginHorizontal: 20, marginBottom: 12 },
-  primaryTypeText: { color: C.purpleDark, fontSize: 13, fontWeight: '700', marginHorizontal: 20, marginBottom: 8 },
+  categoryHelperText: { fontSize: 12, lineHeight: 17, color: C.textSecondary, marginHorizontal: 16, marginBottom: 12 },
+  vitrineBlock: { paddingHorizontal: 16 },
+  primaryTypeText: { color: C.purpleDark, fontSize: 13, fontWeight: '700', marginHorizontal: 16, marginBottom: 8 },
   categorySearch: { minHeight: 46, marginHorizontal: 16, marginBottom: 12, paddingHorizontal: 14, borderWidth: 1, borderColor: C.separator, borderRadius: 14, backgroundColor: C.card, color: C.textPrimary },
   categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', paddingHorizontal: 16, rowGap: 10, columnGap: 8 },
   modulePreview: { marginHorizontal: 16, marginTop: 14, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: C.separator, backgroundColor: C.card },

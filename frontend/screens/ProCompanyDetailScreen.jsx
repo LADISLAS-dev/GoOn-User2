@@ -34,8 +34,8 @@ import { dishBadges, unitPrice } from "../utils/dishPricing";
 import { getProductCatalogCategoryId, getServiceRequestCategoryId } from "../utils/businessTypes";
 import { getRestaurantMenuImageSuggestions } from "../utils/restaurantMenuMedia";
 import { TAG_ICONS } from "../components/menu/theme";
-import { AlertCircle, CalendarDays, CheckCircle2, ImagePlus, Mail, MapPin, Pencil, Phone, Plus, Scissors, Search, Trash2, X } from 'lucide-react-native';
-import { getBusinessContactErrors } from '../utils/businessContact';
+import { AlertCircle, CalendarDays, CheckCircle2, Globe, ImagePlus, Mail, MapPin, Pencil, Phone, Plus, Scissors, Search, Trash2, X } from 'lucide-react-native';
+import { getBusinessContactErrors, sanitizePhoneDigits } from '../utils/businessContact';
 import { getVehicleRentalDisplayName } from '../utils/vehicleRentalPresentation';
 import BusinessHoursEditor from '../components/BusinessHoursEditor';
 import BusinessServiceAreaEditor from '../components/BusinessServiceAreaEditor';
@@ -624,6 +624,11 @@ export default function CompanyDetailScreen({ route, navigation }) {
       profileSectionTitle: [styles.profileSectionTitle, { color: palette.text }],
       profileFieldLabel: [styles.profileFieldLabel, { color: palette.textMuted }],
       profileInput: [styles.profileInput, { color: palette.text, backgroundColor: palette.background, borderColor: palette.border }],
+      profileContactCard: [styles.profileContactCard, { backgroundColor: palette.surface, borderColor: palette.border }],
+      profileContactRow: [styles.profileContactRow, { backgroundColor: palette.background, borderColor: palette.border }],
+      profileContactIcon: [styles.profileContactIcon, { backgroundColor: palette.surfaceRaised }],
+      profileContactLabel: [styles.profileContactLabel, { color: palette.textMuted }],
+      profileContactInput: [styles.profileContactInput, { color: palette.text }],
       profileMediaItem: [styles.profileMediaItem, { borderColor: palette.border }],
       profileMediaPreview: [styles.profileMediaPreview, { backgroundColor: palette.surfaceRaised }],
       profileMediaLabel: [styles.profileMediaLabel, { color: palette.text }],
@@ -1297,7 +1302,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setEditDescription(company?.description || "");
     setEditLogo(company?.logo || "");
     setEditBackgroundImage(company?.backgroundImage || "");
-    setEditPhone(company?.phone || "");
+    setEditPhone(sanitizePhoneDigits(company?.phone || ""));
     setEditEmail(company?.email || "");
     setEditLocation(company?.location || "");
     setEditLocationDetails({
@@ -1335,6 +1340,12 @@ export default function CompanyDetailScreen({ route, navigation }) {
     } finally {
       setLocatingEditAddress(false);
     }
+  };
+
+  const handleEditPhoneChange = (value) => {
+    const digits = sanitizePhoneDigits(value);
+    setEditPhone((current) => (current === digits ? current : digits));
+    setContactErrors((current) => ({ ...current, phone: undefined }));
   };
 
   const saveInfoChanges = async () => {
@@ -2844,26 +2855,37 @@ export default function CompanyDetailScreen({ route, navigation }) {
                         isFrench={activeLanguage === 'fr'}
                         disabled={editingSaving || locatingEditAddress}
                         accentColor={profileAccent}
+                        palette={profilePalette}
                       />
                     </View>
 
                     <View style={profileStyles.profileEditorSection}>
                       <Text style={profileStyles.profileSectionTitle}>Contact</Text>
-                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Téléphone' : 'Phone'}</Text>
-                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Téléphone professionnel' : 'Business phone'}</Text>
-                      <View style={profileStyles.profileContactField}>
-                        <View pointerEvents="none" style={profileStyles.profileContactIcon}><Phone size={17} color={profilePalette.textMuted} /></View>
-                        <TextInput value={editPhone} onChangeText={(value) => { setEditPhone(value); setContactErrors((current) => ({ ...current, phone: undefined })); }} placeholder="+1 817 555 0123" placeholderTextColor={profilePalette.textMuted} style={[profileStyles.profileInput, profileStyles.profileContactInput, contactErrors.phone && { borderColor: isDark ? '#FF8A80' : '#B42318' }]} keyboardType="phone-pad" autoComplete="tel" accessibilityLabel={activeLanguage === 'fr' ? 'Téléphone professionnel' : 'Business phone'} />
+                      <View style={profileStyles.profileContactCard}>
+                        <View style={profileStyles.profileContactRow}>
+                          <View style={profileStyles.profileContactIcon}><Phone size={18} color={profileAccent} /></View>
+                          <View style={profileStyles.profileContactBody}>
+                            <Text style={profileStyles.profileContactLabel}>{activeLanguage === 'fr' ? 'Téléphone professionnel' : 'Business phone'}</Text>
+                            <TextInput value={editPhone} onChangeText={handleEditPhoneChange} placeholder="+1 817 555 0123" placeholderTextColor={profilePalette.textMuted} style={profileStyles.profileContactInput} keyboardType="number-pad" autoComplete="tel" autoCapitalize="none" autoCorrect={false} maxLength={15} accessibilityLabel={activeLanguage === 'fr' ? 'Téléphone professionnel' : 'Business phone'} />
+                            {contactErrors.phone ? <Text style={[profileStyles.profileContactError, { color: isDark ? '#FF8A80' : '#B42318' }]} accessibilityRole="alert">{activeLanguage === 'fr' ? 'Saisissez un numéro avec au moins 6 chiffres.' : 'Enter a phone number with at least 6 digits.'}</Text> : null}
+                          </View>
+                        </View>
+                        <View style={profileStyles.profileContactRow}>
+                          <View style={profileStyles.profileContactIcon}><Mail size={18} color={profileAccent} /></View>
+                          <View style={profileStyles.profileContactBody}>
+                            <Text style={profileStyles.profileContactLabel}>{activeLanguage === 'fr' ? 'Email professionnel' : 'Business email'}</Text>
+                            <TextInput value={editEmail} onChangeText={(value) => { setEditEmail(value); setContactErrors((current) => ({ ...current, email: undefined })); }} placeholder="contact@example.com" placeholderTextColor={profilePalette.textMuted} style={profileStyles.profileContactInput} keyboardType="email-address" autoComplete="email" autoCapitalize="none" autoCorrect={false} accessibilityLabel={activeLanguage === 'fr' ? 'Email professionnel' : 'Business email'} />
+                            {contactErrors.email ? <Text style={[profileStyles.profileContactError, { color: isDark ? '#FF8A80' : '#B42318' }]} accessibilityRole="alert">{activeLanguage === 'fr' ? 'Saisissez une adresse email valide.' : 'Enter a valid email address.'}</Text> : null}
+                          </View>
+                        </View>
+                        <View style={profileStyles.profileContactRow}>
+                          <View style={profileStyles.profileContactIcon}><Globe size={18} color={profileAccent} /></View>
+                          <View style={profileStyles.profileContactBody}>
+                            <Text style={profileStyles.profileContactLabel}>{activeLanguage === 'fr' ? 'Site web' : 'Website'}</Text>
+                            <TextInput value={editWebsite} onChangeText={setEditWebsite} placeholder="https://" placeholderTextColor={profilePalette.textMuted} style={profileStyles.profileContactInput} keyboardType="url" autoComplete="url" autoCapitalize="none" autoCorrect={false} accessibilityLabel={activeLanguage === 'fr' ? 'Site web' : 'Website'} />
+                          </View>
+                        </View>
                       </View>
-                      {contactErrors.phone ? <Text style={[profileStyles.profileContactError, { color: isDark ? '#FF8A80' : '#B42318' }]} accessibilityRole="alert">{activeLanguage === 'fr' ? 'Saisissez un numéro avec au moins 6 chiffres.' : 'Enter a phone number with at least 6 digits.'}</Text> : null}
-                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Email professionnel' : 'Business email'}</Text>
-                      <View style={profileStyles.profileContactField}>
-                        <View pointerEvents="none" style={profileStyles.profileContactIcon}><Mail size={17} color={profilePalette.textMuted} /></View>
-                        <TextInput value={editEmail} onChangeText={(value) => { setEditEmail(value); setContactErrors((current) => ({ ...current, email: undefined })); }} placeholder="contact@example.com" placeholderTextColor={profilePalette.textMuted} style={[profileStyles.profileInput, profileStyles.profileContactInput, contactErrors.email && { borderColor: isDark ? '#FF8A80' : '#B42318' }]} keyboardType="email-address" autoComplete="email" autoCapitalize="none" autoCorrect={false} accessibilityLabel={activeLanguage === 'fr' ? 'Email professionnel' : 'Business email'} />
-                      </View>
-                      {contactErrors.email ? <Text style={[profileStyles.profileContactError, { color: isDark ? '#FF8A80' : '#B42318' }]} accessibilityRole="alert">{activeLanguage === 'fr' ? 'Saisissez une adresse email valide.' : 'Enter a valid email address.'}</Text> : null}
-                      <Text style={profileStyles.profileFieldLabel}>{activeLanguage === 'fr' ? 'Site web' : 'Website'}</Text>
-                      <TextInput value={editWebsite} onChangeText={setEditWebsite} placeholder="https://" placeholderTextColor={profilePalette.textMuted} style={profileStyles.profileInput} keyboardType="url" autoCapitalize="none" autoCorrect={false} accessibilityLabel={activeLanguage === 'fr' ? 'Site web' : 'Website'} />
                     </View>
                   </ScrollView>
 
@@ -3818,10 +3840,13 @@ const styles = StyleSheet.create({
   profileFieldLabel: { fontSize: 12, fontWeight: '700', color: '#53645B', marginBottom: 7 },
   profileInput: { minHeight: 48, borderWidth: 1, borderColor: '#DDE6E0', borderRadius: 8, paddingHorizontal: 13, paddingVertical: 12, marginBottom: 16, fontSize: 15, color: '#1E3027', backgroundColor: '#FAFCFA' },
   profileDescription: { minHeight: 100, textAlignVertical: 'top' },
-    profileContactField: { position: 'relative' },
-    profileContactIcon: { position: 'absolute', left: 14, top: 15, zIndex: 1 },
-    profileContactInput: { paddingLeft: 42 },
-    profileContactError: { fontSize: 12, lineHeight: 17, marginTop: -10, marginBottom: 14 },
+  profileContactCard: { gap: 10, marginTop: 2, marginBottom: 4, padding: 12, borderWidth: 1, borderRadius: 18 },
+  profileContactRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderWidth: 1, borderRadius: 14 },
+  profileContactIcon: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  profileContactBody: { flex: 1, minWidth: 0, gap: 3 },
+  profileContactLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.2 },
+  profileContactInput: { minHeight: 26, paddingHorizontal: 0, paddingVertical: 2, marginBottom: 0, borderWidth: 0, borderRadius: 0, backgroundColor: 'transparent', fontSize: 15 },
+  profileContactError: { fontSize: 12, lineHeight: 17, marginTop: 2 },
   profileMediaRow: { gap: 9 },
   profileMediaItem: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderWidth: 1, borderColor: '#E4ECE6', borderRadius: 8 },
   profileMediaPreview: { width: 52, height: 52, borderRadius: 6, backgroundColor: '#EDF4EF', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },

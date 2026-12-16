@@ -603,6 +603,7 @@ function modulesForTest() {
     '../services/api': { updateMyProfile: async () => user, uploadMediaAssetIfEnabled: async () => null },
     '../env': { API_URL: 'https://api.example' },
     '../utils/profileUtils': { resolveAvatarUri: () => '', isLocalAssetUri: () => false, sanitizeAvatarForServer: () => null, inferAvatarFileName: () => '', inferAvatarMimeType: () => '' },
+    '../utils/bannerMediaCache': { getCachedBannerMediaUri: () => '', videoPosterUrl: () => '' },
   };
 }
 

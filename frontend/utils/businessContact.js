@@ -1,3 +1,7 @@
+export function sanitizePhoneDigits(value, maxLength = 15) {
+  return String(value || '').replace(/\D/g, '').slice(0, maxLength);
+}
+
 export function getBusinessContactErrors({ phone = '', email = '' }, previous = {}) {
   const phoneValue = String(phone || '').trim();
   const emailValue = String(email || '').trim();

@@ -10,6 +10,7 @@ import {
   StatusBar,
 } from "react-native";
 import { CalendarDays, ChevronLeft, MapPin, Star } from 'lucide-react-native';
+import * as Device from 'expo-device';
 import { WebView } from "react-native-webview";
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_URL } from '../env';
@@ -320,6 +321,7 @@ const detailStyles = StyleSheet.create({
 
 export default function ServiceDetailScreen({ route, navigation }) {
   const { language, t } = useLanguage();
+  const isSimulator = Device.isDevice === false;
   const { isGuest } = useUser();
   const { service } = route.params || {};
   const companyId = route?.params?.companyId;
@@ -451,7 +453,7 @@ export default function ServiceDetailScreen({ route, navigation }) {
       <SafeAreaView style={[detailStyles.root, isVehicleRental && { backgroundColor: rentalColors.background }]} edges={['top', 'bottom']}>
         <StatusBar barStyle="light-content" backgroundColor={isVehicleRental ? rentalColors.accent : '#131715'} />
         <View style={detailStyles.hero}>
-          {videoUrl ? (
+          {videoUrl && !isSimulator ? (
             <View style={detailStyles.videoBox}>
               <WebView source={{ html: videoHtml }} allowsInlineMediaPlayback mediaPlaybackRequiresUserAction javaScriptEnabled scrollEnabled={false} />
             </View>
@@ -488,7 +490,7 @@ export default function ServiceDetailScreen({ route, navigation }) {
           {companyName ? <Text style={[detailStyles.companyName, isVehicleRental && { color: rentalColors.muted }]}>{companyName}</Text> : null}
           {categoryLabel ? <View style={[detailStyles.categoryBadge, isVehicleRental && { backgroundColor: rentalColors.shape }]}><Text style={[detailStyles.categoryText, isVehicleRental && { color: rentalColors.accent }]}>{copy.category} · {categoryLabel}</Text></View> : null}
           <Text style={[detailStyles.name, isVehicleRental && { color: rentalColors.text }]}>{displayName}</Text>
-          {videoUrl ? <Text style={detailStyles.videoLabel}>{copy.videoContentAvailable}</Text> : null}
+          {videoUrl && !isSimulator ? <Text style={detailStyles.videoLabel}>{copy.videoContentAvailable}</Text> : null}
 
           {(route?.params?.appointmentLocation || service.location || service.rating || service.reviewCount) ? (
             <View style={detailStyles.metaRow}>

@@ -6,7 +6,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as Device from 'expo-device';
 import { ArrowRight, Pencil, Trash2, Volume2, VolumeX, X } from 'lucide-react-native';
 import BannerScrim from './BannerScrim';
-import { videoPosterUrl } from '../utils/bannerMediaCache';
+import { getCachedBannerMediaUri, videoPosterUrl } from '../utils/bannerMediaCache';
 import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
 
@@ -110,13 +110,20 @@ export default function BannerStoryViewer({
   }), [close]);
 
   const item = list[index] || null;
-  const mediaUrl = resolveAvatarUri(String(item?.mediaUrl || '').trim(), API_URL);
-  const hasSafeUrl = /^https?:\/\//i.test(mediaUrl);
+  const rawMediaUrl = String(item?.mediaUrl || '').trim();
+  const cachedMediaUri = getCachedBannerMediaUri(rawMediaUrl);
+  const mediaUrl = cachedMediaUri || resolveAvatarUri(rawMediaUrl, API_URL);
+  const hasSafeUrl = /^https?:\/\//i.test(mediaUrl) || /^file:\/\//i.test(mediaUrl);
   const showImage = hasSafeUrl && item?.mediaType === 'image';
   const showVideo = hasSafeUrl && item?.mediaType === 'video' && typeof renderVideo === 'function';
   const bgColor = '#07050B';
   // Blurred copy of the same media fills the screen, so nothing is cropped away.
-  const backdropUri = showImage ? mediaUrl : showVideo ? videoPosterUrl(String(item?.mediaUrl || '')) : '';
+  const posterUrl = showVideo ? videoPosterUrl(rawMediaUrl) : '';
+  const backdropUri = showImage
+    ? mediaUrl
+    : showVideo
+      ? (getCachedBannerMediaUri(posterUrl) || resolveAvatarUri(posterUrl, API_URL))
+      : '';
   const title = String(item?.title || '').trim();
   const subtitle = String(item?.subtitle || '').trim();
   const price = String(item?.price || '').trim();

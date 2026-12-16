@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ArrowRight, Bell, Building2, CalendarDays, CheckCircle2, ChevronLeft, Clock3, LifeBuoy, Megaphone, MessageCircle, Package, ShoppingBag, Tag } from 'lucide-react-native';
+import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import FullScreenPhoto from '../components/FullScreenPhoto';
@@ -26,10 +27,19 @@ const CATEGORY = {
 
 function NotificationDetailVideo({ uri }) {
   const source = useMemo(() => (uri ? { uri } : null), [uri]);
+  const audioAllowed = Device.isDevice !== false;
   const player = useVideoPlayer(source, (instance) => {
-    instance.muted = false;
+    instance.muted = !audioAllowed;
     instance.loop = false;
   });
+  useEffect(() => {
+    if (audioAllowed) return undefined;
+    try { player.muted = true; } catch (_) {}
+    const subscription = player.addListener('mutedChange', ({ muted: nextMuted }) => {
+      if (!nextMuted) { try { player.muted = true; } catch (_) {} }
+    });
+    return () => subscription.remove();
+  }, [audioAllowed, player]);
   return <VideoView player={player} style={styles.mediaFrame} contentFit="contain" nativeControls />;
 }
 

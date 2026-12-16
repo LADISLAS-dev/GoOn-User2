@@ -22,6 +22,7 @@ import {
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
+import * as Device from "expo-device";
 import { Share } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import api, { getCompanyById, getCompanyFollowStatus, setCompanyNotificationPreference, recordCompanyVisit, followCompany, unfollowCompany, getPublicRestaurantMenu, getPublicAppointmentPaymentOptions, getMyDishLikes, toggleDishLike, askPublicCompanyAssistant, updateMyProfile } from "../services/api";
@@ -387,6 +388,7 @@ const buildCarouselMediaSource = (rawValue = "") => {
 
 // ─── main component ───────────────────────────────────────────────────────────
 export default function CompanyDetailScreen({ route, navigation }) {
+  const isSimulator = Device.isDevice === false;
   const { user, isGuest, updateUserProfile } = useUser();
   const { colors: themeColors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -1615,20 +1617,28 @@ export default function CompanyDetailScreen({ route, navigation }) {
                 renderItem={({ item, index: i }) => (
                   <View style={{ width, height: 230 }}>
                     {isVideoMedia(item) ? (
-                      <View style={styles.carouselMediaVideoWrap}>
-                        <WebView
-                          source={buildCarouselMediaSource(item)}
-                          style={styles.carouselMediaVideo}
-                          allowsInlineMediaPlayback
-                          allowsFullscreenVideo
-                          mediaPlaybackRequiresUserAction={false}
-                          javaScriptEnabled
-                          scrollEnabled={false}
-                          originWhitelist={["*"]}
-                        />
-                        <View style={styles.carouselVideoPill}>
+                      isSimulator ? (
+                        <View style={[styles.carouselMediaVideoWrap, { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 }]}>
+                          <Text style={{ color: '#FFFFFF', fontWeight: '700', textAlign: 'center' }}>
+                            {t('videoOpenImpossibleBody')}
+                          </Text>
                         </View>
-                      </View>
+                      ) : (
+                        <View style={styles.carouselMediaVideoWrap}>
+                          <WebView
+                            source={buildCarouselMediaSource(item)}
+                            style={styles.carouselMediaVideo}
+                            allowsInlineMediaPlayback
+                            allowsFullscreenVideo
+                            mediaPlaybackRequiresUserAction={false}
+                            javaScriptEnabled
+                            scrollEnabled={false}
+                            originWhitelist={["*"]}
+                          />
+                          <View style={styles.carouselVideoPill}>
+                          </View>
+                        </View>
+                      )
                     ) : (
                       <Image
                         source={{ uri: imgUrl(item) }}

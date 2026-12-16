@@ -9,6 +9,7 @@ import {
   ScrollView,
   StatusBar,
 } from "react-native";
+import * as Device from 'expo-device';
 import { WebView } from "react-native-webview";
 import { API_URL } from '../env';
 import { useUser } from '../context/UserContext';
@@ -120,6 +121,7 @@ const buildVideoHtml = (url) => {
 };
 
 export default function ServiceDetailScreen({ route, navigation }) {
+  const isSimulator = Device.isDevice === false;
   const { isGuest } = useUser();
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const [reportVisible, setReportVisible] = useState(false);
@@ -175,7 +177,7 @@ export default function ServiceDetailScreen({ route, navigation }) {
 
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* MEDIA - image ou vidéo */}
-        {videoUrl ? (
+        {videoUrl && !isSimulator ? (
           <View style={styles.videoBox}>
             <WebView
               source={{ html: videoHtml }}
@@ -206,7 +208,7 @@ export default function ServiceDetailScreen({ route, navigation }) {
             <Text style={styles.name}>{service.name}</Text>
             {viewCount !== null ? <Text style={styles.viewCount}>{viewCount} {String(activeLanguage || '').startsWith('fr') ? 'visiteurs uniques connectés' : 'unique signed-in visitors'}</Text> : null}
 
-            {videoUrl ? (
+            {videoUrl && !isSimulator ? (
               <Text style={styles.mediaLabel}>{t('videoContentAvailable', 'Video content available')}</Text>
             ) : null}
 
