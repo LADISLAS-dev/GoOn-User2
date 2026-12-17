@@ -12,7 +12,6 @@
     },
     "ios": {
       "bundleIdentifier": "com.ladislasbibang.goon",
-      "usesAppleSignIn": true,
       "googleServicesFile": "./GoogleService-Info.plist"
     },
     "updates": {
@@ -43,7 +42,6 @@
       "expo-asset",
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc",
-      "expo-apple-authentication",
       "@react-native-google-signin/google-signin"
     ],
     "icon": "./assets/icon.png",
