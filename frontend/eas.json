@@ -11,6 +11,13 @@
         "simulator": true
       }
     },
+    "device": {
+      "extends": "preview",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "http://192.168.1.2:3000",
+        "EXPO_PUBLIC_FORCE_PROD_API": "false"
+      }
+    },
     "preview": {
       "distribution": "internal",
       "credentialsSource": "remote",

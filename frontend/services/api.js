@@ -186,6 +186,16 @@ api.interceptors.response.use(
 // USERS
 //////////////////////////////
 
+export const startPhoneAuth = async (phoneNumber) => {
+  const response = await api.post('/auth/phone/start', { phoneNumber });
+  return response.data;
+};
+
+export const verifyPhoneAuth = async (phoneNumber, code) => {
+  const response = await api.post('/auth/phone/verify', { phoneNumber, code });
+  return response.data;
+};
+
 export const createUserProfile = async (data) => {
   const res = await api.post(
     '/users',
@@ -545,6 +555,64 @@ export const deleteBusinessAssistantConversation = async (companyId, conversatio
 export const askPublicCompanyAssistant = async ({ companyId, messages, language }) => {
   const res = await api.post(`/ai/public/companies/${encodeURIComponent(companyId)}/chat`, { messages, language });
   return String(res.data?.data?.answer || '');
+};
+
+export const askPublicBookingAssistant = async ({ companyId, messages, language }) => {
+  const res = await api.post(`/ai/public/companies/${encodeURIComponent(companyId)}/booking-assistant`, { messages, language });
+  const data = res.data?.data || {};
+  return {
+    answer: String(data.answer || ''),
+    suggestedSlots: Array.isArray(data.suggestedSlots) ? data.suggestedSlots : [],
+  };
+};
+
+export const generateAiReviewReply = async (companyId, { reviewId, language = 'fr', instruction = '' } = {}) => {
+  const res = await api.post(`/ai/companies/${encodeURIComponent(companyId)}/reviews/reply`, {
+    reviewId,
+    language,
+    ...(instruction ? { instruction } : {}),
+  });
+  return String(res.data?.data?.reply || '');
+};
+
+export const getAiRequestsSummary = async (companyId, language = 'fr') => {
+  const res = await api.get(`/ai/companies/${encodeURIComponent(companyId)}/requests/summary`, { params: { language } });
+  const data = res.data?.data || {};
+  return {
+    generatedAt: data.generatedAt || null,
+    totalAppointments: Number(data.totalAppointments) || 0,
+    totalOrders: Number(data.totalOrders) || 0,
+    items: Array.isArray(data.items) ? data.items : [],
+  };
+};
+
+export const getAiBusinessSuggestions = async (companyId, language = 'fr') => {
+  const res = await api.post(`/ai/companies/${encodeURIComponent(companyId)}/suggestions`, { language });
+  const data = res.data?.data || {};
+  return {
+    services: Array.isArray(data.services) ? data.services : [],
+    hours: Array.isArray(data.hours) ? data.hours : [],
+    tips: Array.isArray(data.tips) ? data.tips : [],
+  };
+};
+
+export const translateAiTexts = async ({ texts, targetLanguage, language = 'fr' }) => {
+  const res = await api.post('/ai/translate', { texts, targetLanguage, language });
+  return Array.isArray(res.data?.data?.translations) ? res.data.data.translations : [];
+};
+
+export const getWeeklyCampaignPlan = async (companyId, language = 'fr') => {
+  const res = await api.post(`/ai/companies/${encodeURIComponent(companyId)}/marketing/weekly-plan`, { language });
+  return Array.isArray(res.data?.data?.ideas) ? res.data.data.ideas : [];
+};
+
+export const semanticSearchBusinesses = async ({ query, limit = 8, language = 'fr' } = {}) => {
+  const res = await api.post('/ai/search/semantic', { query, limit, language });
+  const data = res.data?.data || {};
+  return {
+    mode: data.mode === 'keyword' ? 'keyword' : 'semantic',
+    data: Array.isArray(data.data) ? data.data : [],
+  };
 };
 
 export const getCompaniesByCategory = async (categoryId) => {
@@ -1533,11 +1601,12 @@ export const sendMessageApi = async (payload = {}) => {
   if (typeof FormData !== 'undefined' && payload instanceof FormData) {
     formData = payload;
   } else {
-    const { companyId, receiverId, text, callUrl, callType, language, attachment } = payload || {};
+    const { companyId, receiverId, text, callUrl, callType, language, attachment, replyToId } = payload || {};
     formData = new FormData();
     formData.append('companyId', String(companyId || ''));
     formData.append('receiverId', String(receiverId || ''));
     formData.append('text', String(text || ''));
+    if (replyToId) formData.append('replyToId', String(replyToId));
     if (callUrl) formData.append('callUrl', String(callUrl));
     if (callUrl && callType) formData.append('callType', String(callType));
     if (language) formData.append('language', String(language));
@@ -1551,6 +1620,13 @@ export const sendMessageApi = async (payload = {}) => {
   }
   const res = await api.post('/messages', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
   return res.data?.data || res.data;
+};
+
+export const requestLiveKitTokenApi = async ({ roomName, callType = 'video' } = {}) => {
+  const res = await api.post('/calls/livekit/token', { roomName, callType });
+  const data = res.data?.data || res.data;
+  if (!data?.token || !data?.url) throw new Error('LiveKit token unavailable');
+  return data;
 };
 
 // --- Messaging -------------------------------------------------------------

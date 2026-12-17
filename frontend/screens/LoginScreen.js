@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -18,7 +18,10 @@ import {
 import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
-import { resetPassword } from '../services/authService';
+import { resetPassword, signInWithApple, signInWithGoogle, signInWithPhoneToken } from '../services/authService';
+import { startPhoneAuth, verifyPhoneAuth } from '../services/api';
+import { Svg, Defs, LinearGradient, Stop, Rect, RadialGradient } from 'react-native-svg';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 const GUEST_LABELS = {
   fr: "Continuer en tant qu'invité",
@@ -37,6 +40,39 @@ const GUEST_LABELS = {
 };
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const LOGIN_METHODS = [
+  { key: 'phone', icon: 'call-outline', labelKey: 'loginMethodPhone', color: '#8B2FC9', tint: '#F3EAFB' },
+  { key: 'google', icon: 'logo-google', labelKey: 'loginMethodGoogle', color: '#4285F4', tint: '#EEF4FE' },
+  { key: 'apple', icon: 'logo-apple', labelKey: 'loginMethodApple', color: '#141317', tint: '#F1F0F4' },
+];
+
+function AuthBackdrop() {
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Svg width="100%" height="100%" viewBox="0 0 390 844" preserveAspectRatio="xMidYMid slice">
+        <Defs>
+          <LinearGradient id="goonAuthBg" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor="#FDFBFF" />
+            <Stop offset="0.6" stopColor="#F8F3FD" />
+            <Stop offset="1" stopColor="#F3ECFA" />
+          </LinearGradient>
+          <RadialGradient id="goonAuthGlowA" cx="0.88" cy="0.06" r="0.6">
+            <Stop offset="0" stopColor="#8B2FC9" stopOpacity="0.13" />
+            <Stop offset="1" stopColor="#8B2FC9" stopOpacity="0" />
+          </RadialGradient>
+          <RadialGradient id="goonAuthGlowB" cx="0.04" cy="0.94" r="0.55">
+            <Stop offset="0" stopColor="#A855F7" stopOpacity="0.1" />
+            <Stop offset="1" stopColor="#A855F7" stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Rect x="0" y="0" width="390" height="844" fill="url(#goonAuthBg)" />
+        <Rect x="0" y="0" width="390" height="844" fill="url(#goonAuthGlowA)" />
+        <Rect x="0" y="0" width="390" height="844" fill="url(#goonAuthGlowB)" />
+      </Svg>
+    </View>
+  );
+}
 
 export default function LoginScreen({ navigation }) {
   const { login, isLoading, continueAsGuest } = useUser();
@@ -431,8 +467,19 @@ export default function LoginScreen({ navigation }) {
   const [recoveryMessage, setRecoveryMessage] = useState('');
   const [recoveryError, setRecoveryError] = useState('');
   const [authError, setAuthError] = useState('');
+  const [socialLoading, setSocialLoading] = useState(null);
+  const [phoneModalVisible, setPhoneModalVisible] = useState(false);
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phoneCode, setPhoneCode] = useState('');
+  const [phoneStep, setPhoneStep] = useState('phone');
+  const [phoneLoading, setPhoneLoading] = useState(false);
+  const [phoneError, setPhoneError] = useState('');
+  const [phoneMessage, setPhoneMessage] = useState('');
   const [legalVisible, setLegalVisible] = useState(false);
   const [legalType, setLegalType] = useState('terms');
+  const [focusedField, setFocusedField] = useState(null);
+  const emailRef = useRef(null);
+  const passwordRef = useRef(null);
 
   const resolveAuthErrorMessage = (res) => {
     const deletedMessage = t(
@@ -842,6 +889,112 @@ export default function LoginScreen({ navigation }) {
     }
   };
 
+  const openPhoneModal = () => {
+    setPhoneNumber('');
+    setPhoneCode('');
+    setPhoneStep('phone');
+    setPhoneError('');
+    setPhoneMessage('');
+    setPhoneModalVisible(true);
+  };
+
+  const closePhoneModal = () => {
+    if (phoneLoading) return;
+    setPhoneModalVisible(false);
+    setPhoneError('');
+    setPhoneMessage('');
+  };
+
+  const handleSendPhoneCode = async () => {
+    const normalized = phoneNumber.replace(/[\s()-]/g, '');
+    if (!/^\+?\d{8,15}$/.test(normalized)) {
+      setPhoneError(t('phoneAuthInvalidPhone'));
+      return;
+    }
+
+    setPhoneLoading(true);
+    setPhoneError('');
+    setPhoneMessage('');
+    try {
+      const res = await startPhoneAuth(normalized);
+      if (res?.phoneNumber) setPhoneNumber(res.phoneNumber);
+      setPhoneStep('code');
+      setPhoneCode('');
+      setPhoneMessage(t('phoneAuthSent'));
+    } catch (error) {
+      const code = error?.response?.data?.error || '';
+      if (code === 'SMS_NOT_CONFIGURED') setPhoneError(t('phoneAuthSmsNotConfigured'));
+      else if (code === 'INVALID_PHONE') setPhoneError(t('phoneAuthInvalidPhone'));
+      else if (code === 'RESEND_COOLDOWN') setPhoneError(t('phoneAuthResendCooldown'));
+      else setPhoneError(t('phoneAuthFailed'));
+    } finally {
+      setPhoneLoading(false);
+    }
+  };
+
+  const handleVerifyPhoneCode = async () => {
+    if (!/^\d{6}$/.test(phoneCode.trim())) {
+      setPhoneError(t('phoneAuthInvalidCode'));
+      return;
+    }
+
+    setPhoneLoading(true);
+    setPhoneError('');
+    try {
+      const res = await verifyPhoneAuth(phoneNumber.trim(), phoneCode.trim());
+      if (!res?.customToken) throw new Error('missing custom token');
+      await signInWithPhoneToken(res.customToken);
+      setPhoneModalVisible(false);
+      setPhoneError('');
+      setPhoneMessage('');
+    } catch (error) {
+      const code = error?.response?.data?.error || '';
+      if (code === 'INVALID_CODE' || code === 'CODE_EXPIRED' || code === 'TOO_MANY_ATTEMPTS') {
+        setPhoneError(t('phoneAuthInvalidCode'));
+      } else if (code === 'PHONE_AUTH_NOT_CONFIGURED') {
+        setPhoneError(t('phoneAuthServerNotConfigured'));
+      } else {
+        setPhoneError(t('phoneAuthFailed'));
+      }
+    } finally {
+      setPhoneLoading(false);
+    }
+  };
+
+  const handleMethodPress = async (method) => {
+    if (socialLoading) return;
+
+    if (method.key === 'phone') {
+      openPhoneModal();
+      return;
+    }
+
+    setSocialLoading(method.key);
+    try {
+      const result =
+        method.key === 'google' ? await signInWithGoogle() : await signInWithApple();
+      if (result?.cancelled) return;
+    } catch (error) {
+      const code = String(error?.code || '');
+      if (code === 'GOOGLE_SIGNIN_UNAVAILABLE') {
+        Alert.alert(t(method.labelKey), t('loginMethodNeedsBuild'));
+      } else if (code === 'APPLE_UNAVAILABLE' || code === 'APPLE_NO_ID_TOKEN' || code === 'GOOGLE_NO_ID_TOKEN') {
+        Alert.alert(t(method.labelKey), t('loginMethodFailed'));
+      } else if (
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/invalid-credential' ||
+        code === 'auth/invalid-argument' ||
+        code === 'auth/internal-error'
+      ) {
+        Alert.alert(t(method.labelKey), t('loginMethodProviderNotConfigured'));
+      } else {
+        Alert.alert(t(method.labelKey), t('loginMethodFailed'));
+      }
+    } finally {
+      setSocialLoading(null);
+    }
+  };
+
   const isDisabled = !email || !password || isLoading;
 
   return (
@@ -849,112 +1002,309 @@ export default function LoginScreen({ navigation }) {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.card}>
-        {/* TITLE */}
-        <Text style={styles.title}>{t('loginTitle')}</Text>
-        <Text style={styles.subtitle}>
-          {t('loginSubtitle')}
-        </Text>
-
-        {/* EMAIL */}
-        <View style={styles.inputBox}>
-          <Text style={styles.label}>{t('email')}</Text>
-          <TextInput
-            placeholder={t('email')}
-            placeholderTextColor="#8E8E93"
-            value={email}
-            onChangeText={(value) => {
-              setEmail(value);
-              if (authError) setAuthError('');
-            }}
-            style={styles.input}
-            autoCapitalize="none"
-          />
-        </View>
-
-        {/* PASSWORD */}
-        <View style={styles.inputBox}>
-          <Text style={styles.label}>{t('password')}</Text>
-          <View style={styles.passwordRow}>
-            <TextInput
-              placeholder="••••••••"
-              placeholderTextColor="#8E8E93"
-              value={password}
-              onChangeText={(value) => {
-                setPassword(value);
-                if (authError) setAuthError('');
-              }}
-              secureTextEntry={secure}
-              style={styles.inputFlex}
-            />
-            <TouchableOpacity onPress={() => setSecure(!secure)}>
-              <Text style={styles.show}>
-                {secure ? t('show') : t('hide')}
-              </Text>
-            </TouchableOpacity>
+      <AuthBackdrop />
+      <SafeAreaView style={styles.safeArea}>
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="always"
+          bounces={false}
+        >
+          <View style={styles.hero}>
+            <View style={styles.brandRow}>
+              <View style={styles.brandBadge}>
+                <Image
+                  source={require('../assets/icon.png')}
+                  style={styles.brandLogo}
+                  resizeMode="cover"
+                />
+              </View>
+              <Text style={styles.brandName}>GoOn</Text>
+            </View>
+            <Text style={styles.title}>{t('loginTitle')}</Text>
+            <Text style={styles.subtitle}>{t('loginSubtitle')}</Text>
           </View>
+
+          <View style={styles.card}>
+            {/* EMAIL */}
+            <Text style={styles.label}>{t('email')}</Text>
+            <Pressable
+              style={[styles.inputShell, focusedField === 'email' && styles.inputShellFocused]}
+              onPress={() => emailRef.current?.focus()}
+            >
+              <Ionicons
+                name="mail-outline"
+                size={19}
+                color={focusedField === 'email' ? '#8B2FC9' : '#9A93A6'}
+                style={styles.inputIcon}
+              />
+              <TextInput
+                ref={emailRef}
+                placeholder={t('email')}
+                placeholderTextColor="#A39DAD"
+                value={email}
+                onChangeText={(value) => {
+                  setEmail(value);
+                  if (authError) setAuthError('');
+                }}
+                style={styles.input}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                autoComplete="email"
+                textContentType="emailAddress"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordRef.current?.focus()}
+                onFocus={() => setFocusedField('email')}
+                onBlur={() => setFocusedField((current) => (current === 'email' ? null : current))}
+              />
+            </Pressable>
+
+            {/* PASSWORD */}
+            <Text style={styles.label}>{t('password')}</Text>
+            <Pressable
+              style={[styles.inputShell, focusedField === 'password' && styles.inputShellFocused]}
+              onPress={() => passwordRef.current?.focus()}
+            >
+              <Ionicons
+                name="lock-closed-outline"
+                size={19}
+                color={focusedField === 'password' ? '#8B2FC9' : '#9A93A6'}
+                style={styles.inputIcon}
+              />
+              <TextInput
+                ref={passwordRef}
+                placeholder={t('password')}
+                placeholderTextColor="#A39DAD"
+                value={password}
+                onChangeText={(value) => {
+                  setPassword(value);
+                  if (authError) setAuthError('');
+                }}
+                secureTextEntry={secure}
+                style={styles.input}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="password"
+                textContentType="password"
+                returnKeyType="done"
+                onSubmitEditing={() => {
+                  if (!isDisabled) handleLogin();
+                }}
+                onFocus={() => setFocusedField('password')}
+                onBlur={() => setFocusedField((current) => (current === 'password' ? null : current))}
+              />
+              <TouchableOpacity
+                onPress={() => setSecure(!secure)}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel={secure ? t('show') : t('hide')}
+                style={styles.eyeButton}
+              >
+                <Ionicons
+                  name={secure ? 'eye-outline' : 'eye-off-outline'}
+                  size={20}
+                  color="#8B2FC9"
+                />
+              </TouchableOpacity>
+            </Pressable>
+
+            {/* BUTTON */}
+            <TouchableOpacity
+              onPress={handleLogin}
+              disabled={isDisabled}
+              activeOpacity={0.9}
+              style={[
+                styles.button,
+                isDisabled && styles.buttonDisabled,
+              ]}
+            >
+              {isLoading ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <>
+                  <Text style={styles.buttonText}>{t('signIn')}</Text>
+                  <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+                </>
+              )}
+            </TouchableOpacity>
+
+            {!!authError ? (
+              <View style={styles.authErrorBox}>
+                <Ionicons name="alert-circle" size={16} color="#B42318" />
+                <Text style={styles.authErrorText}>{authError}</Text>
+              </View>
+            ) : null}
+
+            {/* FOOTER OPTIONS */}
+            <View style={styles.footer}>
+              <TouchableOpacity onPress={openRecovery} activeOpacity={0.82} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}>
+                <Text style={styles.footerText}>{t('forgotPassword')}</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity onPress={() => navigation.navigate('Register')} activeOpacity={0.82} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}>
+                <Text style={styles.footerTextStrong}>{t('createAccount')}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.socialHint}>{t('loginOr')}</Text>
+            <View style={styles.socialCirclesRow}>
+              {LOGIN_METHODS.map((method) => {
+                const loading = socialLoading === method.key;
+                return (
+                  <TouchableOpacity
+                    key={method.key}
+                    style={[styles.socialCircleItem, socialLoading && !loading ? { opacity: 0.5 } : null]}
+                    onPress={() => handleMethodPress(method)}
+                    activeOpacity={0.75}
+                    disabled={Boolean(socialLoading)}
+                    accessibilityRole="button"
+                    accessibilityLabel={t(method.labelKey)}
+                  >
+                    <View style={styles.socialCircle}>
+                      {loading ? (
+                        <ActivityIndicator size="small" color={method.color} />
+                      ) : (
+                        <Ionicons name={method.icon} size={22} color={method.color} />
+                      )}
+                    </View>
+                    <Text style={styles.socialCircleLabel}>{t(method.labelKey)}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Continue as Guest */}
+            <TouchableOpacity
+              onPress={() => {
+                continueAsGuest();
+                navigation.replace('Home');
+              }}
+              style={styles.guestButton}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="compass-outline" size={19} color="#6A1FA0" />
+              <Text style={styles.guestButtonText}>{GUEST_LABELS[language] || GUEST_LABELS.en}</Text>
+            </TouchableOpacity>
+
+            <View style={styles.legalWrap}>
+              <Text style={styles.legalText}>
+                {t('loginLegalPrefix', 'By continuing, you agree to our')}{' '}
+                <Text style={styles.legalLink} onPress={() => openLegal('terms')}>
+                  {t('loginLegalTerms', 'Terms of Service')}
+                </Text>
+                ,{' '}
+                <Text style={styles.legalLink} onPress={() => openLegal('privacy')}>
+                  {t('loginLegalPrivacy', 'Privacy Policy')}
+                </Text>{' '}
+                {t('loginLegalAnd', 'and')}{' '}
+                <Text style={styles.legalLink} onPress={() => openLegal('cookies')}>
+                  {t('loginLegalCookies', 'Cookie Policy')}
+                </Text>
+                .
+              </Text>
+            </View>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+
+      <Modal
+        visible={phoneModalVisible}
+        animationType="fade"
+        transparent
+        onRequestClose={closePhoneModal}
+      >
+        <View style={styles.modalOverlay}>
+          <Pressable style={styles.modalBackdropTouchable} onPress={closePhoneModal} />
+          <Pressable style={styles.recoverySheet} onPress={() => {}}>
+            <View style={styles.sheetHandle} />
+
+            <View style={styles.sheetHeader}>
+              <View style={styles.sheetHeaderText}>
+                <Text style={styles.sheetTitle}>{t('phoneAuthTitle')}</Text>
+                <Text style={styles.sheetSubtitle}>{t('phoneAuthSubtitle')}</Text>
+              </View>
+              <TouchableOpacity onPress={closePhoneModal} disabled={phoneLoading} activeOpacity={0.8}>
+                <Text style={styles.closeBtn}>{t('close')}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.formCard}>
+              <Text style={styles.sectionLabel}>{t('phoneAuthPhoneLabel')}</Text>
+              <TextInput
+                placeholder={t('phoneAuthPhonePlaceholder')}
+                placeholderTextColor="#7C7C93"
+                value={phoneNumber}
+                onChangeText={setPhoneNumber}
+                style={styles.recoveryInput}
+                keyboardType="phone-pad"
+                autoCorrect={false}
+                editable={phoneStep === 'phone' && !phoneLoading}
+              />
+
+              {phoneStep === 'code' ? (
+                <>
+                  <Text style={[styles.sectionLabel, { marginTop: 14 }]}>{t('phoneAuthCodeLabel')}</Text>
+                  <TextInput
+                    placeholder={t('phoneAuthCodePlaceholder')}
+                    placeholderTextColor="#7C7C93"
+                    value={phoneCode}
+                    onChangeText={setPhoneCode}
+                    style={styles.recoveryInput}
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    autoCorrect={false}
+                    editable={!phoneLoading}
+                  />
+                </>
+              ) : null}
+
+              {!!phoneError ? <Text style={styles.errorText}>{phoneError}</Text> : null}
+              {!!phoneMessage ? <Text style={styles.successText}>{phoneMessage}</Text> : null}
+
+              {phoneStep === 'phone' ? (
+                <TouchableOpacity
+                  onPress={handleSendPhoneCode}
+                  disabled={phoneLoading}
+                  style={[styles.recoveryButton, phoneLoading && styles.recoveryButtonDisabled]}
+                  activeOpacity={0.86}
+                >
+                  {phoneLoading ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <Text style={styles.recoveryButtonText}>{t('phoneAuthSendCode')}</Text>
+                  )}
+                </TouchableOpacity>
+              ) : (
+                <>
+                  <TouchableOpacity
+                    onPress={handleVerifyPhoneCode}
+                    disabled={phoneLoading}
+                    style={[styles.recoveryButton, phoneLoading && styles.recoveryButtonDisabled]}
+                    activeOpacity={0.86}
+                  >
+                    {phoneLoading ? (
+                      <ActivityIndicator color="#fff" />
+                    ) : (
+                      <Text style={styles.recoveryButtonText}>{t('phoneAuthVerify')}</Text>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={handleSendPhoneCode}
+                    disabled={phoneLoading}
+                    style={styles.secondaryButton}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.secondaryButtonText}>{t('phoneAuthResend')}</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          </Pressable>
         </View>
-
-        {/* BUTTON */}
-        <TouchableOpacity
-          onPress={handleLogin}
-          disabled={isDisabled}
-          style={[
-            styles.button,
-            isDisabled && styles.buttonDisabled,
-          ]}
-        >
-          {isLoading ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <Text style={styles.buttonText}>{t('signIn')}</Text>
-          )}
-        </TouchableOpacity>
-
-        {!!authError ? <Text style={styles.errorText}>{authError}</Text> : null}
-
-        {/* Continue as Guest */}
-        <TouchableOpacity
-          onPress={() => {
-            continueAsGuest();
-            navigation.replace('Home');
-          }}
-          style={styles.guestButton}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="globe-outline" size={18} color="#8F2AC3" />
-          <Text style={styles.guestButtonText}>{GUEST_LABELS[language] || GUEST_LABELS.en}</Text>
-        </TouchableOpacity>
-
-        {/* FOOTER OPTIONS */}
-        <View style={styles.footer}>
-          <TouchableOpacity onPress={openRecovery} activeOpacity={0.82}>
-            <Text style={styles.footerText}>{t('forgotPassword')}</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity onPress={() => navigation.navigate('Register')}>
-            <Text style={styles.footerTextStrong}>{t('createAccount')}</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.legalWrap}>
-          <Text style={styles.legalText}>
-            {t('loginLegalPrefix', 'By continuing, you agree to our')}{' '}
-            <Text style={styles.legalLink} onPress={() => openLegal('terms')}>
-              {t('loginLegalTerms', 'Terms of Service')}
-            </Text>
-            ,{' '}
-            <Text style={styles.legalLink} onPress={() => openLegal('privacy')}>
-              {t('loginLegalPrivacy', 'Privacy Policy')}
-            </Text>{' '}
-            {t('loginLegalAnd', 'and')}{' '}
-            <Text style={styles.legalLink} onPress={() => openLegal('cookies')}>
-              {t('loginLegalCookies', 'Cookie Policy')}
-            </Text>
-            .
-          </Text>
-        </View>
-      </View>
+      </Modal>
 
       <Modal
         visible={recoveryVisible}
@@ -1123,143 +1473,679 @@ export default function LoginScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F0E6F8',
+    backgroundColor: '#F6F0FB',
+  },
+  safeArea: {
+    flex: 1,
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: 'center',
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 24,
   },
-
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 28,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: '#D9D2E8',
-    shadowColor: '#7421A8',
-    shadowOpacity: 0.08,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 6 },
+  hero: {
+    marginBottom: 22,
+    paddingHorizontal: 4,
   },
-
-  title: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#251A34',
-    marginBottom: 6,
-    letterSpacing: -0.5,
-  },
-
-  subtitle: {
-    color: '#8B7A9F',
-    marginBottom: 24,
-    fontSize: 14,
-    fontWeight: '500',
-  },
-
-  inputBox: {
-    marginBottom: 16,
-  },
-
-  label: {
-    color: '#7421A8',
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 6,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-
-  input: {
-    backgroundColor: '#F9F5FE',
-    borderRadius: 14,
-    padding: 14,
-    color: '#251A34',
-    borderWidth: 1,
-    borderColor: '#D9D2E8',
-    fontSize: 15,
-  },
-
-  passwordRow: {
+  brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F9F5FE',
+    gap: 10,
+    marginBottom: 22,
+  },
+  brandBadge: {
+    width: 42,
+    height: 42,
     borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#D9D2E8',
-    paddingRight: 12,
-  },
-
-  inputFlex: {
-    flex: 1,
-    padding: 14,
-    color: '#251A34',
-    fontSize: 15,
-  },
-
-  show: {
-    color: '#8F2AC3',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-
-  button: {
-    backgroundColor: '#8F2AC3',
-    padding: 16,
-    borderRadius: 16,
-    alignItems: 'center',
-    marginTop: 10,
-    shadowColor: '#7421A8',
-    shadowOpacity: 0.3,
+    borderColor: 'rgba(255,255,255,0.9)',
+    shadowColor: '#6A1FA0',
+    shadowOpacity: 0.18,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
   },
-
-  buttonDisabled: {
-    opacity: 0.5,
+  brandLogo: {
+    width: '100%',
+    height: '100%',
   },
-
-  buttonText: {
-    color: '#fff',
+  brandName: {
+    color: '#19171D',
+    fontSize: 19,
     fontWeight: '800',
-    fontSize: 16,
+    letterSpacing: -0.3,
   },
-
+  title: {
+    fontSize: 34,
+    lineHeight: 40,
+    fontWeight: '800',
+    color: '#17141C',
+    letterSpacing: -0.8,
+  },
+  subtitle: {
+    marginTop: 8,
+    color: '#6E6878',
+    fontSize: 15,
+    fontWeight: '500',
+    letterSpacing: -0.1,
+  },
+  card: {
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    borderRadius: 30,
+    paddingHorizontal: 20,
+    paddingTop: 22,
+    paddingBottom: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.92)',
+    shadowColor: '#3B1360',
+    shadowOpacity: 0.12,
+    shadowRadius: 30,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 8,
+  },
+  label: {
+    color: '#4B4553',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 8,
+    marginLeft: 2,
+    letterSpacing: 0.2,
+  },
+  inputShell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F7F5FA',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#ECE7F2',
+    paddingHorizontal: 14,
+    marginBottom: 16,
+    minHeight: 54,
+  },
+  inputShellFocused: {
+    backgroundColor: '#FCF9FF',
+    borderColor: '#8B2FC9',
+    shadowColor: '#8B2FC9',
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 0 },
+  },
+  inputIcon: {
+    marginRight: 10,
+  },
+  input: {
+    flex: 1,
+    paddingVertical: 14,
+    color: '#1C1922',
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  eyeButton: {
+    paddingLeft: 10,
+    paddingVertical: 8,
+  },
+  button: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#8B2FC9',
+    paddingVertical: 16,
+    borderRadius: 16,
+    marginTop: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    shadowColor: '#6A1FA0',
+    shadowOpacity: 0.32,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
+  },
+  buttonDisabled: {
+    opacity: 0.45,
+    shadowOpacity: 0.12,
+  },
+  buttonText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 16,
+    letterSpacing: 0.2,
+  },
+  authErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#FEF1F0',
+    borderWidth: 1,
+    borderColor: '#F8D7D4',
+  },
+  authErrorText: {
+    flex: 1,
+    color: '#B42318',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
   footer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 18,
+    alignItems: 'center',
+    marginTop: 16,
+    paddingHorizontal: 2,
   },
-
   footerText: {
-    color: '#8B7A9F',
+    color: '#6E6878',
     fontSize: 13,
-    fontWeight: '500',
+    fontWeight: '600',
   },
-
   footerTextStrong: {
-    color: '#8F2AC3',
+    color: '#7A22B8',
     fontWeight: '800',
     fontSize: 13,
   },
-
-  legalWrap: {
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#ECE4F5',
+  divider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 20,
+    marginBottom: 14,
   },
-
-  legalText: {
-    color: '#7F6C97',
+  dividerLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#DED5EA',
+  },
+  dividerText: {
+    color: '#8C8499',
     fontSize: 12,
-    lineHeight: 18,
+    fontWeight: '600',
+  },
+  methodsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 8,
+    marginLeft: 2,
+  },
+  methodsTitle: {
+    color: '#6B6478',
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.9,
+  },
+  methodsCard: {
+    borderWidth: 1,
+    borderColor: '#EBE5F2',
+    backgroundColor: '#FAF8FD',
+    borderRadius: 18,
+    paddingHorizontal: 12,
+  },
+  methodRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 11,
+  },
+  methodRowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E9E3F1',
+  },
+  methodIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 11,
+  },
+  methodName: {
+    flex: 1,
+    color: '#1C1922',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  methodStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#EAF6EF',
+  },
+  methodStatusText: {
+    color: '#157347',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  guestButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 8,
+    marginTop: 10,
+    marginBottom: 2,
+  },
+  guestButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#7A22B8',
+  },
+  legalWrap: {
+    marginTop: 16,
+    paddingTop: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#E7E0EF',
+  },
+  legalText: {
+    color: '#8A8296',
+    fontSize: 11.5,
+    lineHeight: 17,
     fontWeight: '500',
     textAlign: 'center',
   },
-
   legalLink: {
-    color: '#6D1DA0',
+    color: '#7A22B8',
+    fontWeight: '700',
+  },
+
+  authScreen: {
+    flex: 1,
+    backgroundColor: '#F7F7FA',
+  },
+  authScroll: {
+    flex: 1,
+  },
+  authScrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: 22,
+    paddingTop: 8,
+    paddingBottom: 18,
+  },
+  authRecoveryScroll: {
+    flexGrow: 1,
+    paddingHorizontal: 22,
+    paddingTop: 8,
+    paddingBottom: 18,
+  },
+  authTopBar: {
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+  },
+  authBackButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#ECECF1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  authContent: {
+    flexGrow: 1,
+  },
+  authTitle: {
+    marginTop: 10,
+    textAlign: 'center',
+    fontSize: 28,
+    lineHeight: 34,
     fontWeight: '800',
+    color: '#17151B',
+    letterSpacing: -0.5,
+  },
+  authSubtitle: {
+    marginTop: 8,
+    marginBottom: 20,
+    textAlign: 'center',
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '500',
+    color: '#777381',
+    paddingHorizontal: 8,
+  },
+  authSegment: {
+    flexDirection: 'row',
+    backgroundColor: '#EEEDF2',
+    borderRadius: 999,
+    padding: 4,
+    marginBottom: 18,
+  },
+  authSegmentItem: {
+    flex: 1,
+    height: 42,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  authSegmentItemActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#17151B',
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  authSegmentText: {
+    color: '#777381',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  authSegmentTextActive: {
+    color: '#17151B',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  authSocialList: {
+    gap: 10,
+    marginBottom: 16,
+  },
+  authSocialButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#ECEBF0',
+    height: 52,
+    paddingLeft: 16,
+    paddingRight: 14,
+  },
+  authSocialIconSlot: {
+    width: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+  },
+  authSocialLabel: {
+    flex: 1,
+    color: '#17151B',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  authSocialStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  authSocialStatusText: {
+    color: '#1E9E5A',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  authOrText: {
+    textAlign: 'center',
+    color: '#8A8595',
+    fontSize: 12,
+    fontWeight: '500',
+    marginBottom: 14,
+  },
+  authInputShell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#E7E6EC',
+    paddingHorizontal: 16,
+    minHeight: 52,
+    marginBottom: 12,
+  },
+  authInputShellFocused: {
+    borderColor: '#8B2FC9',
+    shadowColor: '#8B2FC9',
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 0 },
+  },
+  authInputShellError: {
+    borderColor: '#E5484D',
+  },
+  authInputIcon: {
+    marginRight: 10,
+  },
+  authInput: {
+    flex: 1,
+    paddingVertical: 13,
+    color: '#17151B',
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  authEyeButton: {
+    paddingLeft: 10,
+    paddingVertical: 8,
+  },
+  authFieldError: {
+    color: '#D93F3F',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: -4,
+    marginBottom: 10,
+    marginLeft: 8,
+    lineHeight: 17,
+  },
+  authOptionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
+    marginBottom: 16,
+    paddingHorizontal: 2,
+  },
+  authRememberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  authCheckbox: {
+    width: 18,
+    height: 18,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: '#CFCDD6',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  authCheckboxChecked: {
+    backgroundColor: '#8B2FC9',
+    borderColor: '#8B2FC9',
+  },
+  authRememberText: {
+    color: '#6E6978',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  authForgotLink: {
+    color: '#17151B',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  authPrimaryButton: {
+    height: 54,
+    borderRadius: 999,
+    backgroundColor: '#17151B',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+    shadowColor: '#17151B',
+    shadowOpacity: 0.2,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 5,
+  },
+  authPrimaryButtonDisabled: {
+    opacity: 0.4,
+    shadowOpacity: 0.08,
+  },
+  authPrimaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15.5,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  authGuestLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    marginTop: 16,
+    paddingVertical: 6,
+  },
+  authGuestLinkText: {
+    color: '#7A22B8',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  authFooterBlock: {
+    marginTop: 24,
+    paddingTop: 12,
+    alignItems: 'center',
+  },
+  authFooterDivider: {
+    alignSelf: 'stretch',
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#E3E2E8',
+    marginBottom: 14,
+  },
+  authFooterLink: {
+    color: '#4A4753',
+    fontSize: 12,
+    fontWeight: '700',
     textDecorationLine: 'underline',
+  },
+  authLegalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+  },
+  authLegalSmall: {
+    color: '#8A8595',
+    fontSize: 10.5,
+    fontWeight: '500',
+  },
+  authLegalDot: {
+    color: '#B2AEB9',
+    fontSize: 10.5,
+  },
+  authRecoveryContent: {
+    flexGrow: 1,
+    paddingTop: 18,
+  },
+  authRecoveryTitle: {
+    textAlign: 'center',
+    fontSize: 27,
+    lineHeight: 33,
+    fontWeight: '800',
+    color: '#17151B',
+    letterSpacing: -0.4,
+    marginBottom: 30,
+  },
+  authRecoveryLabel: {
+    color: '#17151B',
+    fontSize: 13,
+    fontWeight: '700',
+    marginLeft: 6,
+    marginBottom: 8,
+  },
+  authSuccessNote: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#F0F7F2',
+    borderWidth: 1,
+    borderColor: '#DCEDE1',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginTop: -2,
+    marginBottom: 14,
+  },
+  authSuccessNoteText: {
+    flex: 1,
+    color: '#1E6B43',
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  authMailLink: {
+    alignItems: 'center',
+    marginTop: 14,
+    paddingVertical: 4,
+  },
+  authMailLinkText: {
+    color: '#7A22B8',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  authNoAccountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 18,
+  },
+  authNoAccountText: {
+    color: '#8A8595',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  authNoAccountLink: {
+    color: '#17151B',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+
+  socialHint: {
+    textAlign: 'center',
+    color: '#8C8499',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 20,
+    marginBottom: 14,
+  },
+  socialCirclesRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    gap: 28,
+  },
+  socialCircleItem: {
+    alignItems: 'center',
+    width: 64,
+  },
+  socialCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E7E0F1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#6A1FA0',
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
+  socialCircleLabel: {
+    marginTop: 6,
+    color: '#6E6878',
+    fontSize: 11.5,
+    fontWeight: '600',
   },
 
   modalOverlay: {
@@ -1597,23 +2483,5 @@ const styles = StyleSheet.create({
     color: '#8B7A9F',
     fontSize: 12,
     fontWeight: '600',
-  },
-  guestButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFF8E7',
-    borderRadius: 12,
-    paddingVertical: 14,
-    marginTop: 8,
-    marginBottom: 16,
-    gap: 8,
-    borderWidth: 1,
-    borderColor: '#c6b8da',
-  },
-  guestButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#8F2AC3',
   },
 });

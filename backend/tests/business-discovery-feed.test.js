@@ -41,6 +41,7 @@ test('personalized feed ranks followed activity before shared-category and recen
       },
     },
     entries: { find: () => query(entries) },
+    promotions: { find: () => query([]) },
     now: () => new Date('2026-01-05T00:00:00Z'),
   });
 
@@ -81,6 +82,7 @@ test('personalized feed boosts nearby and popular activity when location is avai
         active: true,
       }))),
     },
+    promotions: { find: () => query([]) },
     now: () => new Date('2026-01-02T00:00:00Z'),
   });
 

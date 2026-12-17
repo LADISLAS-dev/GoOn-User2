@@ -48,8 +48,34 @@ const TIMEZONES = [
   'Africa/Algiers',
   'Africa/Tunis',
   'Europe/Paris',
+  'Europe/London',
+  'Europe/Brussels',
+  'Europe/Geneva',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Phoenix',
+  'America/Los_Angeles',
+  'America/Anchorage',
+  'America/Toronto',
+  'America/Mexico_City',
+  'America/Sao_Paulo',
+  'Asia/Dubai',
+  'Asia/Shanghai',
+  'Asia/Tokyo',
   'UTC',
 ];
+
+const DEVICE_TIMEZONE = (() => {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === 'string' ? zone : '';
+  } catch (_) {
+    return '';
+  }
+})();
+
+const TIMEZONE_OPTIONS = Array.from(new Set([...TIMEZONES, DEVICE_TIMEZONE].filter(Boolean)));
 
 const ORDERED_DAYS = [1, 2, 3, 4, 5, 6, 0];
 const DAY_NAMES = {
@@ -94,7 +120,7 @@ function defaultSettings() {
     maxAdvanceDays: 60,
     maxParallelBookings: 1,
     autoAccept: false,
-    timezone: 'Africa/Libreville',
+    timezone: DEVICE_TIMEZONE || 'Africa/Libreville',
     weekly: defaultWeekly(),
     exceptions: [],
     deposit: { enabled: false, type: 'percent', value: 20, minAmount: 0, refundWindowHours: 24 },
@@ -507,7 +533,7 @@ export default function ProBookingSettingsScreen({ navigation, route }) {
       maxAdvanceDays: Number(settings.maxAdvanceDays) || 30,
       maxParallelBookings: Math.max(1, Number(settings.maxParallelBookings) || 1),
       autoAccept: Boolean(settings.autoAccept),
-      timezone: settings.timezone || 'Africa/Libreville',
+      timezone: settings.timezone || DEVICE_TIMEZONE || 'Africa/Libreville',
       weekly: weeklyPayload,
       exceptions: (settings.exceptions || []).map((item) => ({
         date: item.date,
@@ -748,7 +774,7 @@ export default function ProBookingSettingsScreen({ navigation, route }) {
 
             <Text style={styles.fieldLabel}>{copy.timezone}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsWrap}>
-              {TIMEZONES.map((zone) => (
+              {TIMEZONE_OPTIONS.map((zone) => (
                 <Chip
                   key={zone}
                   label={zone.replace('_', ' ')}

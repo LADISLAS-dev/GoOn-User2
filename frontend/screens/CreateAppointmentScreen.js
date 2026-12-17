@@ -762,14 +762,14 @@ function PriorityChip({ item, selected, onPress }) {
   );
 }
 
-function FieldRow({ icon, iconNode, caption, placeholder, value, onChangeText, multiline, keyboardType, maxLength }) {
+function FieldRow({ icon, iconNode, caption, placeholder, value, onChangeText, multiline, keyboardType, maxLength, invalid }) {
   return (
     <View style={[styles.fieldRow, multiline && styles.fieldRowMultiline]}>
       <FieldIcon>{iconNode || <Text style={styles.fieldIconGlyph}>{icon}</Text>}</FieldIcon>
       <View style={styles.fieldBody}>
         {caption ? <Text style={styles.fieldCaption}>{caption}</Text> : null}
         <TextInput
-          style={[styles.fieldInput, multiline && styles.fieldInputMultiline]}
+          style={[styles.fieldInput, multiline && styles.fieldInputMultiline, invalid && styles.fieldInputInvalid]}
           placeholder={placeholder}
           placeholderTextColor={C.placeholder}
         value={value}
@@ -885,8 +885,8 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     }
   }, [paymentOptions, paymentMethod]);
   const paymentCopy = resolvedCopyLanguage === 'fr'
-    ? { title: 'Réservation & paiement', hint: 'Le paiement est autorisé à la demande et prélevé seulement si l’entreprise confirme la location.', total: 'Total estimé', unavailable: 'Le paiement en ligne n’est pas activé. Tu peux envoyer une demande sans payer.', authorize: 'Autoriser le paiement', requestRental: 'Envoyer la demande de location', pickup: 'Prise en charge', return: 'Retour du véhicule', pickupLocation: 'Lieu de prise en charge', days: 'jour(s)', chooseReturn: 'Choisir la date de retour', perDay: 'par jour', perWeek: 'par semaine', perMonth: 'par mois', notePlaceholder: 'Demandes particulières (siège enfant, conducteur en plus...)', pickupDate: 'Date de prise en charge', pickupTime: 'Heure de prise en charge', returnDate: 'Date de retour', returnTime: 'Heure de retour', requestStep: 'Demande', depositHint: 'Un acompte est demandé pour confirmer le rendez-vous. Le reste se paie sur place.', depositPayNow: 'Acompte à payer maintenant', depositRemaining: 'Reste à payer sur place', depositPolicy: 'Annulation gratuite jusqu’à {hours} h avant le rendez-vous.', depositRule: 'Acompte demandé avant confirmation : {rule}.', depositRulePrice: 'Acompte demandé avant confirmation : {rule} du prix du service. Le montant sera confirmé par l’entreprise.', depositRuleAmountPercent: 'Acompte demandé : {percent} ({amount}) sur un prix de {price}.', depositRuleAmountFixed: 'Acompte demandé : {amount} sur un prix de {price}.', depositRuleRentalPercent: 'Acompte : {percent} ({amount}) par {unit} sur un prix de {price}. Choisis les dates pour le total.', depositRuleRentalFixed: 'Acompte : {amount} sur une base de {price}. Choisis les dates pour le total.', depositOffline: 'Le paiement en ligne n’est pas configuré : l’entreprise encaissera l’acompte.', depositFooterPay: 'Acompte à payer maintenant : {amount}', depositFooterRest: 'Reste sur place : {rest}', depositFooterPayPercent: 'Prix : {price} · Acompte {percent} ({amount}) · Reste sur place : {rest}', depositFooterPayFixed: 'Prix : {price} · Acompte : {amount} · Reste sur place : {rest}', priceLabel: 'Prix du service', depositPayAndConfirm: 'Payer {amount} et confirmer', hoursTitle: 'Horaires de l’entreprise', hoursNote: 'La prise en charge et le retour se font pendant ces horaires.', hoursNoteAppointment: 'Les rendez-vous ont lieu pendant ces horaires.', closedDay: 'Fermé', todayLabel: 'Aujourd’hui', breakLabel: 'Pause', openNow: 'Ouvert maintenant', closedNow: 'Fermé maintenant', hoursWarning: 'L’heure choisie est en dehors des horaires d’ouverture. Choisis une heure pendant les horaires.' }
-    : { title: 'Booking & payment', hint: 'Payment is authorized when requested and captured only if the company confirms the rental.', total: 'Estimated total', unavailable: 'Online payment is not enabled. You can send a request without paying.', authorize: 'Authorize payment', requestRental: 'Send rental request', pickup: 'Pick-up', return: 'Vehicle return', pickupLocation: 'Pick-up location', days: 'day(s)', chooseReturn: 'Choose return date', perDay: 'per day', perWeek: 'per week', perMonth: 'per month', notePlaceholder: 'Special requests (child seat, extra driver...)', pickupDate: 'Pick-up date', pickupTime: 'Pick-up time', returnDate: 'Return date', returnTime: 'Return time', requestStep: 'Request', depositHint: 'A deposit is required to confirm the appointment. The rest is paid on site.', depositPayNow: 'Deposit to pay now', depositRemaining: 'Remaining on site', depositPolicy: 'Free cancellation up to {hours} h before the appointment.', depositRule: 'Deposit required before confirmation: {rule}.', depositRulePrice: 'Deposit required before confirmation: {rule} of the service price. The amount will be confirmed by the business.', depositRuleAmountPercent: 'Deposit required: {percent} ({amount}) on a price of {price}.', depositRuleAmountFixed: 'Deposit required: {amount} on a price of {price}.', depositRuleRentalPercent: 'Deposit: {percent} ({amount}) per {unit} on a price of {price}. Choose dates for the total.', depositRuleRentalFixed: 'Deposit: {amount} on a base price of {price}. Choose dates for the total.', depositOffline: 'Online payment is not configured: the business will collect the deposit.', depositFooterPay: 'Deposit to pay now: {amount}', depositFooterRest: 'Remaining on site: {rest}', depositFooterPayPercent: 'Price: {price} · Deposit {percent} ({amount}) · Remaining on site: {rest}', depositFooterPayFixed: 'Price: {price} · Deposit: {amount} · Remaining on site: {rest}', priceLabel: 'Service price', depositPayAndConfirm: 'Pay {amount} & confirm', hoursTitle: 'Business hours', hoursNote: 'Pick-up and return happen during these hours.', hoursNoteAppointment: 'Appointments take place during these hours.', closedDay: 'Closed', todayLabel: 'Today', breakLabel: 'Break', openNow: 'Open now', closedNow: 'Closed now', hoursWarning: 'The selected time is outside business hours. Choose a time during business hours.' };
+    ? { title: 'Réservation & paiement', hint: 'Le paiement est autorisé à la demande et prélevé seulement si l’entreprise confirme la location.', total: 'Total estimé', unavailable: 'Le paiement en ligne n’est pas activé. Tu peux envoyer une demande sans payer.', authorize: 'Autoriser le paiement', requestRental: 'Envoyer la demande de location', pickup: 'Prise en charge', return: 'Retour du véhicule', pickupLocation: 'Lieu de prise en charge', days: 'jour(s)', chooseReturn: 'Choisir la date de retour', perDay: 'par jour', perWeek: 'par semaine', perMonth: 'par mois', notePlaceholder: 'Demandes particulières (siège enfant, conducteur en plus...)', pickupDate: 'Date de prise en charge', pickupTime: 'Heure de prise en charge', returnDate: 'Date de retour', returnTime: 'Heure de retour', requestStep: 'Demande', depositHint: 'Un acompte est demandé pour confirmer le rendez-vous. Le reste se paie sur place.', depositPayNow: 'Acompte à payer maintenant', depositRemaining: 'Reste à payer sur place', depositPolicy: 'Annulation gratuite jusqu’à {hours} h avant le rendez-vous.', depositRule: 'Acompte demandé avant confirmation : {rule}.', depositRulePrice: 'Acompte demandé avant confirmation : {rule} du prix du service. Le montant sera confirmé par l’entreprise.', depositRuleAmountPercent: 'Acompte demandé : {percent} ({amount}) sur un prix de {price}.', depositRuleAmountFixed: 'Acompte demandé : {amount} sur un prix de {price}.', depositRuleRentalPercent: 'Acompte : {percent} ({amount}) par {unit} sur un prix de {price}. Choisis les dates pour le total.', depositRuleRentalFixed: 'Acompte : {amount} sur une base de {price}. Choisis les dates pour le total.', depositOffline: 'Le paiement en ligne n’est pas configuré : l’entreprise encaissera l’acompte.', depositFooterPay: 'Acompte à payer maintenant : {amount}', depositFooterRest: 'Reste sur place : {rest}', depositFooterPayPercent: 'Prix : {price} · Acompte {percent} ({amount}) · Reste sur place : {rest}', depositFooterPayFixed: 'Prix : {price} · Acompte : {amount} · Reste sur place : {rest}', priceLabel: 'Prix du service', depositPayAndConfirm: 'Payer {amount} et confirmer', hoursTitle: 'Horaires de l’entreprise', hoursNote: 'La prise en charge et le retour se font pendant ces horaires.', hoursNoteAppointment: 'Les rendez-vous ont lieu pendant ces horaires.', closedDay: 'Fermé', todayLabel: 'Aujourd’hui', breakLabel: 'Pause', openNow: 'Ouvert maintenant', closedNow: 'Fermé maintenant', hoursWarning: 'L’heure choisie est en dehors des horaires d’ouverture. Choisis une heure pendant les horaires.', hoursWarningPickupClosed: 'Prise en charge le {day} : l’entreprise est fermée ce jour-là. Choisis une autre date.', hoursWarningReturnClosed: 'Retour le {day} : l’entreprise est fermée ce jour-là. Choisis une autre date.', hoursWarningPickupTime: 'Prise en charge hors horaires ({open}–{close}). Choisis une autre heure.', hoursWarningReturnTime: 'Retour hors horaires ({open}–{close}). Choisis une autre heure.' }
+    : { title: 'Booking & payment', hint: 'Payment is authorized when requested and captured only if the company confirms the rental.', total: 'Estimated total', unavailable: 'Online payment is not enabled. You can send a request without paying.', authorize: 'Authorize payment', requestRental: 'Send rental request', pickup: 'Pick-up', return: 'Vehicle return', pickupLocation: 'Pick-up location', days: 'day(s)', chooseReturn: 'Choose return date', perDay: 'per day', perWeek: 'per week', perMonth: 'per month', notePlaceholder: 'Special requests (child seat, extra driver...)', pickupDate: 'Pick-up date', pickupTime: 'Pick-up time', returnDate: 'Return date', returnTime: 'Return time', requestStep: 'Request', depositHint: 'A deposit is required to confirm the appointment. The rest is paid on site.', depositPayNow: 'Deposit to pay now', depositRemaining: 'Remaining on site', depositPolicy: 'Free cancellation up to {hours} h before the appointment.', depositRule: 'Deposit required before confirmation: {rule}.', depositRulePrice: 'Deposit required before confirmation: {rule} of the service price. The amount will be confirmed by the business.', depositRuleAmountPercent: 'Deposit required: {percent} ({amount}) on a price of {price}.', depositRuleAmountFixed: 'Deposit required: {amount} on a price of {price}.', depositRuleRentalPercent: 'Deposit: {percent} ({amount}) per {unit} on a price of {price}. Choose dates for the total.', depositRuleRentalFixed: 'Deposit: {amount} on a base price of {price}. Choose dates for the total.', depositOffline: 'Online payment is not configured: the business will collect the deposit.', depositFooterPay: 'Deposit to pay now: {amount}', depositFooterRest: 'Remaining on site: {rest}', depositFooterPayPercent: 'Price: {price} · Deposit {percent} ({amount}) · Remaining on site: {rest}', depositFooterPayFixed: 'Price: {price} · Deposit: {amount} · Remaining on site: {rest}', priceLabel: 'Service price', depositPayAndConfirm: 'Pay {amount} & confirm', hoursTitle: 'Business hours', hoursNote: 'Pick-up and return happen during these hours.', hoursNoteAppointment: 'Appointments take place during these hours.', closedDay: 'Closed', todayLabel: 'Today', breakLabel: 'Break', openNow: 'Open now', closedNow: 'Closed now', hoursWarning: 'The selected time is outside business hours. Choose a time during business hours.', hoursWarningPickupClosed: 'Pick-up on {day}: the business is closed that day. Choose another date.', hoursWarningReturnClosed: 'Return on {day}: the business is closed that day. Choose another date.', hoursWarningPickupTime: 'Pick-up outside business hours ({open}–{close}). Choose another time.', hoursWarningReturnTime: 'Return outside business hours ({open}–{close}). Choose another time.' };
   const slotCopy = resolvedCopyLanguage === 'fr'
     ? { loading: 'Chargement des créneaux…', error: 'Impossible de charger les disponibilités.', retry: 'Réessayer', pickDay: 'Choisissez un jour', pickTime: 'Choisissez une heure', closed: 'Fermé', noSlots: 'Aucun créneau disponible ce jour.', waitlist: 'Me prévenir si un créneau se libère', waitlistDone: 'Vous serez averti dès qu’un créneau se libère.', waitlistError: 'Inscription impossible pour le moment.', chosen: 'Créneau choisi', hold: 'Créneau bloqué pour vous pendant', holdLeft: 'Créneau bloqué pour vous : {time}', holdExpired: 'Le créneau a expiré. Choisissez-en un autre.', minutes: 'min', holding: 'Blocage du créneau…', hint: 'Durée d’un créneau', holdError: 'Impossible de bloquer ce créneau.' }
     : { loading: 'Loading time slots…', error: 'Unable to load availability.', retry: 'Retry', pickDay: 'Choose a day', pickTime: 'Choose a time', closed: 'Closed', noSlots: 'No time slot available on this day.', waitlist: 'Notify me when a slot opens', waitlistDone: 'You will be notified as soon as a slot opens.', waitlistError: 'Unable to join the waitlist right now.', chosen: 'Selected slot', hold: 'Slot held for you for', holdLeft: 'Slot held for you: {time}', holdExpired: 'The slot expired. Choose another one.', minutes: 'min', holding: 'Holding the slot…', hint: 'Slot length', holdError: 'Unable to hold this slot.' };
@@ -1021,7 +1021,20 @@ export default function CreateAppointmentScreen({ navigation, route }) {
 
   const [appointmentType, setAppointmentType] = useState(route?.params?.defaultAppointmentType || 'video');
   const [title, setTitle] = useState(prefTitle);
-  const [appointmentDateTime, setAppointmentDateTime] = useState(null);
+  const [appointmentDateTime, setAppointmentDateTime] = useState(() => {
+    // A slot suggested by the AI booking assistant opens this screen pre-filled.
+    const requestedStart = route?.params?.appointmentStartAt;
+    if (requestedStart) {
+      const parsedStart = new Date(requestedStart);
+      if (!Number.isNaN(parsedStart.getTime()) && parsedStart.getTime() > Date.now()) return parsedStart;
+    }
+    const requestedDate = route?.params?.appointmentDate;
+    if (requestedDate) {
+      const parsedDate = new Date(`${String(requestedDate).slice(0, 10)}T09:00:00`);
+      if (!Number.isNaN(parsedDate.getTime())) return parsedDate;
+    }
+    return null;
+  });
   const [rentalReturnDateTime, setRentalReturnDateTime] = useState(null);
   const [isDatePickerVisible, setDatePickerVisible] = useState(false);
   const [isTimePickerVisible, setTimePickerVisible] = useState(false);
@@ -1141,7 +1154,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
       setSelectedSlot({ start: slot.start, label: slot.label });
       setAppointmentDateTime(start);
       if (!rentalReturnDateTime || rentalReturnDateTime <= start) {
-        setRentalReturnDateTime(new Date(start.getTime() + 86400000));
+        setRentalReturnDateTime(alignRentalDateTimeToBusinessHours(new Date(start.getTime() + 86400000)));
       }
       return;
     }
@@ -1302,12 +1315,15 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     const [hours, minutes] = String(value || '0:0').split(':').map(Number);
     return (Number.isFinite(hours) ? hours : 0) * 60 + (Number.isFinite(minutes) ? minutes : 0);
   };
-  const isWithinBusinessHours = (date) => {
-    if (!date || !Array.isArray(bookingAvailability?.weekly) || !bookingAvailability.weekly.length) return true;
+  const getBusinessHoursIssue = (date) => {
+    if (!date || !Array.isArray(bookingAvailability?.weekly) || !bookingAvailability.weekly.length) return null;
     const { day, minutes } = getCompanyZonedParts(date);
     const rule = bookingAvailability.weekly.find((entry) => Number(entry.day) === day);
-    if (!rule || rule.closed) return false;
-    return minutes >= toClockMinutes(rule.open) && minutes <= toClockMinutes(rule.close);
+    if (!rule || rule.closed) return { type: 'closed', day };
+    if (minutes < toClockMinutes(rule.open) || minutes > toClockMinutes(rule.close)) {
+      return { type: 'hours', day, minutes, open: rule.open, close: rule.close };
+    }
+    return null;
   };
   const isOpenNow = useMemo(() => {
     if (!Array.isArray(bookingAvailability?.weekly) || !bookingAvailability.weekly.length) return null;
@@ -1332,8 +1348,40 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     const close = toClockMinutes(rule.close);
     return minutes >= open && minutes < close;
   }, [bookingAvailability?.weekly, bookingAvailability?.timezone]);
-  const rentalPickupOutsideHours = vehicleRentalBooking && appointmentDateTime && !isWithinBusinessHours(appointmentDateTime);
-  const rentalReturnOutsideHours = vehicleRentalBooking && rentalReturnDateTime && !isWithinBusinessHours(rentalReturnDateTime);
+  const rentalPickupIssue = vehicleRentalBooking && appointmentDateTime ? getBusinessHoursIssue(appointmentDateTime) : null;
+  const rentalReturnIssue = vehicleRentalBooking && rentalReturnDateTime ? getBusinessHoursIssue(rentalReturnDateTime) : null;
+  const rentalPickupOutsideHours = Boolean(rentalPickupIssue);
+  const rentalReturnOutsideHours = Boolean(rentalReturnIssue);
+  const describeBusinessHoursIssue = (issue, kind) => {
+    if (!issue) return '';
+    if (issue.type === 'closed') {
+      const dayLabel = rentalHoursRows.find((row) => row.day === issue.day)?.label || '';
+      const template = kind === 'pickup' ? paymentCopy.hoursWarningPickupClosed : paymentCopy.hoursWarningReturnClosed;
+      return template.replace('{day}', dayLabel);
+    }
+    const template = kind === 'pickup' ? paymentCopy.hoursWarningPickupTime : paymentCopy.hoursWarningReturnTime;
+    return template.replace('{open}', issue.open).replace('{close}', issue.close);
+  };
+  const rentalHoursWarningMessages = [
+    describeBusinessHoursIssue(rentalPickupIssue, 'pickup'),
+    describeBusinessHoursIssue(rentalReturnIssue, 'return'),
+  ].filter(Boolean);
+  const alignRentalDateTimeToBusinessHours = (date) => {
+    if (!date || !Array.isArray(bookingAvailability?.weekly) || !bookingAvailability.weekly.length) return date;
+    let candidate = new Date(date.getTime());
+    for (let step = 0; step < 30; step += 1) {
+      const issue = getBusinessHoursIssue(candidate);
+      if (!issue) return candidate;
+      if (issue.type === 'closed') {
+        candidate = new Date(candidate.getTime() + 86400000);
+        continue;
+      }
+      const open = toClockMinutes(issue.open);
+      const deltaMinutes = issue.minutes < open ? open - issue.minutes : 1440 - issue.minutes + open;
+      candidate = new Date(candidate.getTime() + deltaMinutes * 60000);
+    }
+    return candidate;
+  };
   const rentalUnitWord = rentalPriceUnit === 'week'
     ? (resolvedCopyLanguage === 'fr' ? 'semaine' : 'week')
     : rentalPriceUnit === 'month'
@@ -1343,7 +1391,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
   const amountDueNow = depositActive && depositAmount > 0 ? depositAmount : appointmentPriceTotal;
   const applyRentalReturnAfterDays = (days) => {
     if (!appointmentDateTime) return;
-    setRentalReturnDateTime(new Date(appointmentDateTime.getTime() + days * 86400000));
+    setRentalReturnDateTime(alignRentalDateTimeToBusinessHours(new Date(appointmentDateTime.getTime() + days * 86400000)));
   };
   const rentalUnitCountLabel = (count) => {
     if (rentalPriceUnit === 'week') {
@@ -1486,7 +1534,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     next.setHours(base.getHours(), base.getMinutes(), 0, 0);
     setAppointmentDateTime(next);
     if (vehicleRentalBooking && (!rentalReturnDateTime || rentalReturnDateTime <= next)) {
-      setRentalReturnDateTime(new Date(next.getTime() + 86400000));
+      setRentalReturnDateTime(alignRentalDateTimeToBusinessHours(new Date(next.getTime() + 86400000)));
     }
     setDatePickerVisible(false);
   };
@@ -1496,7 +1544,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
     base.setHours(selectedTime.getHours(), selectedTime.getMinutes(), 0, 0);
     setAppointmentDateTime(base);
     if (vehicleRentalBooking && (!rentalReturnDateTime || rentalReturnDateTime <= base)) {
-      setRentalReturnDateTime(new Date(base.getTime() + 86400000));
+      setRentalReturnDateTime(alignRentalDateTimeToBusinessHours(new Date(base.getTime() + 86400000)));
     }
     setTimePickerVisible(false);
   };
@@ -1524,8 +1572,8 @@ export default function CreateAppointmentScreen({ navigation, route }) {
       setSubmissionError(viewingCopy.future);
       return;
     }
-    if (vehicleRentalBooking && (rentalPickupOutsideHours || rentalReturnOutsideHours)) {
-      setSubmissionError(paymentCopy.hoursWarning);
+    if (rentalHoursWarningMessages.length) {
+      setSubmissionError(rentalHoursWarningMessages.join(' '));
       return;
     }
     if (!isPropertyViewing) {
@@ -1966,6 +2014,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               <Card>
                 <View style={styles.pickerRow}>
                   <FieldRow
+                    invalid={Boolean(rentalReturnIssue)}
                     iconNode={<RotateCcw size={18} color={C.primary} strokeWidth={2} />}
                     caption={paymentCopy.returnDate}
                     placeholder={paymentCopy.chooseReturn}
@@ -1977,6 +2026,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
                 <RowSeparator />
                 <View style={styles.pickerRow}>
                   <FieldRow
+                    invalid={Boolean(rentalReturnIssue)}
                     iconNode={<Clock size={18} color={C.primary} strokeWidth={2} />}
                     caption={paymentCopy.returnTime}
                     placeholder={copy.timePlaceholder}
@@ -2011,6 +2061,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               caption={vehicleRentalBooking ? paymentCopy.pickupDate : ''}
               placeholder={copy.datePlaceholder}
               value={appointmentDateTime ? formatDateLabel(appointmentDateTime, resolvedCopyLanguage) : ''}
+              invalid={Boolean(rentalPickupIssue)}
               onChangeText={() => {}}
             />
             <TouchableOpacity style={styles.overlayTouch} onPress={openDatePicker} activeOpacity={0.8} />
@@ -2022,6 +2073,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               caption={vehicleRentalBooking ? paymentCopy.pickupTime : ''}
               placeholder={copy.timePlaceholder}
               value={appointmentDateTime ? formatTimeLabel(appointmentDateTime, resolvedCopyLanguage) : ''}
+              invalid={Boolean(rentalPickupIssue)}
               onChangeText={() => {}}
             />
             <TouchableOpacity style={styles.overlayTouch} onPress={openTimePicker} activeOpacity={0.8} />
@@ -2031,6 +2083,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               <RowSeparator />
               <View style={styles.pickerRow}>
                 <FieldRow
+                  invalid={Boolean(rentalReturnIssue)}
                   iconNode={<RotateCcw size={18} color={C.primary} strokeWidth={2} />}
                   caption={paymentCopy.returnDate}
                   placeholder={paymentCopy.chooseReturn}
@@ -2042,6 +2095,7 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               <RowSeparator />
               <View style={styles.pickerRow}>
                 <FieldRow
+                  invalid={Boolean(rentalReturnIssue)}
                   iconNode={<Clock size={18} color={C.primary} strokeWidth={2} />}
                   caption={paymentCopy.returnTime}
                   placeholder={copy.timePlaceholder}
@@ -2141,7 +2195,11 @@ export default function CreateAppointmentScreen({ navigation, route }) {
               {(rentalPickupOutsideHours || rentalReturnOutsideHours) ? (
                 <View style={styles.rentalHoursWarningBox}>
                   <AlertCircle size={15} color={C.warning} strokeWidth={2.2} />
-                  <Text style={styles.rentalHoursWarningText}>{paymentCopy.hoursWarning}</Text>
+                  <View style={styles.rentalHoursWarningCopy}>
+                    {rentalHoursWarningMessages.map((message) => (
+                      <Text key={message} style={styles.rentalHoursWarningText}>{message}</Text>
+                    ))}
+                  </View>
                 </View>
               ) : null}
               </View>
@@ -2153,35 +2211,52 @@ export default function CreateAppointmentScreen({ navigation, route }) {
           <>
             <SectionLabel text={paymentCopy.title} />
             <Card>
-              {availablePaymentMethods.length ? (
-                <Text style={styles.paymentHint}>{depositActive && depositAmount > 0 ? paymentCopy.depositHint : paymentCopy.hint}</Text>
-              ) : (
-                <View style={styles.paymentNotice}>
-                  <Text style={styles.paymentNoticeText}>{paymentCopy.unavailable}</Text>
-                </View>
-              )}
-              {depositConfigured && !availablePaymentMethods.length ? (
-                <View style={styles.paymentNotice}>
-                  <Text style={styles.paymentNoticeText}>{`${depositActive && depositAmount > 0 ? depositRuleWithAmount : paymentCopy.depositRule.replace('{rule}', depositRuleLabel)} ${paymentCopy.depositOffline}`}</Text>
-                </View>
-              ) : null}
-              {vehicleRentalBooking && rentalDurationDays ? (
-                <View style={styles.rentalPriceRow}>
-                  <Text style={styles.rentalPriceLabel} numberOfLines={1}>
-                    {formatMoney(appointmentPriceBase)} {rentalPriceUnit === 'week' ? paymentCopy.perWeek : rentalPriceUnit === 'month' ? paymentCopy.perMonth : paymentCopy.perDay}
-                  </Text>
-                  <Text style={styles.rentalPriceCount}>× {rentalUnitCountLabel(rentalBillingUnits || 1)}</Text>
-                </View>
-              ) : null}
-              {availablePaymentMethods.length ? (
-                <View style={styles.paymentMethodRow}>
-                  {availablePaymentMethods.map(([method, label]) => (
-                    <TouchableOpacity key={method} style={[styles.paymentMethodChip, paymentMethod === method && styles.paymentMethodChipActive]} onPress={() => setPaymentMethod(method)} accessibilityRole="button" accessibilityState={{ selected: paymentMethod === method }}>
-                      <Text style={[styles.paymentMethodText, paymentMethod === method && styles.paymentMethodTextActive]}>{label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              ) : null}
+              <View style={styles.paymentBody}>
+                {availablePaymentMethods.length ? (
+                  <View style={styles.paymentHintRow}>
+                    <View style={styles.paymentHintIcon}>
+                      <Lock size={13} color={C.primary} strokeWidth={2.4} />
+                    </View>
+                    <Text style={styles.paymentHint}>{depositActive && depositAmount > 0 ? paymentCopy.depositHint : paymentCopy.hint}</Text>
+                  </View>
+                ) : (
+                  <View style={styles.paymentNotice}>
+                    <Text style={styles.paymentNoticeText}>{paymentCopy.unavailable}</Text>
+                  </View>
+                )}
+                {depositConfigured && !availablePaymentMethods.length ? (
+                  <View style={styles.paymentNotice}>
+                    <Text style={styles.paymentNoticeText}>{`${depositActive && depositAmount > 0 ? depositRuleWithAmount : paymentCopy.depositRule.replace('{rule}', depositRuleLabel)} ${paymentCopy.depositOffline}`}</Text>
+                  </View>
+                ) : null}
+                {vehicleRentalBooking && rentalDurationDays ? (
+                  <View style={styles.rentalPriceRow}>
+                    <Text style={styles.rentalPriceLabel} numberOfLines={1}>
+                      {formatMoney(appointmentPriceBase)} {rentalPriceUnit === 'week' ? paymentCopy.perWeek : rentalPriceUnit === 'month' ? paymentCopy.perMonth : paymentCopy.perDay}
+                    </Text>
+                    <View style={styles.rentalPriceCountPill}>
+                      <Text style={styles.rentalPriceCount}>× {rentalUnitCountLabel(rentalBillingUnits || 1)}</Text>
+                    </View>
+                  </View>
+                ) : null}
+                {availablePaymentMethods.length ? (
+                  <View style={styles.paymentMethodRow}>
+                    {availablePaymentMethods.map(([method, label]) => {
+                      const selected = paymentMethod === method;
+                      return (
+                        <TouchableOpacity key={method} style={[styles.paymentMethodChip, selected && styles.paymentMethodChipActive]} onPress={() => setPaymentMethod(method)} accessibilityRole="button" accessibilityState={{ selected }}>
+                          {selected ? (
+                            <View style={styles.paymentMethodCheck}>
+                              <Check size={11} color="#FFFFFF" strokeWidth={3.2} />
+                            </View>
+                          ) : null}
+                          <Text style={[styles.paymentMethodText, selected && styles.paymentMethodTextActive]}>{label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </View>
               <View style={styles.paymentTotalRow}>
                 <Text style={styles.paymentTotalLabel}>{vehicleRentalBooking ? paymentCopy.total : paymentCopy.priceLabel}</Text>
                 <View style={styles.paymentTotalAmount}>
@@ -2540,7 +2615,8 @@ const styles = StyleSheet.create({
   rentalHoursClosedText: { color: C.textTertiary, fontSize: 11, fontWeight: '700' },
   rentalHoursClosed: { color: C.textTertiary, fontWeight: '600' },
   rentalHoursWarningBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 10, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 12, borderWidth: 1, borderColor: '#F0D9B5', backgroundColor: '#FCF4E7' },
-  rentalHoursWarningText: { flex: 1, color: '#8A5A12', fontSize: 12, lineHeight: 17, fontWeight: '600' },
+  rentalHoursWarningCopy: { flex: 1, gap: 2 },
+  rentalHoursWarningText: { color: '#8A5A12', fontSize: 12, lineHeight: 17, fontWeight: '600' },
   rentalBookingDays: { color: C.textSecondary, fontSize: 11, fontWeight: '700' },
   rentalDurationRow: { alignItems: 'flex-start', paddingHorizontal: 16, paddingBottom: 12 },
   rentalQuickDuration: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingBottom: 12 },
@@ -2549,22 +2625,27 @@ const styles = StyleSheet.create({
   rentalQuickChipText: { color: C.textSecondary, fontSize: 11, fontWeight: '700' },
   rentalQuickChipTextActive: { color: C.primaryDark },
   rentalDurationLabel: { color: C.primaryDark, backgroundColor: C.primaryLight, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, fontSize: 11, fontWeight: '800', overflow: 'hidden' },
-  paymentHint: { color: C.textSecondary, fontSize: 13, lineHeight: 19, paddingHorizontal: 16, paddingTop: 14 },
-  paymentNotice: { marginHorizontal: 16, marginTop: 14, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: C.separator, backgroundColor: '#F7F6FA' },
+  paymentBody: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14, gap: 12 },
+  paymentHintRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 9 },
+  paymentHintIcon: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primaryLight },
+  paymentHint: { flex: 1, color: C.textSecondary, fontSize: 12.5, lineHeight: 18 },
+  paymentNotice: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: C.separator, backgroundColor: '#F7F6FA' },
   paymentNoticeText: { color: C.textSecondary, fontSize: 12, lineHeight: 17 },
-  rentalPriceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 12, paddingHorizontal: 16 },
-  rentalPriceLabel: { flexShrink: 1, color: C.textPrimary, fontSize: 13, fontWeight: '600' },
-  rentalPriceCount: { color: C.textSecondary, fontSize: 13, fontWeight: '600' },
-  paymentMethodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  paymentMethodChip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: C.separator, backgroundColor: '#FFFFFF' },
+  rentalPriceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 14, borderWidth: 1, borderColor: C.primaryMid, backgroundColor: '#FAF6FE' },
+  rentalPriceLabel: { flexShrink: 1, color: C.textPrimary, fontSize: 14, fontWeight: '700' },
+  rentalPriceCountPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: C.primaryLight },
+  rentalPriceCount: { color: C.primaryDark, fontSize: 12, fontWeight: '800' },
+  paymentMethodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  paymentMethodChip: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 42, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: C.border, backgroundColor: '#FFFFFF' },
   paymentMethodChipActive: { borderColor: C.primary, backgroundColor: C.primaryLight },
+  paymentMethodCheck: { width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primary },
   paymentMethodText: { color: C.textSecondary, fontSize: 13, fontWeight: '700' },
   paymentMethodTextActive: { color: C.primaryDark },
-  paymentTotalRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10, marginTop: 14, paddingTop: 12, paddingHorizontal: 16, paddingBottom: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator },
-  paymentTotalLabel: { color: C.textSecondary, fontSize: 14, fontWeight: '700', marginBottom: 2 },
+  paymentTotalRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10, paddingTop: 13, paddingHorizontal: 16, paddingBottom: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.separator, backgroundColor: '#FCFAFE' },
+  paymentTotalLabel: { color: C.textSecondary, fontSize: 13, fontWeight: '700', marginBottom: 3 },
   paymentTotalAmount: { flexShrink: 1, flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
-  paymentTotalValue: { flexShrink: 1, color: C.textPrimary, fontSize: 24, fontWeight: '800', letterSpacing: -0.4 },
-  paymentTotalCurrency: { color: C.textSecondary, fontSize: 12, fontWeight: '800', marginBottom: 3 },
+  paymentTotalValue: { flexShrink: 1, color: C.textPrimary, fontSize: 26, fontWeight: '800', letterSpacing: -0.5 },
+  paymentTotalCurrency: { color: C.textSecondary, fontSize: 11, fontWeight: '800', letterSpacing: 0.5, marginBottom: 4 },
 
   heroCard: {
     marginHorizontal: 16,
@@ -2824,6 +2905,7 @@ const styles = StyleSheet.create({
     color: C.textPrimary,
     paddingVertical: 0,
   },
+  fieldInputInvalid: { color: C.danger },
   fieldInputMultiline: {
     minHeight: 100,
     textAlignVertical: 'top',
@@ -2984,7 +3066,7 @@ const styles = StyleSheet.create({
   slotHoldText: { fontSize: 12, fontWeight: '500', color: C.textSecondary },
 
   // Acompte
-  depositBox: { marginTop: 12, padding: 14, borderRadius: 16, backgroundColor: C.primaryLight, borderWidth: 1, borderColor: C.primaryMid, gap: 7 },
+  depositBox: { marginHorizontal: 16, marginBottom: 14, padding: 14, borderRadius: 16, backgroundColor: C.primaryLight, borderWidth: 1, borderColor: C.primaryMid, gap: 7 },
   depositRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   depositLabel: { fontSize: 13, color: C.textSecondary, flex: 1 },
   depositValue: { fontSize: 15, fontWeight: '800', color: C.primaryDark },

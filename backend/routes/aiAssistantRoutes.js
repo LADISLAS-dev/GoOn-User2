@@ -15,6 +15,7 @@ const Company = require('../models/company');
 const Appointment = require('../models/Appointment');
 const SalesOrder = require('../models/SalesOrder');
 const Product = require('../models/Product');
+const AppointmentAppreciation = require('../models/AppointmentAppreciation');
 const BusinessType = require('../models/BusinessType');
 const User = require('../models/User');
 const AIMarketingDraft = require('../models/AIMarketingDraft');
@@ -33,6 +34,10 @@ const {
   persistAssistantTurn,
 } = require('../services/businessAssistantConversationService');
 const { normalizeAssistantQuestion } = require('../services/businessAssistantService');
+const {
+  buildPublicAssistantContext,
+  loadOpenPublicSlots,
+} = require('../services/publicAssistantKnowledgeService');
 const { INSIGHT_WINDOW_DAYS, buildBusinessInsights } = require('../services/businessInsightsService');
 
 const router = express.Router();
@@ -255,49 +260,54 @@ router.post('/public/companies/:companyId/chat', async (req, res) => {
         { profileValidatedAt: { $type: 'date' } },
       ],
     })
-      .select('name description location phone email website businessTypeId categoryId categoryIds services')
+      .select('name description location neighborhood city state country openingHours phone email website businessTypeId categoryId categoryIds services bookingSettings')
       .lean();
     if (!company) return res.status(404).json({ error: 'Entreprise introuvable.' });
 
-    const [businessType, products] = await Promise.all([
+    const [businessType, products, recentReviews, ratingRows, slots] = await Promise.all([
       BusinessType.findOne({ key: String(company.businessTypeId || company.categoryId || ''), active: true })
         .select('labels')
         .lean(),
-      Product.find({ companyId, status: 'active', isAvailable: { $ne: false } })
+      Product.find({ companyId: company._id, status: 'active', isAvailable: { $ne: false } })
         .select('name description category priceMinor currency tags allergens')
         .sort({ isFeatured: -1, name: 1 })
-        .limit(12)
+        .limit(10)
         .lean(),
+      AppointmentAppreciation.find({ companyId: company._id, comment: { $exists: true, $ne: '' } })
+        .select('rating comment businessResponse')
+        .sort({ createdAt: -1 })
+        .limit(4)
+        .lean(),
+      AppointmentAppreciation.aggregate([
+        { $match: { companyId: company._id } },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            likes: { $sum: { $cond: [{ $eq: ['$liked', true] }, 1, 0] } },
+            ratingsSum: { $sum: { $cond: [{ $gt: ['$rating', 0] }, '$rating', 0] } },
+            ratingsCount: { $sum: { $cond: [{ $gt: ['$rating', 0] }, 1, 0] } },
+          },
+        },
+      ]),
+      loadOpenPublicSlots({ company }),
     ]);
 
-    const context = {
-      business: {
-        name: String(company.name || '').slice(0, 100),
-        description: String(company.description || '').slice(0, 500),
-        location: String(company.location || '').slice(0, 120),
-        phone: String(company.phone || '').slice(0, 40),
-        email: String(company.email || '').slice(0, 254),
-        website: String(company.website || '').slice(0, 500),
-        businessType: businessType?.labels?.[language] || businessType?.labels?.en || String(company.businessTypeId || company.categoryId || ''),
-        services: (Array.isArray(company.services) ? company.services : [])
-          .slice(0, 12)
-          .map((service) => ({
-            name: String(service?.name || '').slice(0, 80),
-            description: String(service?.description || '').slice(0, 180),
-            priceOnRequest: service?.price == null || Number(service.price) <= 0,
-          }))
-          .filter((service) => service.name),
-        menu: products.map((product) => ({
-          name: String(product?.name || '').slice(0, 100),
-          description: String(product?.description || '').slice(0, 240),
-          category: String(product?.category || '').slice(0, 80),
-          priceMinor: Number.isSafeInteger(product?.priceMinor) ? product.priceMinor : null,
-          currency: String(product?.currency || '').slice(0, 3),
-          tags: (Array.isArray(product?.tags) ? product.tags : []).slice(0, 8),
-          allergens: (Array.isArray(product?.allergens) ? product.allergens : []).slice(0, 8),
-        })),
+    const ratingRow = ratingRows?.[0];
+    const context = buildPublicAssistantContext({
+      company,
+      businessTypeLabel: businessType?.labels?.[language] || businessType?.labels?.en || '',
+      products,
+      reviews: recentReviews,
+      ratingSummary: {
+        total: ratingRow?.total || 0,
+        likes: ratingRow?.likes || 0,
+        averageRating: ratingRow?.ratingsCount > 0
+          ? Number((ratingRow.ratingsSum / ratingRow.ratingsCount).toFixed(2))
+          : null,
       },
-    };
+      slots,
+    });
 
     const answer = await generateBusinessAnswer({ messages, context, language, audience: 'customer' });
     return res.json({ success: true, data: { answer } });

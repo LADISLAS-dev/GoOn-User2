@@ -4,6 +4,7 @@ import { Archive, ArrowRight, Building2, CalendarDays, Check, LifeBuoy, Megaphon
 import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { shouldUseNativeVideo } from '../utils/nativeVideoSupport';
+import FallbackVideoPlayer from './FallbackVideoPlayer';
 import { Swipeable } from 'react-native-gesture-handler';
 import { useNotifications } from '../context/NotificationContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -65,10 +66,23 @@ function NotificationVideo({ uri, style, contentFit = 'cover' }) {
     return () => subscription.remove();
   }, [audioAllowed, player]);
   if (!nativeVideoEnabled) {
+    if (!uri) {
+      return (
+        <View style={[style, styles.videoFallback]}>
+          <Video size={18} color="#FFFFFF" strokeWidth={2} />
+        </View>
+      );
+    }
     return (
-      <View style={[style, styles.videoFallback]}>
-        <Video size={18} color="#FFFFFF" strokeWidth={2} />
-      </View>
+      <FallbackVideoPlayer
+        uri={uri}
+        style={style}
+        contentFit={contentFit}
+        muted
+        looping={false}
+        autoPlay={false}
+        controls
+      />
     );
   }
   return <VideoView player={player} style={style} contentFit={contentFit} nativeControls allowsVideoFrameAnalysis={false} />;

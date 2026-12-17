@@ -4,6 +4,7 @@ import { ArrowRight, Bell, Building2, CalendarDays, CheckCircle2, ChevronLeft, C
 import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { shouldUseNativeVideo } from '../utils/nativeVideoSupport';
+import FallbackVideoPlayer from '../components/FallbackVideoPlayer';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import FullScreenPhoto from '../components/FullScreenPhoto';
 import { useNotifications } from '../context/NotificationContext';
@@ -43,10 +44,23 @@ function NotificationDetailVideo({ uri }) {
     return () => subscription.remove();
   }, [audioAllowed, player]);
   if (!nativeVideoEnabled) {
+    if (!uri) {
+      return (
+        <View style={[styles.mediaFrame, styles.videoFallback]}>
+          <Video size={30} color="#FFFFFF" strokeWidth={1.8} />
+        </View>
+      );
+    }
     return (
-      <View style={[styles.mediaFrame, styles.videoFallback]}>
-        <Video size={30} color="#FFFFFF" strokeWidth={1.8} />
-      </View>
+      <FallbackVideoPlayer
+        uri={uri}
+        style={styles.mediaFrame}
+        contentFit="contain"
+        muted={!audioAllowed}
+        looping={false}
+        autoPlay={false}
+        controls
+      />
     );
   }
   return <VideoView player={player} style={styles.mediaFrame} contentFit="contain" nativeControls allowsVideoFrameAnalysis={false} />;

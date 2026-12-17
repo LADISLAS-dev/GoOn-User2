@@ -90,6 +90,7 @@ import ProTasksScreen from "../screens/ProTasksScreen";
 import ProWorkflowsScreen from "../screens/ProWorkflowsScreen";
 import ProDocumentsScreen from "../screens/ProDocumentsScreen";
 import ProAIContentDraftScreen from "../screens/ProAIContentDraftScreen";
+import ProAIStudioScreen from "../screens/ProAIStudioScreen";
 import ForYouScreen from "../screens/ForYouScreen";
 import GrowthOnboardingScreen from "../screens/GrowthOnboardingScreen";
 import EnterpriseScreen from "../screens/EnterpriseScreen";
@@ -384,6 +385,7 @@ function ProCompanyTabStack({ route, moduleConfigs, isRestaurantCompany, isBeaut
             'CompanyPaymentSettings',
             'ProBookingSettings',
             'AIContentDraft',
+            'AIStudio',
             'AppointmentDetails',
             'CreateAppointment',
             'ServiceDetail',
@@ -412,6 +414,7 @@ function ProCompanyTabStack({ route, moduleConfigs, isRestaurantCompany, isBeaut
         initialParams={{ companyId, currentUserId, onboardingFlow, justCreatedCompany }}
       />
       <CompanyStack.Screen name="AIContentDraft" component={ProAIContentDraftScreen} initialParams={{ companyId }} />
+      <CompanyStack.Screen name="AIStudio" component={ProAIStudioScreen} initialParams={{ companyId }} />
       <CompanyStack.Screen name="RestaurantDashboard">
         {(props) => (
           <ProRestaurantDashboardScreen

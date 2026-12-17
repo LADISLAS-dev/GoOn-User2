@@ -16,6 +16,7 @@ const { startMarketplaceExpiryReminderService, stopMarketplaceExpiryReminderServ
 const connectDB = require('./config/database');
 
 const userRoutes = require('./routes/userRoutes');
+const phoneAuthRoutes = require('./routes/phoneAuthRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const businessActivityRoutes = require('./routes/businessActivityRoutes');
 const businessPublicEventRoutes = require('./routes/businessPublicEventRoutes');
@@ -46,6 +47,7 @@ const paymentAccountRoutes = require('./routes/paymentAccountRoutes');
 const onlinePaymentRoutes = require('./routes/onlinePaymentRoutes');
 const userPaymentMethodRoutes = require('./routes/userPaymentMethodRoutes');
 const aiAssistantRoutes = require('./routes/aiAssistantRoutes');
+const aiBusinessSuiteRoutes = require('./routes/aiBusinessSuiteRoutes');
 const aiIntelligenceRoutes = require('./routes/aiIntelligenceRoutes');
 const aiEngine = require('./services/ai/aiEngine');
 const { router: subscriptionRoutes, handleSubscriptionWebhook } = require('./routes/subscriptionRoutes');
@@ -122,6 +124,7 @@ app.use('/uploads', express.static(uploadsRoot));
 
 /* ================= ROUTES ================= */
 app.use('/users', userRoutes);
+app.use('/auth/phone', phoneAuthRoutes);
 app.use('/notifications', notificationRoutes);
 app.use('/business-activity', businessActivityRoutes);
 app.use('/business-events', businessPublicEventRoutes);
@@ -137,6 +140,7 @@ app.use('/reports', reportRoutes);
 app.use('/customers', customerRoutes);
 app.use('/employees', employeeRoutes);
 app.use('/team/calls', require('./routes/teamCallRoutes'));
+app.use('/calls', require('./routes/callRoutes'));
 app.use('/audit-logs', auditLogRoutes);
 app.use('/business-types', businessTypeRoutes);
 app.use('/admin', adminRoutes);
@@ -165,6 +169,7 @@ app.use('/payment-methods', userPaymentMethodRoutes);
 app.use('/subscriptions', subscriptionRoutes);
 app.use('/ai', aiIntelligenceRoutes);
 app.use('/ai', aiAssistantRoutes);
+app.use('/ai', aiBusinessSuiteRoutes);
 app.use('/online-payments', onlinePaymentRoutes);
 app.use('/online-payments/webhooks', providerWebhookRoutes);
 // Canonical payment API namespace. Legacy paths stay available above and under /payment-accounts.

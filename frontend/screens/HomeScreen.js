@@ -40,6 +40,7 @@ import * as Location from 'expo-location';
 import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { shouldUseNativeVideo } from '../utils/nativeVideoSupport';
+import FallbackVideoPlayer from '../components/FallbackVideoPlayer';
 import { Swipeable } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
@@ -1167,7 +1168,21 @@ function BannerVideo({
   }, [audioAllowed, player, safePlayerCall]);
 
   if (!uri) return null;
-  if (!nativeVideoEnabled) return <View style={style} pointerEvents="none" />;
+  if (!nativeVideoEnabled) {
+    if (!isActive) return <View style={style} pointerEvents="none" />;
+    return (
+      <FallbackVideoPlayer
+        uri={uri}
+        style={style}
+        contentFit={contentFit}
+        muted={muted}
+        looping={looping}
+        autoPlay={autoPlay}
+        controls={nativeControls}
+        isActive={isActive}
+      />
+    );
+  }
 
   return (
     <VideoView

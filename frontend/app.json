@@ -6,7 +6,14 @@
     "version": "1.0.0",
     "runtimeVersion": "1.0.0",
     "android": {
-      "allowBackup": false
+      "allowBackup": false,
+      "package": "com.notificationapp.test",
+      "googleServicesFile": "./google-services.json"
+    },
+    "ios": {
+      "bundleIdentifier": "com.ladislasbibang.goon",
+      "usesAppleSignIn": true,
+      "googleServicesFile": "./GoogleService-Info.plist"
     },
     "updates": {
       "url": "https://u.expo.dev/4f3a800d-9c2e-482a-a42c-dbdee1cec06e",
@@ -31,7 +38,13 @@
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true
         }
-      ]
+      ],
+      "expo-audio",
+      "expo-asset",
+      "@livekit/react-native-expo-plugin",
+      "@config-plugins/react-native-webrtc",
+      "expo-apple-authentication",
+      "@react-native-google-signin/google-signin"
     ],
     "icon": "./assets/icon.png",
     "assetBundlePatterns": [

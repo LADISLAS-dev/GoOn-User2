@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,8 +14,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { X } from 'lucide-react-native';
 import * as Device from 'expo-device';
+import * as ImagePicker from 'expo-image-picker';
+import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { useLanguage } from '../context/LanguageContext';
 import { normalizeMeetingUrl, isAllowedMeetingNavigation, applyCallTypeOptions } from '../utils/videoMeetingUrl';
+import { canUseLiveKit } from '../utils/livekitRuntime';
+import { getLiveKitRoomName } from '../utils/livekitCall';
+
+const IOS_SAFARI_USER_AGENT = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
 const TEXT_SELECTION_SCRIPT = `
 (function () {
@@ -41,9 +47,21 @@ export default function VideoCallScreen({ route, navigation }) {
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [lastNavUrl, setLastNavUrl] = useState('');
   const [loadProgress, setLoadProgress] = useState(0);
+  const [mediaPermission, setMediaPermission] = useState('pending');
+  const [liveKitFailed, setLiveKitFailed] = useState(false);
   const hasUsablePageRef = useRef(false);
 
   const finalUrl = useMemo(() => applyCallTypeOptions(normalizeMeetingUrl(meetingUrl), callType), [meetingUrl, callType]);
+  const liveKitRoomName = useMemo(() => getLiveKitRoomName(meetingUrl), [meetingUrl]);
+  const LiveKitCallView = useMemo(() => {
+    if (!liveKitRoomName || !canUseLiveKit()) return null;
+    try {
+      return require('../components/LiveKitCallView').default || null;
+    } catch (error) {
+      console.warn('LiveKit unavailable:', error?.message || error);
+      return null;
+    }
+  }, [liveKitRoomName]);
 
   useEffect(() => {
     setLoadedOnce(false);
@@ -65,6 +83,55 @@ export default function VideoCallScreen({ route, navigation }) {
 
     return () => clearTimeout(timeoutId);
   }, [finalUrl, loadedOnce, webviewKey]);
+
+  const checkMediaPermissions = useCallback(async () => {
+    let granted = true;
+    try {
+      const microphone = await requestRecordingPermissionsAsync();
+      granted = Boolean(microphone?.granted);
+    } catch (_) {
+      granted = true;
+    }
+    if (granted && !isAudioCall) {
+      try {
+        const camera = await ImagePicker.requestCameraPermissionsAsync();
+        granted = Boolean(camera?.granted);
+      } catch (_) {
+        granted = true;
+      }
+    }
+    return granted;
+  }, [isAudioCall]);
+
+  useEffect(() => {
+    if (isSimulator || !finalUrl) return undefined;
+    let active = true;
+    setMediaPermission('pending');
+    checkMediaPermissions().then((granted) => {
+      if (active) setMediaPermission(granted ? 'granted' : 'denied');
+    });
+    return () => { active = false; };
+  }, [checkMediaPermissions, finalUrl, isSimulator]);
+
+  if (LiveKitCallView && !liveKitFailed) {
+    return (
+      <LiveKitCallView
+        meetingUrl={meetingUrl}
+        roomName={liveKitRoomName}
+        callType={callType}
+        roomLabel={roomLabel}
+        accentColor="#7C3AED"
+        onClose={() => navigation.goBack()}
+        onFallback={() => setLiveKitFailed(true)}
+      />
+    );
+  }
+
+  const retryPermissions = async () => {
+    setMediaPermission('pending');
+    const granted = await checkMediaPermissions();
+    setMediaPermission(granted ? 'granted' : 'denied');
+  };
 
   const retryInApp = () => {
     setShowStuckHelp(false);
@@ -169,6 +236,28 @@ export default function VideoCallScreen({ route, navigation }) {
             </TouchableOpacity>
           </View>
         </View>
+      ) : mediaPermission === 'pending' ? (
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" color="#8B2FC9" />
+          <Text style={styles.errorSub}>{isFrench ? 'Préparation de l’appel…' : 'Preparing the call…'}</Text>
+        </View>
+      ) : mediaPermission === 'denied' ? (
+        <View style={styles.centered}>
+          <View style={styles.errorCard}>
+            <Text style={styles.errorTitle}>{isFrench ? 'Micro et caméra requis' : 'Microphone and camera required'}</Text>
+            <Text selectable style={styles.errorSub}>
+              {isFrench
+                ? (isAudioCall ? 'Autorise le micro pour lancer l’appel audio.' : 'Autorise le micro et la caméra pour lancer l’appel vidéo.')
+                : (isAudioCall ? 'Allow the microphone to start the audio call.' : 'Allow the microphone and camera to start the video call.')}
+            </Text>
+            <TouchableOpacity style={styles.retryBtn} onPress={retryPermissions} activeOpacity={0.85}>
+              <Text style={styles.retryText}>{isFrench ? 'Réessayer' : 'Try again'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.stuckBtnGhost} onPress={() => Linking.openSettings?.()} activeOpacity={0.85}>
+              <Text style={styles.stuckBtnGhostText}>{isFrench ? 'Ouvrir les réglages' : 'Open settings'}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
       ) : loadError ? (
         <View style={styles.centered}>
           <View style={styles.errorCard}>
@@ -187,8 +276,10 @@ export default function VideoCallScreen({ route, navigation }) {
           javaScriptEnabled
           domStorageEnabled
           injectedJavaScript={TEXT_SELECTION_SCRIPT}
+          userAgent={Platform.OS === 'ios' ? IOS_SAFARI_USER_AGENT : undefined}
           allowsInlineMediaPlayback
-          mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
+          allowsPictureInPictureMediaPlayback
+          mediaCapturePermissionGrantType="grant"
           mediaPlaybackRequiresUserAction={false}
           allowsBackForwardNavigationGestures
           setSupportMultipleWindows={false}

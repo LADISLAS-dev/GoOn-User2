@@ -1,4 +1,4 @@
-import { Bell, BellOff, ChevronLeft, Heart, Home, MapPin, Menu, MessageCircle, MoreHorizontal, Send, Sparkles, X } from 'lucide-react-native';
+import { Bell, BellOff, CalendarDays, ChevronLeft, ChevronRight, Heart, Home, MapPin, Menu, MessageCircle, MoreHorizontal, Send, Sparkles, X } from 'lucide-react-native';
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   View,
@@ -25,7 +25,7 @@ import * as Location from "expo-location";
 import * as Device from "expo-device";
 import { Share } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import api, { getCompanyById, getCompanyFollowStatus, setCompanyNotificationPreference, recordCompanyVisit, followCompany, unfollowCompany, getPublicRestaurantMenu, getPublicAppointmentPaymentOptions, getMyDishLikes, toggleDishLike, askPublicCompanyAssistant, updateMyProfile } from "../services/api";
+import api, { getCompanyById, getCompanyFollowStatus, setCompanyNotificationPreference, recordCompanyVisit, followCompany, unfollowCompany, getPublicRestaurantMenu, getPublicAppointmentPaymentOptions, getMyDishLikes, toggleDishLike, askPublicCompanyAssistant, askPublicBookingAssistant, updateMyProfile } from "../services/api";
 import { useUser } from "../context/UserContext";
 import AuthPromptModal from "../components/AuthPromptModal";
 import { useLanguage } from "../context/LanguageContext";
@@ -424,8 +424,14 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const [customerAssistantInput, setCustomerAssistantInput] = useState('');
   const [customerAssistantLoading, setCustomerAssistantLoading] = useState(false);
   const [customerAssistantError, setCustomerAssistantError] = useState('');
-  const [customerAssistantVisible, setCustomerAssistantVisible] = useState(false);
   const customerAssistantScrollRef = useRef(null);
+  const [bookingAssistantMessages, setBookingAssistantMessages] = useState([]);
+  const [bookingAssistantInput, setBookingAssistantInput] = useState('');
+  const [bookingAssistantLoading, setBookingAssistantLoading] = useState(false);
+  const [bookingAssistantError, setBookingAssistantError] = useState('');
+  const bookingAssistantScrollRef = useRef(null);
+  const [assistantVisible, setAssistantVisible] = useState(false);
+  const [assistantMode, setAssistantMode] = useState('info');
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -486,6 +492,49 @@ export default function CompanyDetailScreen({ route, navigation }) {
       Boolean(company?.profileValidatedAt)
     )
   );
+  const bookingAssistantCopy = activeLanguage === 'fr'
+    ? {
+        fab: 'IA réservation',
+        openAssistant: 'Demander à l’assistant IA',
+        title: 'Assistant réservation',
+        subtitle: 'Créneaux réels et infos services',
+        close: 'Fermer',
+        closeAssistant: 'Fermer l’assistant réservation',
+        open: 'Ouvrir l’assistant réservation',
+        placeholder: 'Ex. un créneau vendredi ?',
+        questionLabel: 'Question à l’assistant réservation',
+        send: 'Envoyer la question',
+        thinking: 'Recherche des créneaux…',
+        emptyTitle: 'Trouvez le bon créneau',
+        emptyHint: 'Posez votre question : l’assistant répond avec les services et les vrais créneaux libres de cette entreprise. La réservation se confirme toujours dans l’app.',
+        quickQuestions: ['Quels services proposez-vous ?', 'Quels créneaux sont libres ?', 'Combien coûte une prestation ?'],
+        slotsTitle: 'Créneaux suggérés',
+        slotCta: 'Réserver ce créneau',
+        unavailable: 'Les réservations ne sont pas disponibles pour cette entreprise.',
+        tooMany: 'Trop de questions. Réessayez dans une minute.',
+        error: 'L’assistant réservation est indisponible pour le moment.',
+      }
+    : {
+        fab: 'Booking AI',
+        openAssistant: 'Ask the AI assistant',
+        title: 'Booking assistant',
+        subtitle: 'Real slots and service details',
+        close: 'Close',
+        closeAssistant: 'Close booking assistant',
+        open: 'Open booking assistant',
+        placeholder: 'E.g. a slot on Friday?',
+        questionLabel: 'Question for booking assistant',
+        send: 'Send question',
+        thinking: 'Looking up slots…',
+        emptyTitle: 'Find the right slot',
+        emptyHint: 'Ask a question: the assistant answers with this business services and real open slots. Booking is always confirmed in the app.',
+        quickQuestions: ['What services do you offer?', 'Which slots are available?', 'How much does a service cost?'],
+        slotsTitle: 'Suggested slots',
+        slotCta: 'Book this slot',
+        unavailable: 'Booking is not available for this business.',
+        tooMany: 'Too many questions. Try again in a minute.',
+        error: 'The booking assistant is unavailable right now.',
+      };
   const businessTypeLabel = businessTypes.find((category) => category.id === primaryCategoryId)?.label || '';
   const isVehicleRentalBusiness = isVehicleRentalCompany(company, services, businessTypeLabel);
   const isHealthBusiness = normalizeCompanyCategories(company).includes('4');
@@ -503,6 +552,23 @@ export default function CompanyDetailScreen({ route, navigation }) {
     company?.designPresetId,
     company?.businessExperience?.layoutId,
   );
+  const assistantCopy = activeLanguage === 'fr'
+    ? {
+        title: 'Assistant GoOn',
+        infoSubtitle: isProductCatalogBusiness ? 'Produits, commandes et informations' : 'Services, menu et informations',
+        tabInfo: 'Infos & services',
+        tabBooking: 'Réservation',
+        fabLabel: 'Ouvrir l’assistant GoOn',
+        slotsCta: 'Voir les créneaux disponibles',
+      }
+    : {
+        title: 'GoOn Assistant',
+        infoSubtitle: isProductCatalogBusiness ? 'Products, orders and information' : 'Services, menu and information',
+        tabInfo: 'Info & services',
+        tabBooking: 'Booking',
+        fabLabel: 'Open GoOn assistant',
+        slotsCta: 'See available slots',
+      };
 
   const serviceCategoryVisual = getCompanyCategoryVisual(
     isTechnologyBusiness ? '1' : isBeautyBusiness ? '3' : isHealthBusiness ? '4' : isProductCatalogBusiness ? productCatalogCategoryId : isServiceRequestBusiness ? serviceRequestCategoryId : primaryCategoryId,
@@ -518,6 +584,7 @@ export default function CompanyDetailScreen({ route, navigation }) {
   const canBookAppointments = Array.isArray(company?.enabledModules)
     ? company.enabledModules.some((module) => module.key === 'appointments' && module.enabled !== false)
     : !isProductCatalogBusiness;
+  const bookingAssistantAvailable = canBookAppointments && isCompanyPubliclyVisible(company);
   const supportedPublicSections = new Set([
     ...(!isProductCatalogBusiness ? ['services'] : []),
     'gallery',
@@ -634,7 +701,124 @@ export default function CompanyDetailScreen({ route, navigation }) {
     setCustomerAssistantMessages([]);
     setCustomerAssistantInput('');
     setCustomerAssistantError('');
+    setBookingAssistantMessages([]);
+    setBookingAssistantInput('');
+    setBookingAssistantError('');
+    setAssistantVisible(false);
+    setAssistantMode('info');
   }, [companyId]);
+
+  const formatBookingSlotLabel = (slot) => {
+    const date = new Date(slot?.start || '');
+    if (Number.isNaN(date.getTime())) return '';
+    const locale = activeLanguage === 'fr' ? 'fr-FR' : 'en-US';
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(date);
+    } catch (_) {
+      return date.toLocaleString();
+    }
+  };
+
+  const openBookingWithSlot = (slot) => {
+    if (isGuest) {
+      setAssistantVisible(false);
+      setShowAuthPrompt(true);
+      return;
+    }
+    setAssistantVisible(false);
+    navigation.navigate('CreateAppointment', {
+      companyId,
+      companyName: company?.name,
+      appointmentLocation: company?.location || company?.address || company?.city || '',
+      ...(slot?.date ? { appointmentDate: slot.date } : {}),
+      ...(slot?.start ? { appointmentStartAt: slot.start, suggestedSlot: slot.start } : {}),
+    });
+  };
+
+  const openAssistant = (mode = 'info') => {
+    setAssistantMode(mode === 'booking' && bookingAssistantAvailable ? 'booking' : 'info');
+    setAssistantVisible(true);
+  };
+
+  const renderAssistantModeTabs = () => {
+    if (!bookingAssistantAvailable) return null;
+    const tabs = [
+      { key: 'booking', label: assistantCopy.tabBooking, Icon: CalendarDays },
+      { key: 'info', label: assistantCopy.tabInfo, Icon: MessageCircle },
+    ];
+    return (
+      <View style={styles.assistantModeTabs}>
+        {tabs.map(({ key, label, Icon }) => {
+          const active = assistantMode === key;
+          return (
+            <TouchableOpacity
+              key={key}
+              style={[
+                styles.assistantModeTab,
+                { borderColor: active ? categoryVisual.accent : themeColors.border, backgroundColor: active ? categoryVisual.accent : 'transparent' },
+              ]}
+              onPress={() => setAssistantMode(key)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={label}
+            >
+              <Icon size={13} color={active ? '#FFFFFF' : themeColors.muted} />
+              <Text style={[styles.assistantModeTabText, { color: active ? '#FFFFFF' : themeColors.text }]}>{label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    );
+  };
+
+  const sendBookingAssistantMessage = async (presetQuestion) => {
+    const question = String(presetQuestion ?? bookingAssistantInput).trim();
+    if (!companyId || !question || bookingAssistantLoading) return;
+    const previousStored = bookingAssistantMessages.slice(-8);
+    const requestMessages = [
+      ...previousStored.map(({ role, content }) => ({ role, content })),
+      { role: 'user', content: question },
+    ];
+    setBookingAssistantMessages([...previousStored, { role: 'user', content: question }]);
+    setBookingAssistantInput('');
+    setBookingAssistantError('');
+    setBookingAssistantLoading(true);
+    try {
+      const result = await askPublicBookingAssistant({
+        companyId,
+        messages: requestMessages,
+        language: activeLanguage,
+      });
+      setBookingAssistantMessages([
+        ...previousStored,
+        { role: 'user', content: question },
+        {
+          role: 'assistant',
+          content: result.answer || bookingAssistantCopy.error,
+          slots: Array.isArray(result.suggestedSlots) ? result.suggestedSlots : [],
+        },
+      ].slice(-8));
+    } catch (error) {
+      const status = error?.response?.status;
+      setBookingAssistantMessages(previousStored);
+      setBookingAssistantInput(question);
+      setBookingAssistantError(
+        status === 429
+          ? bookingAssistantCopy.tooMany
+          : status === 404
+            ? bookingAssistantCopy.unavailable
+            : error?.response?.data?.error || bookingAssistantCopy.error
+      );
+    } finally {
+      setBookingAssistantLoading(false);
+    }
+  };
 
   const sendCustomerAssistantMessage = async () => {
     const question = customerAssistantInput.trim();
@@ -1814,6 +1998,20 @@ export default function CompanyDetailScreen({ route, navigation }) {
                 {activeLanguage === 'fr' ? 'Prendre rendez-vous' : 'Request an appointment'}
               </Text>
             </TouchableOpacity>
+            {isCompanyPubliclyVisible(company) ? (
+              <TouchableOpacity
+                style={[styles.bookingAssistantPanelButton, { borderColor: categoryVisual.accent }]}
+                onPress={() => openAssistant('booking')}
+                accessibilityRole="button"
+                accessibilityLabel={bookingAssistantCopy.open}
+              >
+                <CalendarDays size={16} color={categoryVisual.accent} />
+                <Text style={[styles.bookingAssistantPanelButtonText, { color: categoryVisual.accent }]}>
+                  {bookingAssistantCopy.openAssistant}
+                </Text>
+                <ChevronRight size={15} color={categoryVisual.accent} />
+              </TouchableOpacity>
+            ) : null}
           </View>
         )}
 
@@ -2105,9 +2303,9 @@ export default function CompanyDetailScreen({ route, navigation }) {
         <View style={[styles.customerAssistantDock, { bottom: 84 + insets.bottom }]}>
           <TouchableOpacity
             style={[styles.customerAssistantFab, { backgroundColor: categoryVisual.accent }]}
-            onPress={() => setCustomerAssistantVisible(true)}
+            onPress={() => openAssistant(bookingAssistantAvailable ? 'booking' : 'info')}
             accessibilityRole="button"
-            accessibilityLabel={activeLanguage === 'fr' ? 'Ouvrir l’assistant client' : 'Open customer assistant'}
+            accessibilityLabel={assistantCopy.fabLabel}
           >
             <MessageCircle size={23} color="#FFFFFF" />
             <View style={styles.customerAssistantFabSparkle}><Sparkles size={11} color={categoryVisual.accent} /></View>
@@ -2116,15 +2314,15 @@ export default function CompanyDetailScreen({ route, navigation }) {
       ) : null}
 
       <Modal
-        visible={customerAssistantVisible && Boolean(company)}
+        visible={assistantVisible && assistantMode === 'info' && Boolean(company)}
         transparent
         animationType="slide"
-        onRequestClose={() => setCustomerAssistantVisible(false)}
+        onRequestClose={() => setAssistantVisible(false)}
       >
         <View style={styles.customerAssistantModalRoot}>
           <TouchableOpacity
             style={styles.customerAssistantScrim}
-            onPress={() => setCustomerAssistantVisible(false)}
+            onPress={() => setAssistantVisible(false)}
             activeOpacity={1}
             accessibilityRole="button"
             accessibilityLabel={activeLanguage === 'fr' ? 'Fermer l’assistant' : 'Close assistant'}
@@ -2140,18 +2338,17 @@ export default function CompanyDetailScreen({ route, navigation }) {
               </View>
               <View style={styles.customerAssistantHeaderCopy}>
                 <Text style={[styles.customerAssistantTitle, { color: themeColors.text }]}>
-                  {activeLanguage === 'fr' ? 'Assistant client' : 'Customer assistant'}
+                  {assistantCopy.title}
                 </Text>
                 <Text style={[styles.customerAssistantSubtitle, { color: themeColors.muted }]}>
-                  {isProductCatalogBusiness
-                    ? activeLanguage === 'fr' ? 'Questions sur les produits et commandes' : 'Questions about products and orders'
-                    : activeLanguage === 'fr' ? 'Questions sur les services et le menu' : 'Questions about services and menu'}
+                  {assistantCopy.infoSubtitle}
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => setCustomerAssistantVisible(false)} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Fermer' : 'Close'}>
+              <TouchableOpacity onPress={() => setAssistantVisible(false)} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Fermer' : 'Close'}>
                 <X size={20} color={themeColors.muted} />
               </TouchableOpacity>
             </View>
+            {renderAssistantModeTabs()}
             <ScrollView
               ref={customerAssistantScrollRef}
               style={styles.customerAssistantMessagesArea}
@@ -2171,15 +2368,29 @@ export default function CompanyDetailScreen({ route, navigation }) {
                   }</Text>
                 </View>
               ) : customerAssistantMessages.length === 0 ? (
-                <Text style={[styles.customerAssistantHint, { color: themeColors.muted }]}>
-                  {activeLanguage === 'fr'
-                    ? isProductCatalogBusiness
-                      ? 'Pose une question sur les produits ou les commandes de cette boutique.'
-                      : 'Pose une question sur les services, les plats ou les informations affichées ici.'
-                    : isProductCatalogBusiness
-                      ? 'Ask about products or orders from this shop.'
-                      : 'Ask about the services, menu, or information shown on this page.'}
-                </Text>
+                <View>
+                  <Text style={[styles.customerAssistantHint, { color: themeColors.muted }]}>
+                    {activeLanguage === 'fr'
+                      ? isProductCatalogBusiness
+                        ? 'Pose une question sur les produits ou les commandes de cette boutique.'
+                        : 'Pose une question sur les services, les plats ou les informations affichées ici.'
+                      : isProductCatalogBusiness
+                        ? 'Ask about products or orders from this shop.'
+                        : 'Ask about the services, menu, or information shown on this page.'}
+                  </Text>
+                  {bookingAssistantAvailable ? (
+                    <TouchableOpacity
+                      style={[styles.assistantSwitchBooking, { borderColor: categoryVisual.accent }]}
+                      onPress={() => setAssistantMode('booking')}
+                      accessibilityRole="button"
+                      accessibilityLabel={assistantCopy.slotsCta}
+                    >
+                      <CalendarDays size={15} color={categoryVisual.accent} />
+                      <Text style={[styles.assistantSwitchBookingText, { color: categoryVisual.accent }]}>{assistantCopy.slotsCta}</Text>
+                      <ChevronRight size={15} color={categoryVisual.accent} />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
               ) : (
                 <View style={styles.customerAssistantTranscript}>
                   {customerAssistantMessages.map((message, index) => (
@@ -2223,6 +2434,146 @@ export default function CompanyDetailScreen({ route, navigation }) {
                 </TouchableOpacity>
               </View>
             </SafeAreaView> : null}
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={assistantVisible && assistantMode === 'booking' && Boolean(company)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setAssistantVisible(false)}
+      >
+        <View style={styles.customerAssistantModalRoot}>
+          <TouchableOpacity
+            style={styles.customerAssistantScrim}
+            onPress={() => setAssistantVisible(false)}
+            activeOpacity={1}
+            accessibilityRole="button"
+            accessibilityLabel={bookingAssistantCopy.closeAssistant}
+          />
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={[styles.customerAssistantSheet, { backgroundColor: themeColors.surface, borderColor: themeColors.border }]}
+          >
+            <View style={styles.customerAssistantHandle} />
+            <View style={[styles.customerAssistantModalHeader, { borderColor: themeColors.border }]}>
+              <View style={[styles.customerAssistantIcon, { backgroundColor: categoryVisual.background }]}>
+                <CalendarDays size={16} color={categoryVisual.accent} />
+              </View>
+              <View style={styles.customerAssistantHeaderCopy}>
+                <Text style={[styles.customerAssistantTitle, { color: themeColors.text }]}>
+                  {assistantCopy.title}
+                </Text>
+                <Text style={[styles.customerAssistantSubtitle, { color: themeColors.muted }]}>
+                  {bookingAssistantCopy.subtitle}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setAssistantVisible(false)} accessibilityRole="button" accessibilityLabel={bookingAssistantCopy.close}>
+                <X size={20} color={themeColors.muted} />
+              </TouchableOpacity>
+            </View>
+            {renderAssistantModeTabs()}
+            <ScrollView
+              ref={bookingAssistantScrollRef}
+              style={styles.customerAssistantMessagesArea}
+              contentContainerStyle={styles.customerAssistantMessagesContent}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={() => bookingAssistantScrollRef.current?.scrollToEnd({ animated: true })}
+            >
+              {bookingAssistantMessages.length === 0 ? (
+                <View style={[styles.bookingAssistantEmpty, { borderColor: themeColors.border, backgroundColor: themeColors.background }]}>
+                  <View style={[styles.bookingAssistantEmptyIcon, { backgroundColor: categoryVisual.background }]}>
+                    <Sparkles size={18} color={categoryVisual.accent} />
+                  </View>
+                  <Text style={[styles.bookingAssistantEmptyTitle, { color: themeColors.text }]}>{bookingAssistantCopy.emptyTitle}</Text>
+                  <Text style={[styles.customerAssistantHint, { color: themeColors.muted }]}>{bookingAssistantCopy.emptyHint}</Text>
+                  <View style={styles.bookingAssistantChips}>
+                    {bookingAssistantCopy.quickQuestions.map((question, index) => (
+                      <TouchableOpacity
+                        key={question}
+                        style={[styles.bookingAssistantChip, { borderColor: themeColors.border, backgroundColor: themeColors.surface }]}
+                        onPress={() => sendBookingAssistantMessage(question)}
+                        disabled={bookingAssistantLoading}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${bookingAssistantCopy.send} ${index + 1}`}
+                      >
+                        <Text style={[styles.bookingAssistantChipText, { color: themeColors.text }]}>{question}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.customerAssistantTranscript}>
+                  {bookingAssistantMessages.map((message, index) => (
+                    <View
+                      key={`${message.role}-${index}`}
+                      style={[
+                        styles.customerAssistantBubble,
+                        message.role === 'user'
+                          ? [styles.customerAssistantUserBubble, { backgroundColor: themeColors.tint }]
+                          : [styles.customerAssistantReplyBubble, { backgroundColor: themeColors.surfaceRaised, borderColor: themeColors.border, borderWidth: 1 }],
+                      ]}
+                    >
+                      <Text style={[styles.customerAssistantMessage, { color: message.role === 'user' ? themeColors.tintText : themeColors.text }]}>{message.content}</Text>
+                      {message.role === 'assistant' && Array.isArray(message.slots) && message.slots.length ? (
+                        <View style={styles.bookingAssistantSlots}>
+                          <Text style={[styles.bookingAssistantSlotsTitle, { color: themeColors.muted }]}>{bookingAssistantCopy.slotsTitle}</Text>
+                          {message.slots.map((slot) => {
+                            const label = formatBookingSlotLabel(slot);
+                            if (!label) return null;
+                            return (
+                              <TouchableOpacity
+                                key={String(slot.id || slot.start)}
+                                style={[styles.bookingAssistantSlot, { borderColor: categoryVisual.accent, backgroundColor: categoryVisual.background }]}
+                                onPress={() => openBookingWithSlot(slot)}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${bookingAssistantCopy.slotCta} ${label}`}
+                              >
+                                <CalendarDays size={13} color={categoryVisual.accent} />
+                                <Text style={[styles.bookingAssistantSlotText, { color: categoryVisual.accent }]}>{label}</Text>
+                                <ChevronRight size={13} color={categoryVisual.accent} />
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                    </View>
+                  ))}
+                  {bookingAssistantLoading ? (
+                    <View style={[styles.bookingAssistantThinking, { backgroundColor: themeColors.surfaceRaised }]}>
+                      <ActivityIndicator size="small" color={categoryVisual.accent} />
+                      <Text style={[styles.bookingAssistantThinkingText, { color: themeColors.muted }]}>{bookingAssistantCopy.thinking}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              )}
+            </ScrollView>
+            {bookingAssistantError ? <Text style={styles.customerAssistantError}>{bookingAssistantError}</Text> : null}
+            <SafeAreaView edges={['bottom']} style={[styles.customerAssistantSafeArea, { backgroundColor: themeColors.surface }]}>
+              <View style={styles.customerAssistantComposer}>
+                <TextInput
+                  value={bookingAssistantInput}
+                  onChangeText={setBookingAssistantInput}
+                  onSubmitEditing={() => sendBookingAssistantMessage()}
+                  placeholder={bookingAssistantCopy.placeholder}
+                  placeholderTextColor={themeColors.muted}
+                  style={[styles.customerAssistantInput, { color: themeColors.text, borderColor: themeColors.border, backgroundColor: themeColors.background }]}
+                  accessibilityLabel={bookingAssistantCopy.questionLabel}
+                  returnKeyType="send"
+                  maxLength={1000}
+                />
+                <TouchableOpacity
+                  style={[styles.customerAssistantSend, { backgroundColor: categoryVisual.accent }, bookingAssistantLoading && styles.customerAssistantSendDisabled]}
+                  onPress={() => sendBookingAssistantMessage()}
+                  disabled={bookingAssistantLoading || !bookingAssistantInput.trim()}
+                  accessibilityRole="button"
+                  accessibilityLabel={bookingAssistantCopy.send}
+                >
+                  {bookingAssistantLoading ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Send size={15} color="#FFFFFF" />}
+                </TouchableOpacity>
+              </View>
+            </SafeAreaView>
           </KeyboardAvoidingView>
         </View>
       </Modal>
@@ -2993,6 +3344,25 @@ const styles = StyleSheet.create({
   customerAssistantInput: { flex: 1, minHeight: 42, borderRadius: 9, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 8, fontSize: 12 },
   customerAssistantSend: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 9 },
   customerAssistantSendDisabled: { opacity: 0.55 },
+  assistantModeTabs: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  assistantModeTab: { flex: 1, minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 18, borderWidth: 1 },
+  assistantModeTabText: { fontSize: 12, fontWeight: '800' },
+  assistantSwitchBooking: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, alignSelf: 'flex-start', marginTop: 12, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1.5 },
+  assistantSwitchBookingText: { fontSize: 12, fontWeight: '800' },
+  bookingAssistantPanelButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 8, paddingHorizontal: 14, borderRadius: 9, borderWidth: 1.5, backgroundColor: 'transparent' },
+  bookingAssistantPanelButtonText: { fontSize: 13, fontWeight: '800' },
+  bookingAssistantEmpty: { marginTop: 8, padding: 14, borderRadius: 14, borderWidth: 1 },
+  bookingAssistantEmptyIcon: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, marginBottom: 8 },
+  bookingAssistantEmptyTitle: { fontSize: 14, fontWeight: '800' },
+  bookingAssistantChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  bookingAssistantChip: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 17, borderWidth: 1 },
+  bookingAssistantChipText: { fontSize: 11, lineHeight: 15, fontWeight: '700' },
+  bookingAssistantSlots: { marginTop: 9, gap: 6 },
+  bookingAssistantSlotsTitle: { fontSize: 10, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.4 },
+  bookingAssistantSlot: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },
+  bookingAssistantSlotText: { flex: 1, fontSize: 11, fontWeight: '800' },
+  bookingAssistantThinking: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10 },
+  bookingAssistantThinkingText: { fontSize: 11 },
 
   sectionHeader: {
     flexDirection: "row",

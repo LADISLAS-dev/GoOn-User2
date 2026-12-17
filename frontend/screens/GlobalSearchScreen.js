@@ -10,13 +10,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ArrowLeft, ArrowRight, Building2, Package, Search, Tag, Users, X } from 'lucide-react-native';
+import { ArrowLeft, ArrowRight, Building2, Package, Search, Sparkles, Tag, Users, X } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { useUser } from '../context/UserContext';
 import { GOON_DESIGN_TOKENS } from '../constants/designTokens';
 import { APP_SEARCH_GROUP_LABELS, matchAppSearchEntries } from '../constants/appSearchCatalog';
-import { discoverCompanies, getCustomers, getProducts, getPublicMarketplaceListings } from '../services/api';
+import { discoverCompanies, getCustomers, getProducts, getPublicMarketplaceListings, semanticSearchBusinesses } from '../services/api';
 
 const EMPTY_RESULTS = { businesses: [], listings: [], customers: [], products: [] };
 const MIN_QUERY_LENGTH = 2;
@@ -55,6 +55,13 @@ export default function GlobalSearchScreen({ navigation, route }) {
   const [hasSearched, setHasSearched] = useState(false);
   const [error, setError] = useState('');
   const requestIdRef = useRef(0);
+  const [searchMode, setSearchMode] = useState('standard');
+  const [aiResults, setAiResults] = useState([]);
+  const [aiMode, setAiMode] = useState('semantic');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiSearched, setAiSearched] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const aiRequestIdRef = useRef(0);
 
   const copy = isFrench
     ? {
@@ -77,6 +84,19 @@ export default function GlobalSearchScreen({ navigation, route }) {
         empty: 'Aucun résultat pour cette recherche.',
         error: 'La recherche a échoué. Réessayez.',
         resultLabel: 'Ouvrir le résultat',
+        modeLabel: 'Mode de recherche',
+        modeStandard: 'Standard',
+        modeAi: 'Recherche IA',
+        aiHint: 'Décrivez ce que vous cherchez : l’IA comprend le sens de votre demande.',
+        aiSectionTitle: 'Résultats IA',
+        aiSectionKeyword: 'IA · Mots-clés',
+        aiLoading: 'Recherche intelligente…',
+        aiEmpty: 'Aucune entreprise trouvée par l’IA.',
+        aiError: 'La recherche IA a échoué. Réessayez.',
+        aiLimitError: 'Trop de recherches IA. Patientez une minute.',
+        aiRetry: 'Réessayer',
+        aiResultLabel: 'Résultat IA',
+        aiKeywordBadge: 'Mots-clés',
       }
     : {
         title: 'Search',
@@ -98,6 +118,19 @@ export default function GlobalSearchScreen({ navigation, route }) {
         empty: 'No result for this search.',
         error: 'The search failed. Try again.',
         resultLabel: 'Open result',
+        modeLabel: 'Search mode',
+        modeStandard: 'Standard',
+        modeAi: 'AI search',
+        aiHint: 'Describe what you are looking for: AI understands the meaning of your request.',
+        aiSectionTitle: 'AI results',
+        aiSectionKeyword: 'AI · Keywords',
+        aiLoading: 'Smart search…',
+        aiEmpty: 'No business found by AI.',
+        aiError: 'AI search failed. Try again.',
+        aiLimitError: 'Too many AI searches. Wait one minute.',
+        aiRetry: 'Retry',
+        aiResultLabel: 'AI result',
+        aiKeywordBadge: 'Keywords',
       };
 
   const runSearch = useCallback(async (text) => {
@@ -147,6 +180,53 @@ export default function GlobalSearchScreen({ navigation, route }) {
     const timer = setTimeout(() => { runSearch(term); }, 320);
     return () => clearTimeout(timer);
   }, [query, runSearch]);
+
+  const runAiSearch = useCallback(async (text) => {
+    const term = String(text || '').trim();
+    const requestId = ++aiRequestIdRef.current;
+    if (term.length < MIN_QUERY_LENGTH) {
+      setAiResults([]);
+      setAiLoading(false);
+      setAiSearched(false);
+      setAiError('');
+      return;
+    }
+    setAiLoading(true);
+    setAiError('');
+    try {
+      const response = await semanticSearchBusinesses({ query: term, limit: 8, language: activeLanguage });
+      if (requestId !== aiRequestIdRef.current) return;
+      setAiMode(response?.mode === 'keyword' ? 'keyword' : 'semantic');
+      setAiResults(Array.isArray(response?.data) ? response.data : []);
+    } catch (searchError) {
+      if (requestId !== aiRequestIdRef.current) return;
+      setAiResults([]);
+      setAiError(
+        searchError?.response?.status === 429
+          ? copy.aiLimitError
+          : searchError?.response?.data?.error || copy.aiError
+      );
+    } finally {
+      if (requestId === aiRequestIdRef.current) {
+        setAiLoading(false);
+        setAiSearched(true);
+      }
+    }
+  }, [activeLanguage, copy.aiError, copy.aiLimitError]);
+
+  useEffect(() => {
+    const term = query.trim();
+    if (searchMode !== 'ai' || term.length < MIN_QUERY_LENGTH) {
+      aiRequestIdRef.current += 1;
+      setAiResults([]);
+      setAiLoading(false);
+      setAiSearched(false);
+      setAiError('');
+      return undefined;
+    }
+    const timer = setTimeout(() => { runAiSearch(term); }, 320);
+    return () => clearTimeout(timer);
+  }, [query, runAiSearch, searchMode]);
 
   const goBack = () => {
     if (navigation?.canGoBack?.()) {
@@ -263,6 +343,29 @@ export default function GlobalSearchScreen({ navigation, route }) {
         ) : null}
       </View>
 
+      <View style={styles.modeRow} accessibilityRole="tablist" accessibilityLabel={copy.modeLabel}>
+        <TouchableOpacity
+          style={[styles.modePill, searchMode === 'standard' && styles.modePillActive]}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: searchMode === 'standard' }}
+          onPress={() => setSearchMode('standard')}
+          activeOpacity={0.85}
+        >
+          <Search size={14} color={searchMode === 'standard' ? '#FFFFFF' : palette.textMuted} />
+          <Text style={[styles.modePillText, searchMode === 'standard' && styles.modePillTextActive]}>{copy.modeStandard}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.modePill, searchMode === 'ai' && styles.modePillActive]}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: searchMode === 'ai' }}
+          onPress={() => setSearchMode('ai')}
+          activeOpacity={0.85}
+        >
+          <Sparkles size={14} color={searchMode === 'ai' ? '#FFFFFF' : palette.textMuted} />
+          <Text style={[styles.modePillText, searchMode === 'ai' && styles.modePillTextActive]}>{copy.modeAi}</Text>
+        </TouchableOpacity>
+      </View>
+
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -272,6 +375,12 @@ export default function GlobalSearchScreen({ navigation, route }) {
         {trimmedQuery.length < MIN_QUERY_LENGTH ? (
           <View style={styles.introBlock}>
             <Text style={styles.hint}>{copy.hint}</Text>
+            {searchMode === 'ai' ? (
+              <View style={styles.aiHintCard}>
+                <Sparkles size={16} color={palette.accent} />
+                <Text style={styles.aiHintText}>{copy.aiHint}</Text>
+              </View>
+            ) : null}
             <Text style={styles.quickTitle}>{copy.quickTitle}</Text>
             <TouchableOpacity style={styles.quickRow} accessibilityRole="button" onPress={() => navigation.navigate('BusinessDiscovery')}>
               <View style={styles.quickIcon}><Building2 size={18} color={palette.accent} /></View>
@@ -291,6 +400,82 @@ export default function GlobalSearchScreen({ navigation, route }) {
           </View>
         ) : (
           <>
+            {searchMode === 'ai' ? (
+              <View style={styles.section}>
+                <View style={styles.sectionHead}>
+                  <View style={styles.aiTitleRow}>
+                    <Sparkles size={16} color={palette.accent} />
+                    <Text style={styles.sectionTitle}>
+                      {aiMode === 'keyword' && aiSearched && !aiLoading ? copy.aiSectionKeyword : copy.aiSectionTitle}
+                    </Text>
+                  </View>
+                  {aiLoading ? <ActivityIndicator size="small" color={palette.accent} /> : null}
+                  {!aiLoading && aiResults.length > 0 ? (
+                    <View style={styles.sectionCount}><Text style={styles.sectionCountText}>{aiResults.length}</Text></View>
+                  ) : null}
+                  {!aiLoading && aiSearched && aiMode === 'keyword' ? (
+                    <View style={styles.aiModeBadge}><Text style={styles.aiModeBadgeText}>{copy.aiKeywordBadge}</Text></View>
+                  ) : null}
+                </View>
+                {aiLoading ? (
+                  <View style={styles.stateBlock}>
+                    <ActivityIndicator color={palette.accent} />
+                    <Text style={styles.stateText}>{copy.aiLoading}</Text>
+                  </View>
+                ) : aiError ? (
+                  <View style={styles.aiErrorCard}>
+                    <Text style={styles.aiErrorText}>{aiError}</Text>
+                    <TouchableOpacity
+                      style={styles.aiRetryButton}
+                      accessibilityRole="button"
+                      accessibilityLabel={copy.aiRetry}
+                      onPress={() => runAiSearch(trimmedQuery)}
+                    >
+                      <Text style={styles.aiRetryText}>{copy.aiRetry}</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : aiResults.length > 0 ? (
+                  aiResults.map((item, index) => {
+                    const score = Number(item?.score);
+                    const relevance = aiMode === 'semantic' && Number.isFinite(score) && score > 0
+                      ? `${Math.min(99, Math.max(1, Math.round(score * 100)))}%`
+                      : '';
+                    const meta = metaLine([item?.city, item?.location]);
+                    return (
+                      <TouchableOpacity
+                        key={`ai-${item?._id || index}`}
+                        style={styles.aiCard}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${copy.aiResultLabel}: ${item?.name || copy.businesses}`}
+                        onPress={() => openBusiness(item)}
+                      >
+                        <View style={styles.aiCardIcon}><Sparkles size={18} color={palette.accent} /></View>
+                        <View style={styles.aiCardBody}>
+                          <View style={styles.aiCardTop}>
+                            <Text style={styles.rowTitle} numberOfLines={1}>{item?.name || copy.businesses}</Text>
+                            {relevance ? (
+                              <View style={styles.aiScoreBadge}><Text style={styles.aiScoreText}>{relevance}</Text></View>
+                            ) : null}
+                          </View>
+                          {item?.description ? (
+                            <Text style={styles.aiDescription} numberOfLines={2}>{item.description}</Text>
+                          ) : null}
+                          {meta ? <Text style={styles.rowMeta} numberOfLines={1}>{meta}</Text> : null}
+                        </View>
+                        <ArrowRight size={16} color={palette.textMuted} />
+                      </TouchableOpacity>
+                    );
+                  })
+                ) : aiSearched ? (
+                  <View style={styles.stateBlock}>
+                    <Sparkles size={22} color={palette.textMuted} />
+                    <Text style={styles.stateText}>{copy.aiEmpty}</Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
             {appMatches.length > 0 ? (
               <View style={styles.section}>
                 <View style={styles.sectionHead}>
@@ -324,7 +509,7 @@ export default function GlobalSearchScreen({ navigation, route }) {
                 <ActivityIndicator color={palette.accent} />
                 <Text style={styles.stateText}>{copy.loading}</Text>
               </View>
-            ) : hasSearched && totalResults === 0 ? (
+            ) : hasSearched && totalResults === 0 && (searchMode !== 'ai' || (aiSearched && !aiLoading && aiResults.length === 0)) ? (
               <View style={styles.stateBlock}>
                 <Search size={24} color={palette.textMuted} />
                 <Text style={styles.stateText}>{error || copy.empty}</Text>
@@ -379,6 +564,27 @@ const createStyles = (palette) => StyleSheet.create({
   backButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border },
   title: { color: palette.text, fontSize: 21, fontWeight: '800' },
   searchBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, paddingHorizontal: 14, minHeight: 48, borderRadius: 14, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border },
+  modeRow: { flexDirection: 'row', gap: 8, marginHorizontal: 16, marginTop: 12 },
+  modePill: { flex: 1, minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 12, borderRadius: 12, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border },
+  modePillActive: { backgroundColor: palette.accent, borderColor: palette.accent },
+  modePillText: { color: palette.textMuted, fontSize: 13, fontWeight: '700' },
+  modePillTextActive: { color: '#FFFFFF', fontWeight: '800' },
+  aiHintCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13, borderRadius: 14, backgroundColor: palette.accentSoft, borderWidth: 1, borderColor: palette.border },
+  aiHintText: { flex: 1, color: palette.text, fontSize: 12, lineHeight: 18, fontWeight: '600' },
+  aiTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  aiModeBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: palette.accentSoft },
+  aiModeBadgeText: { color: palette.accentText, fontSize: 10, fontWeight: '800' },
+  aiCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14, marginBottom: 10, borderRadius: 16, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border },
+  aiCardIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: palette.accentSoft },
+  aiCardBody: { flex: 1, minWidth: 0 },
+  aiCardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  aiDescription: { color: palette.textMuted, fontSize: 12, lineHeight: 17, marginTop: 4 },
+  aiScoreBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: palette.accentSoft },
+  aiScoreText: { color: palette.accentText, fontSize: 10, fontWeight: '800' },
+  aiErrorCard: { alignItems: 'center', gap: 10, padding: 16, borderRadius: 14, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border },
+  aiErrorText: { color: '#B42318', fontSize: 13, textAlign: 'center' },
+  aiRetryButton: { minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 10, backgroundColor: palette.accent },
+  aiRetryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   searchInput: { flex: 1, color: palette.text, fontSize: 15, paddingVertical: 10 },
   clearButton: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: palette.surfaceRaised },
   scroll: { flex: 1 },

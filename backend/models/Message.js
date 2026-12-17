@@ -1,5 +1,18 @@
 const mongoose = require('mongoose');
 
+const messageReplySchema = new mongoose.Schema(
+  {
+    messageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Message', default: null },
+    senderName: { type: String, default: '' },
+    text: { type: String, default: '' },
+    callUrl: { type: String, default: null },
+    callType: { type: String, default: null },
+    attachmentName: { type: String, default: null },
+    attachmentMime: { type: String, default: null },
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     companyId: {
@@ -51,6 +64,10 @@ const messageSchema = new mongoose.Schema(
     },
     editedAt: {
       type: Date,
+      default: null,
+    },
+    replyTo: {
+      type: messageReplySchema,
       default: null,
     },
   },

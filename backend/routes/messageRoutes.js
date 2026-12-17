@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
@@ -283,6 +284,7 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
     const { companyId, receiverId, text } = req.body;
     const cleanedText = (text || '').trim();
     const hasAttachment = !!req.file;
+    const replyToId = String(req.body?.replyToId || '').trim();
     const callUrl = String(req.body?.callUrl || '').trim();
     const hasCall = !!callUrl;
     const requestedCallType = String(req.body?.callType || '').trim().toLowerCase();
@@ -290,6 +292,10 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
 
     if (!companyId || !receiverId) {
       return res.status(400).json({ error: 'companyId and receiverId are required' });
+    }
+
+    if (replyToId && !mongoose.isValidObjectId(replyToId)) {
+      return res.status(400).json({ error: 'Invalid reply target' });
     }
 
     if (callUrl && !CALL_URL_PATTERN.test(callUrl)) {
@@ -351,6 +357,24 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
       });
     }
 
+    let replyTo = null;
+    if (replyToId) {
+      const original = await Message.findById(replyToId);
+      if (!original || String(original.companyId) !== String(company._id)) {
+        return res.status(400).json({ error: 'Reply target message not found' });
+      }
+      const originalSender = await User.findById(original.senderId).select('name').lean();
+      replyTo = {
+        messageId: original._id,
+        senderName: String(originalSender?.name || '').slice(0, 80),
+        text: String(original.text || '').slice(0, 280),
+        callUrl: original.callUrl || null,
+        callType: original.callType || null,
+        attachmentName: original.attachmentName || null,
+        attachmentMime: original.attachmentMime || null,
+      };
+    }
+
     const message = await Message.create({
       companyId: String(company._id),
       senderId: String(currentUser._id),
@@ -358,6 +382,7 @@ router.post('/', authMiddleware, upload.single('attachment'), async (req, res) =
       text: cleanedText,
       callUrl: hasCall ? callUrl : null,
       ...(hasCall ? { callType } : {}),
+      ...(replyTo ? { replyTo } : {}),
       attachmentUrl: hasAttachment ? `/uploads/messages-media/${req.file.filename}` : null,
       attachmentName: hasAttachment ? req.file.originalname : null,
       attachmentMime: hasAttachment ? req.file.mimetype : null,

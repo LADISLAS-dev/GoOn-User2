@@ -21,6 +21,7 @@ import {
   Paperclip,
   Pencil,
   Phone,
+  Reply,
   Share2,
   Trash2,
   Video,
@@ -58,6 +59,7 @@ export default function MessageActionSheet({
   busy = false,
   accentColor = DEFAULT_ACCENT,
   onClose,
+  onReply,
   onEdit,
   onDelete,
   onOpenAttachment,
@@ -79,6 +81,7 @@ export default function MessageActionSheet({
   const isImage = String(message?.attachmentMime || '').startsWith('image/');
   const isAudioCall = message?.callType === 'audio';
   const canEdit = isOwn && !!text && !isTemp && typeof onEdit === 'function';
+  const canReply = !isTemp && typeof onReply === 'function' && !!(text || callUrl || attachmentUrl);
   const canDelete = isOwn && !isTemp && typeof onDelete === 'function';
   const hasPreview = !!(text || callUrl || attachmentUrl);
 
@@ -179,6 +182,18 @@ export default function MessageActionSheet({
   }
 
   const actionItems = [];
+  if (canReply) {
+    actionItems.push({
+      key: 'reply',
+      icon: Reply,
+      label: t('replyToMessage', 'Reply'),
+      description: t('replyToMessageHint', 'Quote this message in your reply'),
+      onPress: () => {
+        onClose?.();
+        onReply?.(message);
+      },
+    });
+  }
   if (text) {
     const copied = copiedAction === 'copy';
     actionItems.push({

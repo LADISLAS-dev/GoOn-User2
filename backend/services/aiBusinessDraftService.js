@@ -1,4 +1,5 @@
 const BusinessModule = require('../models/BusinessModule');
+const { resolveAiProviders, requestChatCompletion } = require('./aiProviderService');
 const {
   BUSINESS_TYPES,
   getActiveBusinessTypes,
@@ -229,13 +230,29 @@ function normalizeBusinessDraft(raw, businessTypes, businessModules, language = 
 }
 
 function parseModelJson(content) {
+  const text = String(content || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '');
   try {
-    return JSON.parse(content);
+    return JSON.parse(text);
   } catch {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(text.slice(start, end + 1));
+      } catch {}
+    }
     const error = new Error('La réponse de l’assistant est illisible. Réessayez.');
     error.status = 502;
     throw error;
   }
+}
+
+function providerFailureFromError(error) {
+  const failures = Array.isArray(error?.failures) ? error.failures : [];
+  return failures.length ? failures[failures.length - 1] : { status: 0, code: 'network' };
 }
 
 function classifyProviderFailure(status, code = '') {
@@ -260,9 +277,9 @@ async function generateBusinessDraft({ brief, language = 'fr' }) {
     throw error;
   }
 
-  const apiKey = process.env.AI_API_KEY || process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    const error = new Error('L’assistant IA n’est pas encore configuré. Ajoutez AI_API_KEY au backend.');
+  const providers = resolveAiProviders();
+  if (!providers.length) {
+    const error = new Error('L’assistant IA n’est pas encore configuré. Ajoutez NVAPI_KEY ou AI_API_KEY au backend.');
     error.status = 503;
     throw error;
   }
@@ -279,19 +296,14 @@ async function generateBusinessDraft({ brief, language = 'fr' }) {
   const requirements = extractBusinessDraftRequirements(normalizedBrief);
   const copyLanguage = detectBriefLanguage(normalizedBrief) || language;
 
-  let response;
+  let payload;
   try {
-    response = await fetch(process.env.AI_API_BASE_URL || 'https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: process.env.AI_MODEL || 'gpt-4o-mini',
-        temperature: 0.4,
-        response_format: { type: 'json_object' },
-        messages: [
+    payload = await requestChatCompletion({
+      temperature: 0.4,
+      responseFormat: 'json_object',
+      timeoutMs: 45000,
+      providers,
+      messages: [
           {
             role: 'system',
             content: [
@@ -324,35 +336,19 @@ async function generateBusinessDraft({ brief, language = 'fr' }) {
             }),
           },
         ],
-      }),
-      signal: AbortSignal.timeout(30000),
     });
-  } catch {
-    const error = new Error('Impossible de joindre le service IA. Réessayez dans quelques instants.');
-    error.status = 502;
-    throw error;
-  }
-
-  if (!response.ok) {
-    let providerError = {};
-    try {
-      providerError = await response.json();
-    } catch {}
-    const code = providerError?.error?.code || providerError?.error?.type || 'unknown';
-    console.warn(`[AI] Provider request failed: HTTP ${response.status}, code=${String(code).slice(0, 80)}`);
-    const failure = classifyProviderFailure(response.status, code);
-    const error = new Error(failure.message);
-    error.status = failure.status;
-    throw error;
-  }
-
-  let payload;
-  try {
-    payload = await response.json();
-  } catch {
-    const error = new Error('Le service IA a retourné une réponse invalide. Réessayez.');
-    error.status = 502;
-    throw error;
+  } catch (error) {
+    const failure = providerFailureFromError(error);
+    if (failure.status) {
+      console.warn(`[AI] Provider request failed: HTTP ${failure.status}, code=${String(failure.code || 'unknown').slice(0, 80)}`);
+      const classified = classifyProviderFailure(failure.status, failure.code);
+      const providerError = new Error(classified.message);
+      providerError.status = classified.status;
+      throw providerError;
+    }
+    const joinError = new Error('Impossible de joindre le service IA. Réessayez dans quelques instants.');
+    joinError.status = 502;
+    throw joinError;
   }
   const content = payload?.choices?.[0]?.message?.content;
   if (typeof content !== 'string' || !content.trim()) {

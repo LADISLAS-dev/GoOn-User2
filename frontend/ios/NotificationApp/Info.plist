@@ -42,6 +42,12 @@
           <string>goon</string>
         </array>
       </dict>
+      <dict>
+        <key>CFBundleURLSchemes</key>
+        <array>
+          <string>com.googleusercontent.apps.126331559523-rdpo49uh3o753b2nr8a3e9bek3tu2oti</string>
+        </array>
+      </dict>
     </array>
     <key>CFBundleVersion</key>
     <string>1</string>
@@ -60,6 +66,8 @@
     <string>Allow camera access to take photos.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Allow microphone access for audio and video calls.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Allow GoOn to reach your business call server on the local network.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Allow location access to show nearby businesses.</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

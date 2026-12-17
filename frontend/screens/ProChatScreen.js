@@ -33,6 +33,8 @@ import {
   unblockUserApi,
 } from "../services/api";
 import MessageActionSheet from "../components/MessageActionSheet";
+import SwipeToReply from "../components/SwipeToReply";
+import ReplyQuote from "../components/ReplyQuote";
 import TypingIndicator from "../components/TypingIndicator";
 import ScreenStatusBar from "../components/ScreenStatusBar";
 import { useNotifications } from "../context/NotificationContext";
@@ -41,6 +43,7 @@ import { Image } from "react-native";
 import { API_URL } from "../env";
 import { navigate as navigateRoot } from "../navigation/navigationRef";
 import { createCallRoomUrl } from "../utils/videoMeetingUrl";
+import { buildReplySnapshot, resolveReplyPreview } from "../utils/messageReply";
 
 const PURPLE = "#7C3AED";
 
@@ -172,13 +175,13 @@ export default function ChatScreen(props) {
   const [sending, setSending]   = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  const [startingCallType, setStartingCallType] = useState(null);
-  const startingCall = Boolean(startingCallType);
   const [activeMessageId, setActiveMessageId] = useState(null);
   const [editingMessageId, setEditingMessageId] = useState(null);
+  const [replyingTo, setReplyingTo] = useState(null);
 
   const flatListRef = useRef(null);
   const inputRef = useRef(null);
+  const callStartLockRef = useRef(false);
   const longPressedMessageRef = useRef(null);
   const activeMessage = useMemo(
     () => messages.find((m) => m._id === activeMessageId) || null,
@@ -494,12 +497,14 @@ export default function ChatScreen(props) {
       setAttachMenuOpen(false);
       setActiveMessageId(null);
       setEditingMessageId(null);
+      setReplyingTo(null);
     }
   }, [selectedUser?._id, stopTyping]);
 
   const startEditMessage = (message) => {
     if (!message?._id || !message?.text) return;
     setEditingMessageId(message._id);
+    setReplyingTo(null);
     setText(message.text);
     setActiveMessageId(null);
     setAttachMenuOpen(false);
@@ -509,6 +514,22 @@ export default function ChatScreen(props) {
   const cancelEditMessage = () => {
     setEditingMessageId(null);
     setText("");
+  };
+
+  const startReplyMessage = (message) => {
+    if (!message?._id) return;
+    setEditingMessageId(null);
+    setReplyingTo(message);
+    setActiveMessageId(null);
+    setAttachMenuOpen(false);
+    setTimeout(() => inputRef.current?.focus(), 120);
+  };
+
+  const cancelReply = () => setReplyingTo(null);
+  const replySenderNameFor = (message) => {
+    if (!message) return "";
+    const ownMessage = entityId(message.senderId) === entityId(user?._id);
+    return ownMessage ? (user?.name || t('replyingToYou')) : (selectedUser?.name || message.senderName || "");
   };
 
   const deleteMessage = async (message) => {
@@ -573,6 +594,7 @@ export default function ChatScreen(props) {
 
     setSending(true);
     setText("");
+    const replyTarget = replyingTo;
 
     // optimistic UI
     const tempMsg = {
@@ -581,6 +603,7 @@ export default function ChatScreen(props) {
       senderId: user._id,
       receiverId: selectedUser._id,
       createdAt: new Date().toISOString(),
+      ...(replyTarget ? { replyTo: buildReplySnapshot(replyTarget, replySenderNameFor(replyTarget)) } : {}),
     };
     setMessages((prev) => [...prev, tempMsg]);
 
@@ -589,11 +612,13 @@ export default function ChatScreen(props) {
         companyId,
         receiverId: selectedUser._id,
         text: content,
+        ...(replyTarget?._id ? { replyToId: replyTarget._id } : {}),
       });
 
       setMessages((prev) =>
         prev.map((m) => (m._id === tempMsg._id ? created : m))
       );
+      setReplyingTo(null);
       stopTyping();
     } catch (err) {
       console.warn("Send failed:", err);
@@ -616,9 +641,9 @@ export default function ChatScreen(props) {
 
   const startCall = async (callType = 'video') => {
     const isAudioCall = callType === 'audio';
-    if (!companyId || !selectedUser?._id || startingCall || sending || !user?._id) return;
-    setStartingCallType(callType);
+    if (!companyId || !selectedUser?._id || callStartLockRef.current || sending || !user?._id) return;
     setAttachMenuOpen(false);
+    setReplyingTo(null);
     setActiveOwnMessageId(null);
     const callUrl = createCallRoomUrl(companyId);
     const tempMsg = {
@@ -630,26 +655,28 @@ export default function ChatScreen(props) {
       receiverId: selectedUser._id,
       createdAt: new Date().toISOString(),
     };
-    setMessages((prev) => [...prev, tempMsg]);
+    callStartLockRef.current = true;
     try {
-      const created = await sendMessageApi({
-        companyId,
-        receiverId: selectedUser._id,
-        text: '',
-        callUrl,
-        callType,
-        language: activeLanguage,
-      });
+      setMessages((prev) => [...prev, tempMsg]);
+      joinVideoCall(callUrl, callType);
+    } finally {
+      callStartLockRef.current = false;
+    }
+    sendMessageApi({
+      companyId,
+      receiverId: selectedUser._id,
+      text: '',
+      callUrl,
+      callType,
+      language: activeLanguage,
+    }).then((created) => {
       setMessages((prev) => prev.map((m) => (m._id === tempMsg._id ? created : m)));
       stopTyping();
-      joinVideoCall(callUrl, callType);
-    } catch (err) {
+    }).catch((err) => {
       console.warn(`Start ${isAudioCall ? 'audio' : 'video'} call failed:`, err);
       setMessages((prev) => prev.filter((m) => m._id !== tempMsg._id));
       Alert.alert(t(isAudioCall ? 'audioCallFailedTitle' : 'videoCallFailedTitle'), err?.response?.data?.error || t('videoCallFailedBody'));
-    } finally {
-      setStartingCallType(null);
-    }
+    });
   };
   const startVideoCall = () => startCall('video');
   const startAudioCall = () => startCall('audio');
@@ -667,10 +694,12 @@ export default function ChatScreen(props) {
   const sendAttachment = async (asset, kind) => {
     if (!asset || !companyId || !selectedUser?._id || sending || editingMessageId) return;
 
+    const replyTarget = replyingTo;
     const formData = new FormData();
     formData.append("companyId", companyId);
     formData.append("receiverId", selectedUser._id);
     formData.append("text", text.trim());
+    if (replyTarget?._id) formData.append("replyToId", String(replyTarget._id));
     formData.append("attachment", {
       uri: asset.uri,
       name: asset.name || `${kind}-${Date.now()}`,
@@ -689,6 +718,7 @@ export default function ChatScreen(props) {
       attachmentName: asset.name || (kind === "image" ? t('photo', 'Photo') : t('document', 'Document')),
       attachmentMime: asset.mimeType || (kind === "image" ? "image/jpeg" : "application/octet-stream"),
       createdAt: new Date().toISOString(),
+      ...(replyTarget ? { replyTo: buildReplySnapshot(replyTarget, replySenderNameFor(replyTarget)) } : {}),
     };
 
     setMessages((prev) => [...prev, tempMsg]);
@@ -696,6 +726,7 @@ export default function ChatScreen(props) {
     try {
       const created = await sendMessageApi(formData);
       setMessages((prev) => prev.map((m) => (m._id === tempMsg._id ? created : m)));
+      setReplyingTo(null);
       stopTyping();
     } catch (err) {
       console.warn("Send attachment failed:", err);
@@ -795,30 +826,24 @@ export default function ChatScreen(props) {
         {selectedUser ? (
           <>
             <TouchableOpacity
-              style={[styles.callHeaderBtn, (startingCall || sending) && styles.callHeaderBtnDisabled]}
+              style={[styles.callHeaderBtn, sending && styles.callHeaderBtnDisabled]}
               onPress={startAudioCall}
-              disabled={startingCall || sending}
+              disabled={sending}
               activeOpacity={0.82}
               accessibilityRole="button"
               accessibilityLabel={t('audioCallAction')}
             >
-              {startingCallType === 'audio'
-                ? <ActivityIndicator size="small" color="#FFFFFF" />
-                : <Phone size={18} color="#FFFFFF" strokeWidth={2.4} />
-              }
+              <Phone size={18} color="#FFFFFF" strokeWidth={2.4} />
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.callHeaderBtn, (startingCall || sending) && styles.callHeaderBtnDisabled]}
+              style={[styles.callHeaderBtn, sending && styles.callHeaderBtnDisabled]}
               onPress={startVideoCall}
-              disabled={startingCall || sending}
+              disabled={sending}
               activeOpacity={0.82}
               accessibilityRole="button"
               accessibilityLabel={t('videoCallAction')}
             >
-              {startingCallType === 'video'
-                ? <ActivityIndicator size="small" color="#FFFFFF" />
-                : <Video size={19} color="#FFFFFF" strokeWidth={2.4} />
-              }
+              <Video size={19} color="#FFFFFF" strokeWidth={2.4} />
             </TouchableOpacity>
           </>
         ) : null}
@@ -988,6 +1013,11 @@ export default function ChatScreen(props) {
                         </View>
                       </TouchableOpacity>
                     ) : (
+                    <SwipeToReply
+                      enabled={!String(item?._id || '').startsWith('temp_')}
+                      onReply={() => startReplyMessage(item)}
+                      iconColor={PURPLE}
+                    >
                     <TouchableOpacity
                       activeOpacity={0.9}
                       delayLongPress={180}
@@ -999,6 +1029,7 @@ export default function ChatScreen(props) {
                       accessibilityHint={t('messageActionsHint')}
                       style={[styles.bubble, isMe ? styles.bubbleMe : styles.bubbleThem]}
                     >
+                      <ReplyQuote replyTo={item.replyTo} isOwn={isMe} accentColor={PURPLE} t={t} />
                       {!!item.text && (
                         <Text style={[styles.bubbleText, isMe && styles.bubbleTextMe]}>
                           {item.text}
@@ -1036,6 +1067,7 @@ export default function ChatScreen(props) {
                         </Text>
                       )}
                     </TouchableOpacity>
+                    </SwipeToReply>
                     )}
 
                   </View>
@@ -1069,6 +1101,29 @@ export default function ChatScreen(props) {
                 <TouchableOpacity
                   style={styles.editBannerClose}
                   onPress={cancelEditMessage}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('cancel')}
+                >
+                  <X size={16} color="#6E667C" strokeWidth={2.3} />
+                </TouchableOpacity>
+              </View>
+            ) : null}
+
+            {replyingTo && !editingMessageId ? (
+              <View style={styles.editBanner}>
+                <View style={styles.editBannerAccent} />
+                <View style={styles.editBannerCopy}>
+                  <Text style={styles.editBannerTitle}>
+                    {t('replyingToName', t('replyingTo')).replace('{name}', replySenderNameFor(replyingTo) || t('replyingToYou'))}
+                  </Text>
+                  <Text style={styles.editBannerPreview} numberOfLines={1}>
+                    {resolveReplyPreview(buildReplySnapshot(replyingTo, replySenderNameFor(replyingTo)), t)}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.editBannerClose}
+                  onPress={cancelReply}
                   activeOpacity={0.75}
                   accessibilityRole="button"
                   accessibilityLabel={t('cancel')}
@@ -1140,6 +1195,7 @@ export default function ChatScreen(props) {
         accentColor={PURPLE}
         t={t}
         onClose={() => setActiveMessageId(null)}
+        onReply={startReplyMessage}
         onEdit={startEditMessage}
         onDelete={deleteMessage}
         onOpenAttachment={openAttachment}
@@ -1425,6 +1481,23 @@ const styles = StyleSheet.create({
   },
   bubbleText:   { fontSize: 15, color: "#333" },
   bubbleTextMe: { color: "#fff" },
+  quoteBox: {
+    flexDirection: "row",
+    gap: 8,
+    backgroundColor: "#F3EEFA",
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    marginBottom: 6,
+  },
+  quoteBoxMe: { backgroundColor: "rgba(255,255,255,0.18)" },
+  quoteAccent: { width: 3, borderRadius: 2, backgroundColor: PURPLE },
+  quoteAccentMe: { backgroundColor: "#FFFFFF" },
+  quoteCopy: { flex: 1, minWidth: 0 },
+  quoteSender: { fontSize: 11, fontWeight: "800", color: PURPLE, marginBottom: 2 },
+  quoteSenderMe: { color: "#FFFFFF" },
+  quoteText: { fontSize: 12.5, lineHeight: 17, color: "#4B4358" },
+  quoteTextMe: { color: "rgba(255,255,255,0.92)" },
   imageWrap: {
     marginTop: 8,
     borderRadius: 10,

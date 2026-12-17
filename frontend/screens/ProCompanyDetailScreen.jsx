@@ -34,7 +34,7 @@ import { dishBadges, unitPrice } from "../utils/dishPricing";
 import { getProductCatalogCategoryId, getServiceRequestCategoryId } from "../utils/businessTypes";
 import { getRestaurantMenuImageSuggestions } from "../utils/restaurantMenuMedia";
 import { TAG_ICONS } from "../components/menu/theme";
-import { AlertCircle, CalendarDays, CheckCircle2, Globe, ImagePlus, Mail, MapPin, Pencil, Phone, Plus, Scissors, Search, Trash2, X } from 'lucide-react-native';
+import { AlertCircle, ArrowRight, CalendarDays, CheckCircle2, Globe, ImagePlus, Mail, MapPin, Pencil, Phone, Plus, Scissors, Search, Sparkles, Trash2, X } from 'lucide-react-native';
 import { getBusinessContactErrors, sanitizePhoneDigits } from '../utils/businessContact';
 import { getVehicleRentalDisplayName } from '../utils/vehicleRentalPresentation';
 import BusinessHoursEditor from '../components/BusinessHoursEditor';
@@ -2056,6 +2056,30 @@ export default function CompanyDetailScreen({ route, navigation }) {
           <TouchableOpacity style={[styles.editInfoBtn, styles.profileEditBtn]} onPress={openEditInfoModal} accessibilityRole="button" accessibilityLabel={activeLanguage === 'fr' ? 'Modifier les informations de l’entreprise' : 'Edit business information'}>
             <Pencil size={15} color={categoryVisual.accent} />
             <Text style={styles.editInfoBtnText}>{activeLanguage === 'fr' ? 'Modifier les informations' : 'Edit business information'}</Text>
+          </TouchableOpacity>
+        )}
+
+        {canEdit && (
+          <TouchableOpacity
+            style={styles.aiStudioCard}
+            onPress={() => navigation.navigate('AIStudio', { companyId })}
+            accessibilityRole="button"
+            accessibilityLabel={activeLanguage === 'fr' ? 'Ouvrir GoOn AI Studio' : 'Open GoOn AI Studio'}
+            activeOpacity={0.85}
+          >
+            <View style={styles.aiStudioIcon}>
+              <Sparkles size={20} color="#FFFFFF" />
+            </View>
+            <View style={styles.aiStudioCopy}>
+              <Text style={styles.aiStudioEyebrow}>GoOn AI</Text>
+              <Text style={styles.aiStudioTitle}>{activeLanguage === 'fr' ? 'Studio IA' : 'AI Studio'}</Text>
+              <Text style={styles.aiStudioSubtitle} numberOfLines={2}>
+                {activeLanguage === 'fr'
+                  ? 'Réponses aux avis, résumés, prix, traductions et campagnes.'
+                  : 'Review replies, summaries, pricing, translations and campaigns.'}
+              </Text>
+            </View>
+            <ArrowRight size={18} color="#FFFFFF" />
           </TouchableOpacity>
         )}
 
@@ -4575,4 +4599,37 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
   },
+  aiStudioCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginHorizontal: 16,
+    marginBottom: 14,
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: PURPLE,
+    shadowColor: "#8B2FC9",
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 4,
+  },
+  aiStudioIcon: {
+    width: 42,
+    height: 42,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 13,
+    backgroundColor: "rgba(255,255,255,0.18)",
+  },
+  aiStudioCopy: { flex: 1 },
+  aiStudioEyebrow: {
+    color: "rgba(255,255,255,0.78)",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.8,
+    textTransform: "uppercase",
+  },
+  aiStudioTitle: { color: "#FFFFFF", fontSize: 16, fontWeight: "900", marginTop: 1 },
+  aiStudioSubtitle: { color: "rgba(255,255,255,0.86)", fontSize: 11.5, lineHeight: 16, marginTop: 2 },
 });
