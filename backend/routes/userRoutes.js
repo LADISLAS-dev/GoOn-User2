@@ -352,6 +352,14 @@ router.post('/', authMiddleware, upload.single('avatarFile'), async (req, res) =
       });
     }
 
+    const identityVerified = req.user?.email_verified === true || Boolean(req.user?.phone_number);
+    if (!identityVerified) {
+      return res.status(403).json({
+        error: 'Email not verified',
+        code: 'EMAIL_NOT_VERIFIED',
+      });
+    }
+
     const deletedMarker = await DeletedAccount.findOne(buildDeletedAccountQuery(firebaseUid, cleanEmail))
       .select('_id')
       .lean();

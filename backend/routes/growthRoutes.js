@@ -23,6 +23,27 @@ const {
   revokeReferralCode,
 } = require('../services/growthReferralService');
 const {
+  adjustReferralWallet,
+  approveReferral,
+  approveReferralPayoutRequest,
+  attemptAutomaticReferralPayout,
+  backfillQualifiedReferrals,
+  cancelReferralPayout,
+  cancelReferralPayoutRequest,
+  createReferralPayout,
+  createReferralPayoutRequest,
+  exportReferralCsv,
+  getAdminReferralDetails,
+  getAdminReferralOverview,
+  getReferralPayoutOptions,
+  markReferralPayoutPaid,
+  rejectReferral,
+  rejectReferralPayoutRequest,
+} = require('../services/growthReferralRewardService');
+const { getReferralSettings, updateReferralSettings } = require('../services/referralSettingsService');
+const { getAutoPayoutProviders } = require('../services/referralPayoutProviderService');
+const { logAuditEvent } = require('../services/auditLogService');
+const {
   exportCompanyData,
   importCompanyData,
 } = require('../services/growthDataTransferService');
@@ -72,6 +93,42 @@ async function currentUser(req, res) {
     return null;
   }
   return user;
+}
+
+function readMoneyMinor(body = {}) {
+  if (body.amountMinor !== undefined && body.amountMinor !== null && body.amountMinor !== '') {
+    return Number(body.amountMinor);
+  }
+  if (body.amount !== undefined && body.amount !== null && body.amount !== '') {
+    const amount = Number(body.amount);
+    return Number.isFinite(amount) ? Math.round(amount * 100) : NaN;
+  }
+  return NaN;
+}
+
+function readSignedMoneyMinor(body = {}) {
+  const minor = readMoneyMinor(body);
+  if (!Number.isFinite(minor)) return minor;
+  if (body.direction === 'debit' && minor > 0) return -minor;
+  if (body.direction === 'credit' && minor < 0) return Math.abs(minor);
+  return minor;
+}
+
+async function recordReferralAudit(req, adminId, { action, entityType, entityId, reason = '', changedFields = [] }) {
+  const base = {
+    scope: 'platform',
+    actorId: adminId,
+    entityType,
+    entityId: String(entityId || '').slice(0, 80),
+    reason,
+    changedFields,
+  };
+  if (!await logAuditEvent(req, { ...base, action: `${action}_attempt` })) {
+    throw Object.assign(new Error('Action refusée : journal d’audit indisponible.'), { status: 503 });
+  }
+  if (!await logAuditEvent(req, { ...base, action })) {
+    throw Object.assign(new Error('Action enregistrée, mais son audit de résultat a échoué.'), { status: 500 });
+  }
 }
 
 async function resolveMerchant(req, res, companyId, permission) {
@@ -244,10 +301,53 @@ router.post('/invites/accept', featureGate('growth_referrals'), async (req, res)
       inviteeUserId: user._id,
       inviteeEmail: user.email,
       ip: req.ip,
+      country: req.body?.country || req.headers?.['x-country-code'] || '',
+      timezone: req.body?.timezone || req.headers?.['x-timezone'] || '',
+      deviceId: req.headers?.['x-device-id'] || '',
+      userAgent: req.get?.('user-agent') || '',
+      inviteeVerified: Boolean(req.user?.email_verified === true || req.user?.phone_number),
     });
     return res.status(201).json({ success: true, data: referral });
   } catch (error) {
     return sendError(res, error, 'Impossible d’accepter cette invitation.');
+  }
+});
+
+router.get('/referral-payouts', featureGate('growth_referrals'), async (req, res) => {
+  try {
+    const user = await currentUser(req, res);
+    if (!user) return;
+    return res.json({ success: true, data: await getReferralPayoutOptions(user._id) });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de charger vos paiements de parrainage.');
+  }
+});
+
+router.post('/referral-payouts', featureGate('growth_referrals'), async (req, res) => {
+  try {
+    const user = await currentUser(req, res);
+    if (!user) return;
+    const request = await createReferralPayoutRequest({
+      userId: user._id,
+      amountMinor: readMoneyMinor(req.body || {}),
+      method: req.body?.method,
+      destination: req.body?.destination,
+      note: req.body?.note,
+    });
+    return res.status(201).json({ success: true, data: request });
+  } catch (error) {
+    return sendError(res, error, 'Impossible d’enregistrer votre demande de paiement.');
+  }
+});
+
+router.post('/referral-payouts/:requestId/cancel', featureGate('growth_referrals'), async (req, res) => {
+  try {
+    const user = await currentUser(req, res);
+    if (!user) return;
+    const request = await cancelReferralPayoutRequest({ requestId: req.params.requestId, userId: user._id });
+    return res.json({ success: true, data: request });
+  } catch (error) {
+    return sendError(res, error, 'Impossible d’annuler cette demande de paiement.');
   }
 });
 
@@ -607,13 +707,276 @@ router.post('/admin/invites', async (req, res) => {
 
 router.get('/admin/referrals', async (req, res) => {
   try {
-    const [codes, referrals] = await Promise.all([
-      GrowthReferralCode.find({}).sort({ createdAt: -1 }).limit(500).lean(),
-      GrowthReferral.find({}).sort({ createdAt: -1 }).limit(1000).lean(),
-    ]);
-    return res.json({ success: true, data: { codes, referrals } });
+    const data = await getAdminReferralOverview({ limit: req.query.limit });
+    return res.json({ success: true, data });
   } catch (error) {
     return sendError(res, error, 'Impossible de charger les parrainages.');
+  }
+});
+
+router.get('/admin/referrals/settings', async (req, res) => {
+  try {
+    const settings = await getReferralSettings();
+    return res.json({ success: true, data: { settings, providers: getAutoPayoutProviders() } });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de charger les réglages de parrainage.');
+  }
+});
+
+router.patch('/admin/referrals/settings', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const settings = await updateReferralSettings({ input: req.body || {}, actorId: admin._id });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.settings.update',
+      entityType: 'referral_settings',
+      entityId: 'default',
+      reason: req.body?.reason || 'Mise à jour des réglages de parrainage',
+      changedFields: Object.keys(req.body || {}).filter((key) => key !== 'reason'),
+    });
+    return res.json({ success: true, data: { settings, providers: getAutoPayoutProviders() } });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de modifier les réglages de parrainage.');
+  }
+});
+
+router.get('/admin/referrals/users/:userId', async (req, res) => {
+  try {
+    const data = await getAdminReferralDetails({ userId: req.params.userId, limit: req.query.limit });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de charger la fiche de ce parrain.');
+  }
+});
+
+router.get('/admin/referrals/export', async (req, res) => {
+  try {
+    const file = await exportReferralCsv({ type: req.query.type });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    return res.send(file.csv);
+  } catch (error) {
+    return sendError(res, error, 'Impossible d’exporter les parrainages.');
+  }
+});
+
+router.post('/admin/referrals/backfill-qualified', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await backfillQualifiedReferrals({ actorId: admin._id, limit: req.body?.limit });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.backfill',
+      entityType: 'growth_referral',
+      entityId: 'qualified-backfill',
+      reason: 'Crédit des anciens parrainages qualifiés',
+      changedFields: ['status', 'rewardAmountMinor'],
+    });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de créditer les anciens parrainages.');
+  }
+});
+
+router.post('/admin/referrals/payout-requests/:requestId/approve', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await approveReferralPayoutRequest({
+      requestId: req.params.requestId,
+      actorId: admin._id,
+      markPaid: req.body?.markPaid === true,
+    });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.payout_request.approve',
+      entityType: 'referral_payout_request',
+      entityId: req.params.requestId,
+      reason: req.body?.reason || 'Validation de la demande de paiement',
+      changedFields: ['status', 'payoutId'],
+    });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de valider cette demande de paiement.');
+  }
+});
+
+router.post('/admin/referrals/payout-requests/:requestId/reject', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await rejectReferralPayoutRequest({
+      requestId: req.params.requestId,
+      reason: req.body?.reason,
+      actorId: admin._id,
+    });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.payout_request.reject',
+      entityType: 'referral_payout_request',
+      entityId: req.params.requestId,
+      reason: req.body?.reason,
+      changedFields: ['status'],
+    });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de refuser cette demande de paiement.');
+  }
+});
+
+router.post('/admin/referrals/:referralId/approve', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await approveReferral({ referralId: req.params.referralId, actorId: admin._id });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.approve',
+      entityType: 'growth_referral',
+      entityId: req.params.referralId,
+      reason: 'Validation manuelle du parrainage et crédit de la récompense',
+      changedFields: ['status', 'rewardAmountMinor'],
+    });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de valider ce parrainage.');
+  }
+});
+
+router.post('/admin/referrals/:referralId/reject', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await rejectReferral({ referralId: req.params.referralId, reason: req.body?.reason, actorId: admin._id });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.reject',
+      entityType: 'growth_referral',
+      entityId: req.params.referralId,
+      reason: req.body?.reason,
+      changedFields: ['status'],
+    });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de refuser ce parrainage.');
+  }
+});
+
+router.post('/admin/referrals/wallets/:userId/adjust', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await adjustReferralWallet({
+      userId: req.params.userId,
+      amountMinor: readSignedMoneyMinor(req.body || {}),
+      reason: req.body?.reason,
+      actorId: admin._id,
+      requestId: String(req.get('Idempotency-Key') || req.body?.requestId || '').trim(),
+    });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.wallet.adjust',
+      entityType: 'referral_wallet',
+      entityId: req.params.userId,
+      reason: req.body?.reason,
+      changedFields: ['availableMinor', 'amountMinor'],
+    });
+    return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, 'Impossible d’ajuster ce solde de parrainage.');
+  }
+});
+
+router.post('/admin/referrals/payouts', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await createReferralPayout({
+      userId: req.body?.userId,
+      amountMinor: readMoneyMinor(req.body || {}),
+      method: req.body?.method,
+      destination: req.body?.destination,
+      reference: req.body?.reference,
+      note: req.body?.note,
+      markPaid: req.body?.markPaid !== false,
+      actorId: admin._id,
+      requestId: String(req.get('Idempotency-Key') || req.body?.requestId || '').trim(),
+    });
+    let autoPayout = null;
+    if (result.payout?.status === 'pending' && ['paypal', 'stripe'].includes(result.payout.method)) {
+      autoPayout = await attemptAutomaticReferralPayout({ payoutId: result.payout._id, actorId: admin._id });
+      if (autoPayout?.status === 'paid' && autoPayout.payout) result.payout = autoPayout.payout;
+    }
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.payout.create',
+      entityType: 'referral_payout',
+      entityId: result.payout?._id || req.body?.userId,
+      reason: req.body?.note || 'Paiement de parrainage',
+      changedFields: ['amountMinor', 'method', 'status'],
+    });
+    return res.status(201).json({ success: true, data: { ...result, autoPayout } });
+  } catch (error) {
+    return sendError(res, error, 'Impossible d’enregistrer ce paiement.');
+  }
+});
+
+router.patch('/admin/referrals/payouts/:payoutId/paid', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await markReferralPayoutPaid({ payoutId: req.params.payoutId, actorId: admin._id });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.payout.paid',
+      entityType: 'referral_payout',
+      entityId: req.params.payoutId,
+      reason: 'Paiement de parrainage marqué comme payé',
+      changedFields: ['status'],
+    });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de marquer ce paiement comme payé.');
+  }
+});
+
+router.post('/admin/referrals/payouts/:payoutId/cancel', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await cancelReferralPayout({
+      payoutId: req.params.payoutId,
+      reason: req.body?.reason,
+      actorId: admin._id,
+    });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.payout.cancel',
+      entityType: 'referral_payout',
+      entityId: req.params.payoutId,
+      reason: req.body?.reason,
+      changedFields: ['status'],
+    });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, 'Impossible d’annuler ce paiement.');
+  }
+});
+
+router.post('/admin/referrals/payouts/:payoutId/auto-pay', async (req, res) => {
+  try {
+    const admin = await currentUser(req, res);
+    if (!admin) return;
+    const result = await attemptAutomaticReferralPayout({ payoutId: req.params.payoutId, actorId: admin._id });
+    await recordReferralAudit(req, admin._id, {
+      action: 'referral.payout.auto',
+      entityType: 'referral_payout',
+      entityId: req.params.payoutId,
+      reason: req.body?.reason || 'Paiement automatique du parrainage',
+      changedFields: ['status', 'providerPayoutId'],
+    });
+    if (result.status === 'failed') {
+      return res.status(502).json({ error: result.error || 'Paiement automatique impossible.', data: result });
+    }
+    if (!result.attempted) {
+      return res.status(409).json({ error: result.reason || 'Paiement automatique indisponible.' });
+    }
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, 'Impossible de lancer le paiement automatique.');
   }
 });
 

@@ -67,6 +67,7 @@ import {
   readBannerListCache, saveBannerListCache, subscribeBannerMedia, videoPosterUrl,
 } from '../utils/bannerMediaCache';
 import BannerStoryViewer from '../components/BannerStoryViewer';
+import FallbackVideoPlayer from '../components/FallbackVideoPlayer';
 import ScreenStatusBar from '../components/ScreenStatusBar';
 import HeaderDecorationLayer from '../components/HeaderDecorationLayer';
 
@@ -379,8 +380,20 @@ function BannerVideo({
 
   if (!uri) return null;
   if (!nativeVideoEnabled) {
-    // Expo Go / iOS simulator: keep the Cloudinary poster visible instead of an empty black WebView.
-    return null;
+    // Expo Go / web: play the same video in a WebView instead of a blank poster.
+    return (
+      <FallbackVideoPlayer
+        uri={uri}
+        style={style}
+        contentFit={contentFit}
+        muted={muted || !audioAllowed}
+        looping={looping}
+        autoPlay={autoPlay}
+        controls={nativeControls}
+        isActive={isActive}
+        pointerEvents={pointerEvents}
+      />
+    );
   }
 
   return (

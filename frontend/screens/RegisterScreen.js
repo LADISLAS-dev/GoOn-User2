@@ -34,6 +34,8 @@ const GUEST_LABELS = {
   ur: 'مہمان کے طور پر جاری رکھیں',
 };
 
+const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function AuthBackdrop() {
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -62,7 +64,12 @@ function AuthBackdrop() {
 }
 
 export default function RegisterScreen({ navigation }) {
-  const { register, isLoading, continueAsGuest } = useUser();
+  const {
+    register,
+    verifyEmailAndCompleteRegistration,
+    resendVerification,
+    continueAsGuest,
+  } = useUser();
   const { t, language } = useLanguage();
 
   const [name, setName] = useState('');
@@ -72,6 +79,13 @@ export default function RegisterScreen({ navigation }) {
   const [secure, setSecure] = useState(true);
   const [secureConfirm, setSecureConfirm] = useState(true);
   const [authError, setAuthError] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const [pendingVerification, setPendingVerification] = useState(null);
+  const [registerLoading, setRegisterLoading] = useState(false);
+  const [verificationChecking, setVerificationChecking] = useState(false);
+  const [verificationResending, setVerificationResending] = useState(false);
+  const [verificationError, setVerificationError] = useState('');
+  const [verificationMessage, setVerificationMessage] = useState('');
   const [focusedField, setFocusedField] = useState(null);
 
   const nameRef = useRef(null);
@@ -89,31 +103,225 @@ export default function RegisterScreen({ navigation }) {
       return deletedMessage;
     }
 
+    const code = String(res?.errorCode || '').toUpperCase();
+    if (code === 'EMAIL_NOT_VERIFIED') return t('loginEmailNotVerified');
+
     const rawError = String(res?.error || '');
     if (/account has been deleted|cannot sign in anymore|cannot be used anymore/i.test(rawError)) {
       return deletedMessage;
+    }
+    if (/email-already-in-use|already in use|deja utilise|déjà utilisé/i.test(rawError)) {
+      return t('registerEmailInUse');
+    }
+    if (/weak-password|password.*(6|six)|mot de passe.*6/i.test(rawError)) {
+      return t('registerWeakPassword');
+    }
+    if (/auth\/invalid-email|invalid email|adresse e-?mail invalide|email invalide/i.test(rawError)) {
+      return t('invalidEmail');
+    }
+    if (/auth\/(user-not-found|wrong-password|invalid-credential|missing-password)|mot de passe incorrect|wrong password/i.test(rawError)) {
+      return t('loginInvalidCredentials');
+    }
+    if (/auth\/too-many-requests|too many attempts/i.test(rawError)) {
+      return t('loginTooManyAttempts');
+    }
+    if (/auth\/network-request-failed|network error|network request failed|timeout/i.test(rawError)) {
+      return t('loginNetworkError');
     }
 
     return rawError || t('registerFailed', 'Unable to create your account. Please try again.');
   };
 
   const handleRegister = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
     setAuthError('');
+    setEmailError('');
+
+    if (!cleanName) {
+      setAuthError(t('requiredNameEmail', 'Name and email are required.'));
+      return;
+    }
+    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+      setEmailError(t('invalidEmail'));
+      return;
+    }
+    if (String(password || '').length < 6) {
+      setAuthError(t('registerWeakPassword'));
+      return;
+    }
     if (password !== confirmPassword) {
       setAuthError(t('passwordsDoNotMatch', 'Passwords do not match.'));
       return;
     }
 
-    const res = await register(email, password, name);
+    setRegisterLoading(true);
+    const res = await register(cleanEmail, password, cleanName);
+    setRegisterLoading(false);
+
+    if (res.success && res.verificationRequired) {
+      setPendingVerification({ email: res.email || cleanEmail, name: cleanName });
+      setVerificationError('');
+      setVerificationMessage(res.verificationSent === false ? t('verificationEmailSendFailed') : '');
+      return;
+    }
 
     if (!res.success) {
       const message = resolveAuthErrorMessage(res);
-      setAuthError(message);
+      if (message === t('invalidEmail')) setEmailError(message);
+      else setAuthError(message);
       console.log(message);
     }
   };
 
-  const isDisabled = !email || !password || !name || !confirmPassword || isLoading;
+  const handleCheckVerification = async () => {
+    if (!pendingVerification || verificationChecking || verificationResending) return;
+    setVerificationChecking(true);
+    setVerificationError('');
+    setVerificationMessage('');
+
+    const res = await verifyEmailAndCompleteRegistration({
+      email: pendingVerification.email,
+      password,
+      name: pendingVerification.name || name.trim(),
+    });
+
+    if (!res.success) {
+      if (String(res.errorCode || '').toUpperCase() === 'EMAIL_NOT_VERIFIED' || /not verified/i.test(String(res.error || ''))) {
+        setVerificationError(t('verificationEmailNotYet'));
+      } else {
+        setVerificationError(resolveAuthErrorMessage(res));
+      }
+    }
+    setVerificationChecking(false);
+  };
+
+  const handleResendVerification = async () => {
+    if (!pendingVerification || verificationResending || verificationChecking) return;
+    setVerificationResending(true);
+    setVerificationError('');
+    setVerificationMessage('');
+
+    const res = await resendVerification(pendingVerification.email, password);
+
+    if (!res.success) {
+      setVerificationError(resolveAuthErrorMessage(res));
+    } else if (res.verified) {
+      setVerificationMessage(t('verificationAlreadyVerified'));
+    } else {
+      setVerificationMessage(t('verificationEmailResent'));
+    }
+    setVerificationResending(false);
+  };
+
+  const isDisabled = !email.trim() || !password || !name.trim() || !confirmPassword || registerLoading;
+
+  if (pendingVerification) {
+    const busy = verificationChecking || verificationResending;
+    return (
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <AuthBackdrop />
+        <SafeAreaView style={styles.safeArea}>
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            bounces={false}
+          >
+            <View style={styles.hero}>
+              <View style={styles.brandRow}>
+                <View style={styles.brandBadge}>
+                  <Image
+                    source={require('../assets/icon.png')}
+                    style={styles.brandLogo}
+                    resizeMode="cover"
+                  />
+                </View>
+                <Text style={styles.brandName}>GoOn</Text>
+              </View>
+              <Text style={styles.title}>{t('verificationTitle')}</Text>
+              <Text style={styles.subtitle}>{t('verificationSubtitle')}</Text>
+            </View>
+
+            <View style={styles.card}>
+              <View style={styles.verifyIconWrap}>
+                <Ionicons name="mail-unread-outline" size={30} color="#8B2FC9" />
+              </View>
+              <Text style={styles.verifyBody}>
+                {t('verificationBody').replace('{email}', pendingVerification.email)}
+              </Text>
+              <View style={styles.verifyEmailChip}>
+                <Ionicons name="mail-outline" size={16} color="#7421A8" />
+                <Text style={styles.verifyEmailText} numberOfLines={1}>{pendingVerification.email}</Text>
+              </View>
+              <Text style={styles.verifyHint}>{t('verificationInstructions')}</Text>
+              <Text style={styles.verifyHintMuted}>{t('verificationSpamHint')}</Text>
+
+              {!!verificationError ? (
+                <View style={styles.authErrorBox}>
+                  <Ionicons name="alert-circle" size={16} color="#B42318" />
+                  <Text style={styles.authErrorText}>{verificationError}</Text>
+                </View>
+              ) : null}
+              {!!verificationMessage ? (
+                <View style={styles.verifySuccessBox}>
+                  <Ionicons name="checkmark-circle" size={16} color="#237A4A" />
+                  <Text style={styles.verifySuccessText}>{verificationMessage}</Text>
+                </View>
+              ) : null}
+
+              <TouchableOpacity
+                onPress={handleCheckVerification}
+                disabled={busy}
+                activeOpacity={0.9}
+                style={[styles.button, busy && styles.buttonDisabled]}
+              >
+                {verificationChecking ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <>
+                    <Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" />
+                    <Text style={styles.buttonText}>{t('verificationCheckButton')}</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleResendVerification}
+                disabled={busy}
+                activeOpacity={0.85}
+                style={styles.verifyResendButton}
+              >
+                {verificationResending ? (
+                  <ActivityIndicator size="small" color="#7421A8" />
+                ) : (
+                  <Ionicons name="refresh-outline" size={17} color="#7421A8" />
+                )}
+                <Text style={styles.verifyResendText}>
+                  {verificationResending ? t('verificationSending') : t('verificationResendButton')}
+                </Text>
+              </TouchableOpacity>
+
+              <View style={styles.footer}>
+                <Text style={styles.footerText}>{t('alreadyAccount')}</Text>
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('Login')}
+                  activeOpacity={0.82}
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                >
+                  <Text style={styles.footerTextStrong}>{t('signIn')}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </KeyboardAvoidingView>
+    );
+  }
 
   return (
     <KeyboardAvoidingView
@@ -181,7 +389,11 @@ export default function RegisterScreen({ navigation }) {
             {/* EMAIL */}
             <Text style={styles.label}>{t('email')}</Text>
             <Pressable
-              style={[styles.inputShell, focusedField === 'email' && styles.inputShellFocused]}
+              style={[
+                styles.inputShell,
+                focusedField === 'email' && styles.inputShellFocused,
+                !!emailError && styles.inputShellError,
+              ]}
               onPress={() => emailRef.current?.focus()}
             >
               <Ionicons
@@ -198,6 +410,7 @@ export default function RegisterScreen({ navigation }) {
                 onChangeText={(value) => {
                   setEmail(value);
                   if (authError) setAuthError('');
+                  if (emailError) setEmailError('');
                 }}
                 style={styles.input}
                 autoCapitalize="none"
@@ -208,9 +421,19 @@ export default function RegisterScreen({ navigation }) {
                 returnKeyType="next"
                 onSubmitEditing={() => passwordRef.current?.focus()}
                 onFocus={() => setFocusedField('email')}
-                onBlur={() => setFocusedField((current) => (current === 'email' ? null : current))}
+                onBlur={() => {
+                  setFocusedField((current) => (current === 'email' ? null : current));
+                  const clean = email.trim();
+                  if (clean && !emailRegex.test(clean)) setEmailError(t('invalidEmail'));
+                }}
               />
             </Pressable>
+            {!!emailError ? (
+              <View style={styles.fieldErrorRow}>
+                <Ionicons name="alert-circle-outline" size={14} color="#C0392B" />
+                <Text style={styles.fieldErrorText}>{emailError}</Text>
+              </View>
+            ) : null}
 
             {/* PASSWORD */}
             <Text style={styles.label}>{t('password')}</Text>
@@ -317,7 +540,7 @@ export default function RegisterScreen({ navigation }) {
               activeOpacity={0.9}
               style={[styles.button, isDisabled && styles.buttonDisabled]}
             >
-              {isLoading ? (
+              {registerLoading ? (
                 <ActivityIndicator color="#fff" />
               ) : (
                 <>
@@ -471,6 +694,109 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.14,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 0 },
+  },
+  inputShellError: {
+    backgroundColor: '#FFF8F7',
+    borderColor: '#E5484D',
+  },
+  fieldErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: -8,
+    marginBottom: 14,
+    marginLeft: 2,
+  },
+  fieldErrorText: {
+    flex: 1,
+    color: '#C0392B',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  verifyIconWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 22,
+    backgroundColor: '#F3EAFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
+  verifyBody: {
+    color: '#251A34',
+    fontSize: 15,
+    fontWeight: '600',
+    lineHeight: 22,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  verifyEmailChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#F7F5FA',
+    borderWidth: 1,
+    borderColor: '#E7E0F0',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  verifyEmailText: {
+    color: '#7421A8',
+    fontSize: 14,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  verifyHint: {
+    color: '#4B4553',
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '500',
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  verifyHintMuted: {
+    color: '#8B7A9F',
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  verifySuccessBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#EFF9F2',
+    borderWidth: 1,
+    borderColor: '#CBEBD6',
+  },
+  verifySuccessText: {
+    flex: 1,
+    color: '#237A4A',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  verifyResendButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    marginTop: 6,
+  },
+  verifyResendText: {
+    color: '#7421A8',
+    fontSize: 13,
+    fontWeight: '700',
   },
   inputIcon: {
     marginRight: 10,

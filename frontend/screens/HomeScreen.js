@@ -81,6 +81,7 @@ import { waitForAppReady } from '../services/appLaunchState';
 import BusinessDiscoveryHomeSection from '../components/BusinessDiscoveryHomeSection';
 import ForYouPreview from '../components/ForYouPreview';
 import BannerStoryViewer from '../components/BannerStoryViewer';
+import FallbackVideoPlayer from '../components/FallbackVideoPlayer';
 import { useHiddenCategories, useUserPreferences } from '../hooks/useUserPreferences';
 import { orderCategoriesByPreference, visibleHomeCategories } from '../utils/userPreferences';
 import FeaturedBusinessCarousel from '../components/FeaturedBusinessCarousel';
@@ -1168,8 +1169,20 @@ function BannerVideo({
 
   if (!uri) return null;
   if (!nativeVideoEnabled) {
-    // Expo Go / iOS simulator: keep the Cloudinary poster visible instead of an empty black WebView.
-    return null;
+    // Expo Go / web: play the same video in a WebView instead of a blank poster.
+    return (
+      <FallbackVideoPlayer
+        uri={uri}
+        style={style}
+        contentFit={contentFit}
+        muted={muted || !audioAllowed}
+        looping={looping}
+        autoPlay={autoPlay}
+        controls={nativeControls}
+        isActive={isActive}
+        pointerEvents={pointerEvents}
+      />
+    );
   }
 
   return (

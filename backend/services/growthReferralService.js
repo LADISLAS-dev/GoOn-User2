@@ -3,6 +3,15 @@ const mongoose = require('mongoose');
 const GrowthReferralCode = require('../models/GrowthReferralCode');
 const GrowthReferral = require('../models/GrowthReferral');
 const GrowthEvent = require('../models/GrowthEvent');
+const User = require('../models/User');
+const {
+  REFERRAL_CURRENCY,
+  countryNameFor,
+  getReferralWalletSummary,
+  normalizeCountryCode,
+  normalizeTimezone,
+} = require('./growthReferralRewardService');
+const { getReferralSettings } = require('./referralSettingsService');
 
 const DISPOSABLE_DOMAINS = new Set([
   'mailinator.com', 'guerrillamail.com', '10minutemail.com', 'tempmail.com',
@@ -42,6 +51,17 @@ function emailDomain(value) {
   return email.includes('@') ? email.split('@').pop() : '';
 }
 
+function hashIdentifier(value = '') {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized) return '';
+  const salt = String(process.env.DELETED_ACCOUNT_EMAIL_SALT || 'goon-referral-anti-fraud-salt');
+  return crypto.createHash('sha256').update(`${salt}:${normalized}`).digest('hex');
+}
+
+function normalizePhone(value = '') {
+  return String(value || '').replace(/[^0-9+]/g, '');
+}
+
 function evaluateReferralFraud({
   inviterId,
   inviteeUserId,
@@ -50,6 +70,10 @@ function evaluateReferralFraud({
   maxUses = 10,
   uses = 0,
   sameIp = false,
+  sameDevice = false,
+  samePhone = false,
+  unverified = false,
+  maxInvitesPerDay = MAX_INVITES_PER_DAY,
 }) {
   const flags = [];
   let score = 0;
@@ -61,7 +85,7 @@ function evaluateReferralFraud({
     flags.push('disposable_email');
     score += 60;
   }
-  if (Number(recentInvites) >= MAX_INVITES_PER_DAY) {
+  if (Number(recentInvites) >= Number(maxInvitesPerDay || MAX_INVITES_PER_DAY)) {
     flags.push('daily_limit');
     score += 40;
   }
@@ -71,7 +95,19 @@ function evaluateReferralFraud({
   }
   if (sameIp) {
     flags.push('same_network');
-    score += 20;
+    score += 40;
+  }
+  if (sameDevice) {
+    flags.push('same_device');
+    score += 60;
+  }
+  if (samePhone) {
+    flags.push('same_phone');
+    score += 100;
+  }
+  if (unverified) {
+    flags.push('unverified_account');
+    score += 50;
   }
   return { score: Math.min(100, score), flags, blocked: score >= 100 };
 }
@@ -115,7 +151,7 @@ async function createReferralCode({
   return record.toObject ? record.toObject() : record;
 }
 
-async function acceptReferral({ code, inviteeUserId, inviteeEmail = '', ip = '' } = {}) {
+async function acceptReferral({ code, inviteeUserId, inviteeEmail = '', ip = '', country = '', timezone = '', deviceId = '', userAgent = '', inviteeVerified = true } = {}) {
   const normalized = normalizeCode(code);
   if (!isValidCode(normalized)) throw invalid('Code d’invitation invalide.');
   if (!mongoose.Types.ObjectId.isValid(String(inviteeUserId))) throw invalid('Compte invité invalide.');
@@ -126,11 +162,40 @@ async function acceptReferral({ code, inviteeUserId, inviteeEmail = '', ip = '' 
   const existing = await GrowthReferral.findOne({ codeId: referralCode._id, inviteeUserId }).select('_id status').lean();
   if (existing) throw invalid('Ce code a déjà été utilisé par ce compte.', 409);
 
+  const settings = await getReferralSettings();
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const recentInvites = await GrowthReferral.countDocuments({
     inviterId: referralCode.ownerId,
     createdAt: { $gte: since },
   });
+  if (recentInvites >= settings.maxInvitesPerDay) {
+    throw invalid(`Limite quotidienne de ${settings.maxInvitesPerDay} parrainages atteinte pour ce parrain.`, 429);
+  }
+
+  const [inviterUser, inviteeUser] = await Promise.all([
+    User.findById(referralCode.ownerId).select('_id phone lastDeviceIdHash lastIpHash').lean(),
+    User.findById(inviteeUserId).select('_id phone lastDeviceIdHash lastIpHash').lean(),
+  ]);
+  const ipHash = hashIdentifier(ip);
+  const deviceIdHash = hashIdentifier(deviceId);
+  const samePhone = Boolean(
+    inviterUser?.phone && inviteeUser?.phone
+    && normalizePhone(inviterUser.phone) === normalizePhone(inviteeUser.phone),
+  );
+  let sameIp = Boolean(ipHash && inviterUser?.lastIpHash && inviterUser.lastIpHash === ipHash);
+  let sameDevice = Boolean(deviceIdHash && inviterUser?.lastDeviceIdHash && inviterUser.lastDeviceIdHash === deviceIdHash);
+  if (ipHash || deviceIdHash) {
+    const or = [];
+    if (ipHash) or.push({ ipHash });
+    if (deviceIdHash) or.push({ deviceIdHash });
+    const prior = await GrowthReferral.findOne({ inviterId: referralCode.ownerId, $or: or })
+      .select('ipHash deviceIdHash')
+      .lean();
+    if (prior) {
+      if (ipHash && prior.ipHash === ipHash) sameIp = true;
+      if (deviceIdHash && prior.deviceIdHash === deviceIdHash) sameDevice = true;
+    }
+  }
   const fraud = evaluateReferralFraud({
     inviterId: referralCode.ownerId,
     inviteeUserId,
@@ -138,7 +203,11 @@ async function acceptReferral({ code, inviteeUserId, inviteeEmail = '', ip = '' 
     recentInvites,
     maxUses: referralCode.maxUses,
     uses: referralCode.uses,
-    sameIp: false,
+    sameIp,
+    sameDevice,
+    samePhone,
+    unverified: settings.requireVerifiedAccount && inviteeVerified === false,
+    maxInvitesPerDay: settings.maxInvitesPerDay,
   });
   if (fraud.blocked) throw invalid('Ce parrainage ne peut pas être validé automatiquement.', 409);
 
@@ -150,6 +219,8 @@ async function acceptReferral({ code, inviteeUserId, inviteeEmail = '', ip = '' 
   if (!claimed) throw invalid('Ce code a atteint sa limite d’utilisation.', 409);
 
   try {
+    const countryCode = normalizeCountryCode(country);
+    const safeTimezone = normalizeTimezone(timezone);
     const referral = await GrowthReferral.create({
       codeId: referralCode._id,
       code: normalized,
@@ -164,16 +235,35 @@ async function acceptReferral({ code, inviteeUserId, inviteeEmail = '', ip = '' 
       qualifiedAt: fraud.score >= 40 ? null : new Date(),
       rewardPoints: referralCode.rewardPoints,
       inviteeRewardPoints: referralCode.inviteeRewardPoints,
-      metadata: { ip: String(ip || '').slice(0, 80) },
+      rewardAmountMinor: settings.rewardAmountMinor,
+      currency: settings.currency || REFERRAL_CURRENCY,
+      countryCode,
+      countryName: countryNameFor(countryCode),
+      timezone: safeTimezone,
+      ipHash,
+      deviceIdHash,
+      metadata: {
+        ip: String(ip || '').slice(0, 80),
+        countryCode,
+        timezone: safeTimezone,
+        deviceIdHash,
+        userAgent: String(userAgent || '').slice(0, 180),
+        inviteeVerified: inviteeVerified !== false,
+        verifiedRequired: settings.requireVerifiedAccount,
+        rewardTrigger: 'invitee_first_use',
+      },
     });
     await GrowthEvent.create({
       name: 'referral.accepted',
       userId: inviteeUserId,
       companyId: referralCode.companyId || null,
       audience: referralCode.ownerType === 'merchant' ? 'merchant' : 'user',
-      metadata: { code: normalized, fraudScore: fraud.score, flags: fraud.flags },
+      metadata: { code: normalized, fraudScore: fraud.score, flags: fraud.flags, countryCode },
     });
-    return referral.toObject ? referral.toObject() : referral;
+
+    const accepted = referral.toObject ? referral.toObject() : referral;
+    // The reward is credited automatically when the verified invitee connects and uses the app.
+    return accepted;
   } catch (error) {
     await GrowthReferralCode.updateOne({ _id: referralCode._id, uses: { $gt: 0 } }, { $inc: { uses: -1 } });
     throw error;
@@ -217,13 +307,55 @@ async function markReferralRewarded(referralId) {
 
 async function listReferralCodes({ ownerType, ownerId }) {
   const codes = await GrowthReferralCode.find({ ownerType, ownerId }).sort({ createdAt: -1 }).lean();
-  const stats = await GrowthReferral.aggregate([
-    { $match: { inviterType: ownerType, inviterId: new mongoose.Types.ObjectId(String(ownerId)) } },
-    { $group: { _id: '$status', count: { $sum: 1 }, points: { $sum: '$rewardPoints' } } },
+  const ownerObjectId = new mongoose.Types.ObjectId(String(ownerId));
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [stats, wallet, settings, referralDocs, todayInvites] = await Promise.all([
+    GrowthReferral.aggregate([
+      { $match: { inviterType: ownerType, inviterId: ownerObjectId } },
+      { $group: { _id: '$status', count: { $sum: 1 }, points: { $sum: '$rewardPoints' } } },
+    ]),
+    getReferralWalletSummary(ownerId),
+    getReferralSettings(),
+    GrowthReferral.find({ inviterType: ownerType, inviterId: ownerId }).sort({ createdAt: -1 }).limit(100).lean(),
+    GrowthReferral.countDocuments({ inviterType: ownerType, inviterId: ownerId, createdAt: { $gte: since } }),
   ]);
   const byStatus = Object.fromEntries(stats.map((row) => [row._id, row.count]));
+  const inviteeIds = [...new Set(referralDocs.map((row) => String(row.inviteeUserId || '')).filter(Boolean))];
+  const inviteeDocs = inviteeIds.length
+    ? await User.find({ _id: { $in: inviteeIds } }).select('_id name lastActiveAt').lean()
+    : [];
+  const inviteesById = new Map(inviteeDocs.map((user) => [String(user._id), user]));
+  const referrals = referralDocs.map((row) => {
+    const invitee = inviteesById.get(String(row.inviteeUserId));
+    const rawName = String(invitee?.name || '').trim();
+    const friendName = rawName ? rawName.split(/\s+/)[0].slice(0, 40) : '';
+    const flags = Array.isArray(row.fraudFlags) ? row.fraudFlags : [];
+    return {
+      _id: row._id,
+      code: row.code,
+      friendName,
+      status: row.status,
+      fraudFlags: flags,
+      rewardAmountMinor: Number(row.rewardAmountMinor ?? settings.rewardAmountMinor),
+      currency: row.currency || settings.currency || REFERRAL_CURRENCY,
+      acceptedAt: row.createdAt,
+      inviteeVerified: row.metadata?.inviteeVerified !== false && !flags.includes('unverified_account'),
+      inviteeConnected: Boolean(invitee?.lastActiveAt),
+      inviteeUsedApp: Boolean(row.inviteeFirstUsedAt || Number(row.inviteeUsageCount || 0) > 0),
+      inviteeFirstUsedAt: row.inviteeFirstUsedAt || null,
+      inviteeUsageCount: Number(row.inviteeUsageCount || 0),
+      rewardedAt: row.rewardedAt || null,
+      rejectionReason: row.rejectionReason || '',
+      countryCode: row.countryCode || '',
+      countryName: row.countryName || '',
+    };
+  });
+  const pendingRewardMinor = referrals
+    .filter((item) => ['pending', 'qualified'].includes(item.status))
+    .reduce((sum, item) => sum + Number(item.rewardAmountMinor || 0), 0);
   return {
     codes,
+    referrals,
     stats: {
       total: stats.reduce((sum, row) => sum + row.count, 0),
       pending: byStatus.pending || 0,
@@ -231,6 +363,17 @@ async function listReferralCodes({ ownerType, ownerId }) {
       rewarded: byStatus.rewarded || 0,
       rejected: byStatus.rejected || 0,
       points: stats.reduce((sum, row) => sum + Number(row.points || 0), 0),
+      used: referrals.filter((item) => item.inviteeUsedApp).length,
+      connected: referrals.filter((item) => item.inviteeConnected).length,
+      pendingRewardMinor,
+      rewardAmountMinor: settings.rewardAmountMinor,
+      minPayoutMinor: settings.minPayoutMinor,
+      maxInvitesPerDay: settings.maxInvitesPerDay,
+      todayInvites,
+      remainingToday: Math.max(0, settings.maxInvitesPerDay - todayInvites),
+      requireVerifiedAccount: settings.requireVerifiedAccount,
+      currency: settings.currency || REFERRAL_CURRENCY,
+      wallet,
     },
   };
 }

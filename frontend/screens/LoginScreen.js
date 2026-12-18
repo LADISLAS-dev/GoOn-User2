@@ -20,6 +20,14 @@ import { useLanguage } from '../context/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { resetPassword, signInWithApple, signInWithGoogle, signInWithPhoneToken } from '../services/authService';
 import { startPhoneAuth, verifyPhoneAuth } from '../services/api';
+import {
+  DEFAULT_PHONE_COUNTRY,
+  PHONE_COUNTRIES,
+  buildPhoneE164,
+  findPhoneCountryByInternationalNumber,
+  getFlagEmoji,
+  getPhoneCountryName,
+} from '../constants/phoneCountries';
 import { Svg, Defs, LinearGradient, Stop, Rect, RadialGradient } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -75,7 +83,7 @@ function AuthBackdrop() {
 }
 
 export default function LoginScreen({ navigation }) {
-  const { login, isLoading, continueAsGuest } = useUser();
+  const { login, resendVerification, continueAsGuest } = useUser();
   const { t, language } = useLanguage();
   const isFrench = language === 'fr';
   const legalLang = language === 'es' || language === 'pt' || language === 'ar' ? language : null;
@@ -467,8 +475,15 @@ export default function LoginScreen({ navigation }) {
   const [recoveryMessage, setRecoveryMessage] = useState('');
   const [recoveryError, setRecoveryError] = useState('');
   const [authError, setAuthError] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
+  const [resendLoading, setResendLoading] = useState(false);
+  const [resendMessage, setResendMessage] = useState('');
   const [socialLoading, setSocialLoading] = useState(null);
   const [phoneModalVisible, setPhoneModalVisible] = useState(false);
+  const [phoneCountry, setPhoneCountry] = useState(DEFAULT_PHONE_COUNTRY);
+  const [countrySearch, setCountrySearch] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [phoneCode, setPhoneCode] = useState('');
   const [phoneStep, setPhoneStep] = useState('phone');
@@ -490,10 +505,28 @@ export default function LoginScreen({ navigation }) {
     if (String(res?.errorCode || '').toUpperCase() === 'ACCOUNT_DELETED') {
       return deletedMessage;
     }
+    if (String(res?.errorCode || '').toUpperCase() === 'EMAIL_NOT_VERIFIED') {
+      return t('loginEmailNotVerified');
+    }
 
     const rawError = String(res?.error || '');
     if (/account has been deleted|cannot sign in anymore|cannot be used anymore/i.test(rawError)) {
       return deletedMessage;
+    }
+    if (/auth\/invalid-email|invalid email|adresse e-?mail invalide|email invalide/i.test(rawError)) {
+      return t('invalidEmail');
+    }
+    if (/auth\/unverified-email|email not verified|email non v[eé]rifi[eé]/i.test(rawError)) {
+      return t('loginEmailNotVerified');
+    }
+    if (/auth\/(user-not-found|wrong-password|invalid-credential|invalid-login-credentials|missing-password)|mot de passe incorrect|wrong password/i.test(rawError)) {
+      return t('loginInvalidCredentials');
+    }
+    if (/auth\/too-many-requests|too many attempts/i.test(rawError)) {
+      return t('loginTooManyAttempts');
+    }
+    if (/auth\/network-request-failed|network error|network request failed|timeout/i.test(rawError)) {
+      return t('loginNetworkError');
     }
 
     return rawError || t('loginFailed', 'Unable to sign in. Please check your credentials and try again.');
@@ -822,14 +855,70 @@ export default function LoginScreen({ navigation }) {
   const selectedLegalDoc = legalLang ? translateLegalDoc(selectedLegalDocRaw, legalLang) : selectedLegalDocRaw;
 
   const handleLogin = async () => {
+    if (loginLoading) return;
+    const cleanEmail = email.trim().toLowerCase();
     setAuthError('');
-    const res = await login(email, password);
+    setEmailError('');
 
+    if (!cleanEmail) {
+      setEmailError(t('invalidEmail'));
+      return;
+    }
+    if (!emailRegex.test(cleanEmail)) {
+      setEmailError(t('invalidEmail'));
+      return;
+    }
+
+    setNeedsEmailVerification(false);
+    setResendMessage('');
+
+    setLoginLoading(true);
+    let res;
+    try {
+      res = await login(cleanEmail, password);
+    } finally {
+      setLoginLoading(false);
+    }
+
+    if (res && !res.success) {
+      const message = resolveAuthErrorMessage(res);
+      if (String(res.errorCode || '').toUpperCase() === 'EMAIL_NOT_VERIFIED') {
+        setNeedsEmailVerification(true);
+        setAuthError(message);
+      } else if (message === t('invalidEmail')) {
+        setEmailError(message);
+      } else {
+        setAuthError(message);
+      }
+      console.log(message);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+      setEmailError(t('invalidEmail'));
+      return;
+    }
+    if (!password) {
+      setAuthError(t('loginInvalidCredentials'));
+      return;
+    }
+
+    setResendLoading(true);
+    setAuthError('');
+    setResendMessage('');
+    const res = await resendVerification(cleanEmail, password);
     if (!res.success) {
       const message = resolveAuthErrorMessage(res);
       setAuthError(message);
-      console.log(message);
+    } else if (res.verified) {
+      setNeedsEmailVerification(false);
+      setResendMessage(t('verificationAlreadyVerifiedSignIn'));
+    } else {
+      setResendMessage(t('verificationEmailResent'));
     }
+    setResendLoading(false);
   };
 
   const openRecovery = () => {
@@ -895,19 +984,44 @@ export default function LoginScreen({ navigation }) {
     setPhoneStep('phone');
     setPhoneError('');
     setPhoneMessage('');
+    setCountrySearch('');
     setPhoneModalVisible(true);
   };
 
   const closePhoneModal = () => {
     if (phoneLoading) return;
     setPhoneModalVisible(false);
+    setPhoneStep('phone');
     setPhoneError('');
     setPhoneMessage('');
   };
 
+  const handlePhoneNumberChange = (value) => {
+    const raw = String(value || '');
+    if (raw.trim().startsWith('+')) {
+      const detected = findPhoneCountryByInternationalNumber(raw);
+      if (detected?.country) {
+        setPhoneCountry(detected.country);
+        setPhoneNumber(detected.nationalNumber);
+        if (phoneError) setPhoneError('');
+        return;
+      }
+    }
+    setPhoneNumber(raw.replace(/[^\d\s]/g, '').slice(0, 16));
+    if (phoneError) setPhoneError('');
+  };
+
+  const handleSelectCountry = (country) => {
+    setPhoneCountry(country);
+    setCountrySearch('');
+    setPhoneStep('phone');
+    if (phoneError) setPhoneError('');
+  };
+
   const handleSendPhoneCode = async () => {
-    const normalized = phoneNumber.replace(/[\s()-]/g, '');
-    if (!/^\+?\d{8,15}$/.test(normalized)) {
+    const nationalDigits = String(phoneNumber || '').replace(/\D/g, '').replace(/^0+/, '');
+    const normalized = buildPhoneE164(phoneCountry, nationalDigits);
+    if (nationalDigits.length < 6 || nationalDigits.length > 12 || !/^\+\d{8,15}$/.test(normalized)) {
       setPhoneError(t('phoneAuthInvalidPhone'));
       return;
     }
@@ -916,8 +1030,7 @@ export default function LoginScreen({ navigation }) {
     setPhoneError('');
     setPhoneMessage('');
     try {
-      const res = await startPhoneAuth(normalized);
-      if (res?.phoneNumber) setPhoneNumber(res.phoneNumber);
+      await startPhoneAuth(normalized);
       setPhoneStep('code');
       setPhoneCode('');
       setPhoneMessage(t('phoneAuthSent'));
@@ -938,13 +1051,15 @@ export default function LoginScreen({ navigation }) {
       return;
     }
 
+    const normalized = buildPhoneE164(phoneCountry, phoneNumber);
     setPhoneLoading(true);
     setPhoneError('');
     try {
-      const res = await verifyPhoneAuth(phoneNumber.trim(), phoneCode.trim());
+      const res = await verifyPhoneAuth(normalized, phoneCode.trim());
       if (!res?.customToken) throw new Error('missing custom token');
       await signInWithPhoneToken(res.customToken);
       setPhoneModalVisible(false);
+      setPhoneStep('phone');
       setPhoneError('');
       setPhoneMessage('');
     } catch (error) {
@@ -995,7 +1110,15 @@ export default function LoginScreen({ navigation }) {
     }
   };
 
-  const isDisabled = !email || !password || isLoading;
+  const isDisabled = !email.trim() || !password || loginLoading;
+  const isCountryStep = phoneStep === 'country';
+  const normalizedCountrySearch = countrySearch.trim().toLowerCase();
+  const filteredPhoneCountries = PHONE_COUNTRIES.filter((country) => {
+    if (!normalizedCountrySearch) return true;
+    return `${country.fr} ${country.en} ${country.dial} +${country.dial} ${country.iso}`
+      .toLowerCase()
+      .includes(normalizedCountrySearch);
+  });
 
   return (
     <KeyboardAvoidingView
@@ -1030,7 +1153,11 @@ export default function LoginScreen({ navigation }) {
             {/* EMAIL */}
             <Text style={styles.label}>{t('email')}</Text>
             <Pressable
-              style={[styles.inputShell, focusedField === 'email' && styles.inputShellFocused]}
+              style={[
+                styles.inputShell,
+                focusedField === 'email' && styles.inputShellFocused,
+                !!emailError && styles.inputShellError,
+              ]}
               onPress={() => emailRef.current?.focus()}
             >
               <Ionicons
@@ -1047,6 +1174,9 @@ export default function LoginScreen({ navigation }) {
                 onChangeText={(value) => {
                   setEmail(value);
                   if (authError) setAuthError('');
+                  if (emailError) setEmailError('');
+                  if (needsEmailVerification) setNeedsEmailVerification(false);
+                  if (resendMessage) setResendMessage('');
                 }}
                 style={styles.input}
                 autoCapitalize="none"
@@ -1057,9 +1187,19 @@ export default function LoginScreen({ navigation }) {
                 returnKeyType="next"
                 onSubmitEditing={() => passwordRef.current?.focus()}
                 onFocus={() => setFocusedField('email')}
-                onBlur={() => setFocusedField((current) => (current === 'email' ? null : current))}
+                onBlur={() => {
+                  setFocusedField((current) => (current === 'email' ? null : current));
+                  const clean = email.trim();
+                  if (clean && !emailRegex.test(clean)) setEmailError(t('invalidEmail'));
+                }}
               />
             </Pressable>
+            {!!emailError ? (
+              <View style={styles.fieldErrorRow}>
+                <Ionicons name="alert-circle-outline" size={14} color="#C0392B" />
+                <Text style={styles.fieldErrorText}>{emailError}</Text>
+              </View>
+            ) : null}
 
             {/* PASSWORD */}
             <Text style={styles.label}>{t('password')}</Text>
@@ -1081,6 +1221,7 @@ export default function LoginScreen({ navigation }) {
                 onChangeText={(value) => {
                   setPassword(value);
                   if (authError) setAuthError('');
+                  if (resendMessage) setResendMessage('');
                 }}
                 secureTextEntry={secure}
                 style={styles.input}
@@ -1121,7 +1262,7 @@ export default function LoginScreen({ navigation }) {
                 isDisabled && styles.buttonDisabled,
               ]}
             >
-              {isLoading ? (
+              {loginLoading ? (
                 <ActivityIndicator color="#fff" />
               ) : (
                 <>
@@ -1136,6 +1277,27 @@ export default function LoginScreen({ navigation }) {
                 <Ionicons name="alert-circle" size={16} color="#B42318" />
                 <Text style={styles.authErrorText}>{authError}</Text>
               </View>
+            ) : null}
+
+            {needsEmailVerification ? (
+              <TouchableOpacity
+                onPress={handleResendVerification}
+                disabled={resendLoading}
+                activeOpacity={0.82}
+                style={styles.resendButton}
+              >
+                {resendLoading ? (
+                  <ActivityIndicator size="small" color="#7421A8" />
+                ) : (
+                  <Ionicons name="mail-outline" size={17} color="#7421A8" />
+                )}
+                <Text style={styles.resendButtonText}>
+                  {resendLoading ? t('verificationSending') : t('verificationResendButton')}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            {!!resendMessage ? (
+              <Text style={styles.resendSuccessText}>{resendMessage}</Text>
             ) : null}
 
             {/* FOOTER OPTIONS */}
@@ -1216,94 +1378,200 @@ export default function LoginScreen({ navigation }) {
         transparent
         onRequestClose={closePhoneModal}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <Pressable style={styles.modalBackdropTouchable} onPress={closePhoneModal} />
-          <Pressable style={styles.recoverySheet} onPress={() => {}}>
+          <View style={styles.recoverySheet}>
             <View style={styles.sheetHandle} />
 
             <View style={styles.sheetHeader}>
+              {isCountryStep ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    setCountrySearch('');
+                    setPhoneStep('phone');
+                  }}
+                  disabled={phoneLoading}
+                  activeOpacity={0.8}
+                  style={styles.sheetBackButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('phoneAuthBack')}
+                >
+                  <Ionicons name="arrow-back" size={21} color="#7421A8" />
+                </TouchableOpacity>
+              ) : null}
               <View style={styles.sheetHeaderText}>
-                <Text style={styles.sheetTitle}>{t('phoneAuthTitle')}</Text>
-                <Text style={styles.sheetSubtitle}>{t('phoneAuthSubtitle')}</Text>
+                <Text style={styles.sheetTitle}>
+                  {isCountryStep ? t('phoneAuthCountryTitle') : t('phoneAuthTitle')}
+                </Text>
+                <Text style={styles.sheetSubtitle}>
+                  {isCountryStep ? t('phoneAuthCountrySubtitle') : t('phoneAuthSubtitle')}
+                </Text>
               </View>
               <TouchableOpacity onPress={closePhoneModal} disabled={phoneLoading} activeOpacity={0.8}>
                 <Text style={styles.closeBtn}>{t('close')}</Text>
               </TouchableOpacity>
             </View>
 
-            <View style={styles.formCard}>
-              <Text style={styles.sectionLabel}>{t('phoneAuthPhoneLabel')}</Text>
-              <TextInput
-                placeholder={t('phoneAuthPhonePlaceholder')}
-                placeholderTextColor="#7C7C93"
-                value={phoneNumber}
-                onChangeText={setPhoneNumber}
-                style={styles.recoveryInput}
-                keyboardType="phone-pad"
-                autoCorrect={false}
-                editable={phoneStep === 'phone' && !phoneLoading}
-              />
-
-              {phoneStep === 'code' ? (
-                <>
-                  <Text style={[styles.sectionLabel, { marginTop: 14 }]}>{t('phoneAuthCodeLabel')}</Text>
+            {isCountryStep ? (
+              <View style={styles.countryPickerBody}>
+                <View style={styles.countrySearchShell}>
+                  <Ionicons name="search-outline" size={18} color="#8B7A9F" />
                   <TextInput
-                    placeholder={t('phoneAuthCodePlaceholder')}
-                    placeholderTextColor="#7C7C93"
-                    value={phoneCode}
-                    onChangeText={setPhoneCode}
-                    style={styles.recoveryInput}
-                    keyboardType="number-pad"
-                    maxLength={6}
+                    placeholder={t('phoneAuthCountrySearch')}
+                    placeholderTextColor="#A39DAD"
+                    value={countrySearch}
+                    onChangeText={setCountrySearch}
+                    style={styles.countrySearchInput}
+                    autoCapitalize="none"
                     autoCorrect={false}
-                    editable={!phoneLoading}
+                    returnKeyType="search"
                   />
-                </>
-              ) : null}
+                  {countrySearch ? (
+                    <TouchableOpacity
+                      onPress={() => setCountrySearch('')}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityRole="button"
+                    >
+                      <Ionicons name="close-circle" size={18} color="#B9AEC9" />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
 
-              {!!phoneError ? <Text style={styles.errorText}>{phoneError}</Text> : null}
-              {!!phoneMessage ? <Text style={styles.successText}>{phoneMessage}</Text> : null}
-
-              {phoneStep === 'phone' ? (
-                <TouchableOpacity
-                  onPress={handleSendPhoneCode}
-                  disabled={phoneLoading}
-                  style={[styles.recoveryButton, phoneLoading && styles.recoveryButtonDisabled]}
-                  activeOpacity={0.86}
+                <ScrollView
+                  style={styles.countryList}
+                  contentContainerStyle={styles.countryListContent}
+                  keyboardShouldPersistTaps="handled"
+                  keyboardDismissMode="on-drag"
+                  showsVerticalScrollIndicator={false}
+                  nestedScrollEnabled
                 >
-                  {phoneLoading ? (
-                    <ActivityIndicator color="#fff" />
+                  {filteredPhoneCountries.map((country) => {
+                    const selected = country.iso === phoneCountry.iso;
+                    return (
+                      <TouchableOpacity
+                        key={country.iso}
+                        style={[styles.countryRow, selected && styles.countryRowSelected]}
+                        onPress={() => handleSelectCountry(country)}
+                        activeOpacity={0.75}
+                      >
+                        <Text style={styles.countryFlag}>{getFlagEmoji(country.iso)}</Text>
+                        <Text style={styles.countryName} numberOfLines={1}>
+                          {getPhoneCountryName(country, language)}
+                        </Text>
+                        <Text style={styles.countryDial}>+{country.dial}</Text>
+                        {selected ? <Ionicons name="checkmark-circle" size={19} color="#8B2FC9" /> : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : (
+              <ScrollView
+                style={styles.sheetBodyScroll}
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.sheetScroll}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+                nestedScrollEnabled
+              >
+                <View style={styles.formCard}>
+                  <Text style={styles.sectionLabel}>{t('phoneAuthPhoneLabel')}</Text>
+                  <View style={styles.phoneRow}>
+                    <TouchableOpacity
+                      style={styles.countrySelector}
+                      onPress={() => {
+                        setCountrySearch('');
+                        setPhoneStep('country');
+                      }}
+                      disabled={phoneStep !== 'phone' || phoneLoading}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('phoneAuthCountryLabel')}
+                    >
+                      <Text style={styles.countrySelectorFlag}>{getFlagEmoji(phoneCountry.iso)}</Text>
+                      <Text style={styles.countrySelectorDial}>+{phoneCountry.dial}</Text>
+                      <Ionicons name="chevron-down" size={15} color="#7421A8" />
+                    </TouchableOpacity>
+                    <TextInput
+                      placeholder={t('phoneAuthPhonePlaceholder')}
+                      placeholderTextColor="#7C7C93"
+                      value={phoneNumber}
+                      onChangeText={handlePhoneNumberChange}
+                      style={[styles.recoveryInput, styles.phoneNumberInput]}
+                      keyboardType="phone-pad"
+                      autoCorrect={false}
+                      editable={phoneStep === 'phone' && !phoneLoading}
+                    />
+                  </View>
+
+                  {phoneStep === 'code' ? (
+                    <>
+                      <Text style={[styles.sectionLabel, { marginTop: 14 }]}>{t('phoneAuthCodeLabel')}</Text>
+                      <TextInput
+                        placeholder={t('phoneAuthCodePlaceholder')}
+                        placeholderTextColor="#7C7C93"
+                        value={phoneCode}
+                        onChangeText={(value) => {
+                          setPhoneCode(value.replace(/\D/g, '').slice(0, 6));
+                          if (phoneError) setPhoneError('');
+                        }}
+                        style={styles.recoveryInput}
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        autoCorrect={false}
+                        editable={!phoneLoading}
+                      />
+                    </>
+                  ) : null}
+
+                  {!!phoneError ? <Text style={styles.errorText}>{phoneError}</Text> : null}
+                  {!!phoneMessage ? <Text style={styles.successText}>{phoneMessage}</Text> : null}
+
+                  {phoneStep === 'phone' ? (
+                    <TouchableOpacity
+                      onPress={handleSendPhoneCode}
+                      disabled={phoneLoading}
+                      style={[styles.recoveryButton, phoneLoading && styles.recoveryButtonDisabled]}
+                      activeOpacity={0.86}
+                    >
+                      {phoneLoading ? (
+                        <ActivityIndicator color="#fff" />
+                      ) : (
+                        <Text style={styles.recoveryButtonText}>{t('phoneAuthSendCode')}</Text>
+                      )}
+                    </TouchableOpacity>
                   ) : (
-                    <Text style={styles.recoveryButtonText}>{t('phoneAuthSendCode')}</Text>
+                    <>
+                      <TouchableOpacity
+                        onPress={handleVerifyPhoneCode}
+                        disabled={phoneLoading}
+                        style={[styles.recoveryButton, phoneLoading && styles.recoveryButtonDisabled]}
+                        activeOpacity={0.86}
+                      >
+                        {phoneLoading ? (
+                          <ActivityIndicator color="#fff" />
+                        ) : (
+                          <Text style={styles.recoveryButtonText}>{t('phoneAuthVerify')}</Text>
+                        )}
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={handleSendPhoneCode}
+                        disabled={phoneLoading}
+                        style={styles.secondaryButton}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.secondaryButtonText}>{t('phoneAuthResend')}</Text>
+                      </TouchableOpacity>
+                    </>
                   )}
-                </TouchableOpacity>
-              ) : (
-                <>
-                  <TouchableOpacity
-                    onPress={handleVerifyPhoneCode}
-                    disabled={phoneLoading}
-                    style={[styles.recoveryButton, phoneLoading && styles.recoveryButtonDisabled]}
-                    activeOpacity={0.86}
-                  >
-                    {phoneLoading ? (
-                      <ActivityIndicator color="#fff" />
-                    ) : (
-                      <Text style={styles.recoveryButtonText}>{t('phoneAuthVerify')}</Text>
-                    )}
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={handleSendPhoneCode}
-                    disabled={phoneLoading}
-                    style={styles.secondaryButton}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={styles.secondaryButtonText}>{t('phoneAuthResend')}</Text>
-                  </TouchableOpacity>
-                </>
-              )}
-            </View>
-          </Pressable>
-        </View>
+                </View>
+              </ScrollView>
+            )}
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal
@@ -1312,9 +1580,12 @@ export default function LoginScreen({ navigation }) {
         transparent
         onRequestClose={closeRecovery}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <Pressable style={styles.modalBackdropTouchable} onPress={closeRecovery} />
-          <Pressable style={styles.recoverySheet} onPress={() => {}}>
+          <View style={styles.recoverySheet}>
             <View style={styles.sheetHandle} />
 
             <View style={styles.sheetHeader}>
@@ -1328,6 +1599,7 @@ export default function LoginScreen({ navigation }) {
             </View>
 
             <ScrollView
+              style={styles.sheetBodyScroll}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.sheetScroll}
               keyboardShouldPersistTaps="handled"
@@ -1403,8 +1675,8 @@ export default function LoginScreen({ navigation }) {
                 <Text style={styles.sheetNoteText}>{t('recoverySecurityText')}</Text>
               </View>
             </ScrollView>
-          </Pressable>
-        </View>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal
@@ -1577,6 +1849,25 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 0 },
   },
+  inputShellError: {
+    backgroundColor: '#FFF8F7',
+    borderColor: '#E5484D',
+  },
+  fieldErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: -8,
+    marginBottom: 14,
+    marginLeft: 2,
+  },
+  fieldErrorText: {
+    flex: 1,
+    color: '#C0392B',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
   inputIcon: {
     marginRight: 10,
   },
@@ -1636,6 +1927,32 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     lineHeight: 17,
+  },
+  resendButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#D9D2E8',
+    backgroundColor: '#FAF6FF',
+  },
+  resendButtonText: {
+    color: '#7421A8',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  resendSuccessText: {
+    color: '#237A4A',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+    marginTop: 10,
+    textAlign: 'center',
   },
   footer: {
     flexDirection: 'row',
@@ -2166,6 +2483,19 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderColor: '#D9D2E8',
     maxHeight: '88%',
+    flexShrink: 1,
+  },
+  sheetBodyScroll: {
+    flexShrink: 1,
+  },
+  sheetBackButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F3EAFB',
+    marginTop: 2,
   },
   sheetHandle: {
     alignSelf: 'center',
@@ -2272,6 +2602,87 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#D9D2E8',
     fontSize: 15,
+  },
+  phoneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  countrySelector: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D9D2E8',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    minHeight: 50,
+  },
+  countrySelectorFlag: {
+    fontSize: 20,
+  },
+  countrySelectorDial: {
+    color: '#251A34',
+    fontWeight: '800',
+    fontSize: 15,
+  },
+  phoneNumberInput: {
+    flex: 1,
+    minHeight: 50,
+  },
+  countryPickerBody: {
+    flexShrink: 1,
+  },
+  countrySearchShell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F7F5FA',
+    borderWidth: 1,
+    borderColor: '#D9D2E8',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+  },
+  countrySearchInput: {
+    flex: 1,
+    paddingVertical: 11,
+    color: '#251A34',
+    fontSize: 15,
+  },
+  countryList: {
+    flexShrink: 1,
+    maxHeight: 400,
+  },
+  countryListContent: {
+    paddingBottom: 8,
+  },
+  countryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    marginBottom: 2,
+  },
+  countryRowSelected: {
+    backgroundColor: '#F3EAFB',
+  },
+  countryFlag: {
+    fontSize: 22,
+  },
+  countryName: {
+    flex: 1,
+    color: '#251A34',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  countryDial: {
+    color: '#7421A8',
+    fontSize: 14,
+    fontWeight: '800',
   },
   errorText: {
     color: '#C0392B',

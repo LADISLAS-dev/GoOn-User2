@@ -21,6 +21,7 @@ const HelpArticle = require('../models/HelpArticle');
 const FeatureFlag = require('../models/FeatureFlag');
 const { getMerchantOnboarding, getUserOnboarding, updateMerchantOnboarding, updateUserOnboarding } = require('../services/growthOnboardingService');
 const referral = require('../services/growthReferralService');
+const rewardService = require('../services/growthReferralRewardService');
 const transfer = require('../services/growthDataTransferService');
 const marketing = require('../services/growthMarketingService');
 const platform = require('../services/growthPlatformService');
@@ -71,13 +72,20 @@ test('referrals enforce caps, block self-referral and track rewards', { skip: !e
   await assert.rejects(() => referral.acceptReferral({ code: 'UNKNOWN1', inviteeUserId: invitee._id }));
   const code = await referral.createReferralCode({ ownerType: 'user', ownerId: owner._id, maxUses: 1 });
   await assert.rejects(() => referral.acceptReferral({ code: code.code, inviteeUserId: owner._id }));
-  const accepted = await referral.acceptReferral({ code: code.code, inviteeUserId: invitee._id, inviteeEmail: invitee.email });
+  const accepted = await referral.acceptReferral({ code: code.code, inviteeUserId: invitee._id, inviteeEmail: invitee.email, country: 'FR', timezone: 'Europe/Paris' });
   assert.equal(accepted.status, 'qualified');
+  assert.equal(accepted.rewardAmountMinor, 500);
+  assert.equal(accepted.countryCode, 'FR');
   await assert.rejects(() => referral.acceptReferral({ code: code.code, inviteeUserId: invitee._id }));
+  const pendingStats = await referral.listReferralCodes({ ownerType: 'user', ownerId: owner._id });
+  assert.equal(pendingStats.stats.qualified, 1);
+  assert.equal(pendingStats.stats.wallet.availableMinor, 0);
+  assert.equal(pendingStats.referrals.length, 1);
+  await rewardService.recordInviteeActivity(invitee._id, '/growth/invites');
   const stats = await referral.listReferralCodes({ ownerType: 'user', ownerId: owner._id });
-  assert.equal(stats.stats.qualified, 1);
-  const rewarded = await referral.markReferralRewarded(accepted._id);
-  assert.equal(rewarded.status, 'rewarded');
+  assert.equal(stats.stats.rewarded, 1);
+  assert.equal(stats.stats.wallet.availableMinor, 500);
+  assert.equal(stats.referrals[0].inviteeUsedApp, true);
 });
 
 test('marketing automation never sends a draft and sends only after approval', { skip: !enabled }, async () => {

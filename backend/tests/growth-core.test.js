@@ -57,6 +57,19 @@ test('referral codes are valid, unique-looking and self-referral is blocked', ()
   assert.ok(fraud.flags.includes('self_referral'));
   assert.ok(fraud.flags.includes('disposable_email'));
   assert.equal(evaluateReferralFraud({ inviterId: 'a', inviteeUserId: 'b', recentInvites: 1 }).blocked, false);
+  const networkFraud = evaluateReferralFraud({ inviterId: 'a', inviteeUserId: 'b', sameIp: true, sameDevice: true });
+  assert.equal(networkFraud.blocked, true);
+  assert.ok(networkFraud.flags.includes('same_network'));
+  assert.ok(networkFraud.flags.includes('same_device'));
+  const phoneFraud = evaluateReferralFraud({ inviterId: 'a', inviteeUserId: 'b', samePhone: true });
+  assert.equal(phoneFraud.blocked, true);
+  assert.ok(phoneFraud.flags.includes('same_phone'));
+  const unverified = evaluateReferralFraud({ inviterId: 'a', inviteeUserId: 'b', unverified: true });
+  assert.equal(unverified.blocked, false);
+  assert.equal(unverified.score, 50);
+  assert.ok(unverified.flags.includes('unverified_account'));
+  const dailyLimit = evaluateReferralFraud({ inviterId: 'a', inviteeUserId: 'b', recentInvites: 3, maxInvitesPerDay: 3 });
+  assert.ok(dailyLimit.flags.includes('daily_limit'));
 });
 
 test('CSV parsing handles quotes, commas and line breaks', () => {

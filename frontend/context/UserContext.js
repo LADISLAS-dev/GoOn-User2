@@ -5,7 +5,13 @@ import * as Notifications from 'expo-notifications';
 import { auth } from '../services/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 
-import { registerUser, loginUser, logoutUser } from '../services/authService';
+import {
+  registerUser,
+  loginUser,
+  logoutUser,
+  resendVerificationEmail as resendVerificationEmailRequest,
+  checkEmailVerification,
+} from '../services/authService';
 import { getPushRuntimeContext, registerForPushNotifications } from '../services/notificationService';
 import {
   createUserProfile,
@@ -53,6 +59,9 @@ const buildDeletedAccountAuthError = (message) => ({
   errorCode: 'ACCOUNT_DELETED',
   error: message,
 });
+
+const requiresEmailVerification = (firebaseUser) =>
+  Boolean(firebaseUser?.email) && firebaseUser.emailVerified !== true && !firebaseUser?.phoneNumber;
 
 const PUSH_ALERT_LANGUAGE_CODES = ['en', 'fr', 'es', 'pt', 'zh', 'hi', 'ar', 'bn', 'ru', 'ja', 'de', 'id', 'ur'];
 
@@ -474,8 +483,9 @@ export const UserProvider = ({ children }) => {
           const parsed = JSON.parse(stored);
           const currentUid = auth.currentUser?.uid;
 
-          // Ignore stale cached user if it belongs to a different Firebase account.
-          if (!currentUid || (parsed.firebaseUid && parsed.firebaseUid !== currentUid)) {
+          // Ignore stale cached user if it belongs to a different Firebase account
+          // or if the email address is not verified yet.
+          if (!currentUid || requiresEmailVerification(auth.currentUser) || (parsed.firebaseUid && parsed.firebaseUid !== currentUid)) {
             await AsyncStorage.removeItem('user');
           } else {
             setUser(normalizeUserForClient(parsed));
@@ -494,6 +504,14 @@ export const UserProvider = ({ children }) => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       try {
         if (fbUser) {
+          if (requiresEmailVerification(fbUser)) {
+            setUser(null);
+            setIsAuthenticated(false);
+            setIsGuest(true);
+            await AsyncStorage.removeItem('user').catch(() => {});
+            return;
+          }
+
           const blockedByLocalDelete = await isLocallyDeletedAccount(fbUser?.uid, fbUser?.email || '');
           if (blockedByLocalDelete) {
             await handleDeletedAccountState({
@@ -624,17 +642,65 @@ export const UserProvider = ({ children }) => {
     };
   }, [isAuthenticated, user?._id, syncPushTokenSafely, refreshPushReadiness]);
 
-  // REGISTER - Plus de paramètre "role" !
+  // REGISTER - creates the Firebase account and sends the verification link first.
+  // The GoOn profile and the session open only after the email is verified.
   const register = async (email, password, name) => {
-    setIsLoading(true);
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(name || '').trim();
 
     try {
-      const firebaseUser = await registerUser(email, password);
-      const blockedByLocalDelete = await isLocallyDeletedAccount(firebaseUser?.uid, firebaseUser?.email || email);
+      const { user: firebaseUser, verificationSent } = await registerUser(cleanEmail, password, cleanName);
+      const blockedByLocalDelete = await isLocallyDeletedAccount(firebaseUser?.uid, firebaseUser?.email || cleanEmail);
       if (blockedByLocalDelete) {
         await handleDeletedAccountState({
           firebaseUid: firebaseUser?.uid,
-          email: firebaseUser?.email || email,
+          email: firebaseUser?.email || cleanEmail,
+        });
+        return buildDeletedAccountAuthError('This account has been deleted and cannot be used anymore.');
+      }
+
+      return {
+        success: true,
+        verificationRequired: true,
+        email: cleanEmail,
+        name: cleanName,
+        verificationSent: verificationSent !== false,
+      };
+    } catch (e) {
+      if (isAccountDeletedError(e)) {
+        await handleDeletedAccountState({
+          firebaseUid: '',
+          email: cleanEmail,
+        });
+        return buildDeletedAccountAuthError('This account has been deleted and cannot be used anymore.');
+      }
+
+      return {
+        success: false,
+        errorCode: String(e?.code || e?.response?.data?.code || ''),
+        error: e.response?.data?.error || e.message,
+      };
+    }
+  };
+
+  const verifyEmailAndCompleteRegistration = async ({ email, password, name }) => {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(name || '').trim();
+
+    try {
+      const check = await checkEmailVerification(cleanEmail, password);
+      if (!check?.verified || !check.user) {
+        return { success: false, errorCode: 'EMAIL_NOT_VERIFIED', error: 'Email not verified' };
+      }
+
+      const firebaseUser = check.user;
+      const accountEmail = firebaseUser.email || cleanEmail;
+      const accountName = cleanName || firebaseUser.displayName || accountEmail.split('@')[0];
+      const blockedByLocalDelete = await isLocallyDeletedAccount(firebaseUser?.uid, accountEmail);
+      if (blockedByLocalDelete) {
+        await handleDeletedAccountState({
+          firebaseUid: firebaseUser?.uid,
+          email: accountEmail,
         });
         return buildDeletedAccountAuthError('This account has been deleted and cannot be used anymore.');
       }
@@ -642,11 +708,10 @@ export const UserProvider = ({ children }) => {
       try {
         const pushToken = await registerForPushNotifications();
         const language = await resolvePushAlertLanguage();
-
         const rawMongoUser = await createUserProfile({
           firebaseUid: firebaseUser.uid,
-          email,
-          name,
+          email: accountEmail,
+          name: accountName,
           language,
           expoPushToken: pushToken || undefined,
         });
@@ -664,7 +729,7 @@ export const UserProvider = ({ children }) => {
         if (isAccountDeletedError(syncErr)) {
           await handleDeletedAccountState({
             firebaseUid: firebaseUser?.uid,
-            email: firebaseUser?.email || email,
+            email: accountEmail,
           });
           return buildDeletedAccountAuthError('This account has been deleted and cannot be used anymore.');
         }
@@ -672,8 +737,8 @@ export const UserProvider = ({ children }) => {
         console.warn('Register MongoDB sync failed:', syncErr.message);
         const fallback = normalizeUserForClient({
           firebaseUid: firebaseUser.uid,
-          email,
-          name,
+          email: accountEmail,
+          name: accountName,
         });
         await AsyncStorage.setItem('user', JSON.stringify(fallback));
         setUser(fallback);
@@ -685,25 +750,41 @@ export const UserProvider = ({ children }) => {
       if (isAccountDeletedError(e)) {
         await handleDeletedAccountState({
           firebaseUid: '',
-          email,
+          email: cleanEmail,
         });
         return buildDeletedAccountAuthError('This account has been deleted and cannot be used anymore.');
       }
 
       return {
         success: false,
+        errorCode: String(e?.code || e?.response?.data?.code || ''),
         error: e.response?.data?.error || e.message,
       };
-    } finally {
-      setIsLoading(false);
+    }
+  };
+
+  const resendVerification = async (email, password) => {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    try {
+      const result = await resendVerificationEmailRequest(cleanEmail, password);
+      return { success: true, verified: Boolean(result?.verified) };
+    } catch (e) {
+      return {
+        success: false,
+        errorCode: String(e?.code || e?.response?.data?.code || ''),
+        error: e.response?.data?.error || e.message,
+      };
     }
   };
 
   // LOGIN - Inchangé
   const login = async (email, password) => {
-    setIsLoading(true);
     try {
       const firebaseUser = await loginUser(email, password);
+      if (requiresEmailVerification(firebaseUser)) {
+        try { await logoutUser(); } catch (_) {}
+        return { success: false, errorCode: 'EMAIL_NOT_VERIFIED', error: 'Email not verified' };
+      }
       const blockedByLocalDelete = await isLocallyDeletedAccount(firebaseUser?.uid, firebaseUser?.email || email);
       if (blockedByLocalDelete) {
         await handleDeletedAccountState({
@@ -770,10 +851,9 @@ export const UserProvider = ({ children }) => {
 
       return {
         success: false,
+        errorCode: String(e?.code || e?.response?.data?.code || ''),
         error: e.response?.data?.error || e.message,
       };
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -969,6 +1049,8 @@ export const UserProvider = ({ children }) => {
         pushReadiness,
         login,
         register,
+        verifyEmailAndCompleteRegistration,
+        resendVerification,
         logout,
         continueAsGuest,
         enterGuestMode,

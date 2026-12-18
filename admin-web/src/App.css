@@ -5014,3 +5014,49 @@ button.live-user-row:focus-visible { outline: 2px solid #8B2FC9; outline-offset:
 .console-shell .notification-menu {
   z-index: 61;
 }
+
+/* Referral & payouts admin panel */
+.referral-admin-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.referral-admin-toolbar .module-search { flex: 1 1 280px; }
+.referral-admin-filter { flex: 0 0 180px; width: 180px; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #FFFFFF; color: var(--ink); font-size: 12px; }
+.referral-admin-table table { min-width: 1380px; }
+.referral-admin-table-compact table { min-width: 1080px; }
+.referral-admin-nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.referral-admin-table td small.referral-admin-sub { display: block; margin-top: 4px; color: var(--muted); font-size: 10.5px; line-height: 1.35; }
+.referral-admin-person { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.referral-admin-person b { color: var(--ink); font-size: 12px; }
+.referral-admin-person small { color: var(--muted); font-size: 10.5px; line-height: 1.35; word-break: break-word; }
+.referral-admin-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.referral-admin-small-button { min-height: 32px !important; padding: 0 10px !important; font-size: 10.5px !important; border-radius: 8px !important; gap: 5px; white-space: nowrap; display: inline-flex; align-items: center; }
+.referral-admin-forms .growth-form label { display: flex; flex-direction: column; gap: 6px; color: var(--ink-soft); font-size: 11px; font-weight: 600; }
+.referral-admin-forms .growth-form select { height: 38px; min-width: 0; max-width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #FFFFFF; color: var(--ink); font-size: 12px; }
+.referral-admin-forms .growth-form button { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.referral-admin-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.referral-admin-check { display: flex !important; flex-direction: row !important; align-items: center; gap: 8px; font-size: 11.5px !important; }
+@media (max-width: 760px) {
+  .referral-admin-toolbar .module-search { flex-basis: 100%; }
+  .referral-admin-filter { flex: 1 1 100%; width: 100%; }
+  .referral-admin-form-row { grid-template-columns: minmax(0, 1fr); }
+}
+.referral-admin-settings-form { display: flex; flex-direction: column; gap: 12px; }
+.referral-admin-settings-form label { display: flex; flex-direction: column; gap: 6px; color: var(--ink-soft); font-size: 11px; font-weight: 600; }
+.referral-admin-settings-form input[type="number"] { height: 38px; width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #FFFFFF; color: var(--ink); font-size: 12px; }
+.referral-admin-form-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.referral-admin-settings-checks { display: flex; flex-direction: column; gap: 7px; }
+.referral-admin-provider-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 11px; background: #FAF8FC; border: 1px solid var(--line); border-radius: 9px; }
+.referral-admin-provider-row small { flex-basis: 100%; }
+.referral-admin-link { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin-top: 2px; padding: 0; border: 0; background: transparent; color: #7A1FA2; font-size: 10px; font-weight: 700; cursor: pointer; }
+.referral-admin-link:hover { text-decoration: underline; }
+.referral-admin-error-text { color: #B42318 !important; }
+.referral-admin-drawer-backdrop { position: fixed; inset: 0; z-index: 120; display: flex; justify-content: flex-end; background: rgba(20, 16, 26, 0.42); }
+.referral-admin-drawer { width: min(960px, 100%); height: 100%; overflow-y: auto; background: #F7F4FA; padding: 20px 22px 32px; box-shadow: -18px 0 40px rgba(20, 16, 26, 0.2); }
+.referral-admin-drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.referral-admin-drawer-head h2 { margin: 4px 0; font-size: 20px; color: var(--ink); }
+.referral-admin-drawer-head p { margin: 0; color: var(--muted); font-size: 11.5px; }
+.referral-admin-drawer h3 { margin: 18px 0 8px; font-size: 13px; color: var(--ink); }
+.referral-admin-detail-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 760px) {
+  .referral-admin-form-row-3 { grid-template-columns: minmax(0, 1fr); }
+  .referral-admin-detail-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .referral-admin-drawer { padding: 16px 14px 28px; }
+}

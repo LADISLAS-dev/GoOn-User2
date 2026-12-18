@@ -23,6 +23,28 @@ function readAppLanguage(req) {
   return APP_LANGUAGE_CODES.has(base) ? base : '';
 }
 
+function readAppCountry(req) {
+  const raw = String(req.headers?.['x-country-code'] || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(raw) ? raw : '';
+}
+
+function readAppTimezone(req) {
+  const raw = String(req.headers?.['x-timezone'] || '').trim();
+  return /^[A-Za-z0-9_+\-/]{1,64}$/.test(raw) ? raw.slice(0, 64) : '';
+}
+
+function readAppDeviceId(req) {
+  const raw = String(req.headers?.['x-device-id'] || '').trim();
+  return /^[A-Za-z0-9_.:-]{6,128}$/.test(raw) ? raw : '';
+}
+
+function hashIdentifier(value = '') {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized) return '';
+  const salt = String(process.env.DELETED_ACCOUNT_EMAIL_SALT || 'goon-referral-anti-fraud-salt');
+  return crypto.createHash('sha256').update(`${salt}:${normalized}`).digest('hex');
+}
+
 const hashEmail = (value = '') => {
   const normalized = String(value || '').trim().toLowerCase();
   if (!normalized) return '';
@@ -43,6 +65,10 @@ module.exports = async (req, res, next) => {
     }
 
     const appLanguage = readAppLanguage(req);
+    const appCountry = readAppCountry(req);
+    const appTimezone = readAppTimezone(req);
+    const appDeviceIdHash = hashIdentifier(readAppDeviceId(req));
+    const appIpHash = hashIdentifier(req.ip || '');
     const decodedToken = await admin.auth().verifyIdToken(token, CHECK_REVOKED_FIREBASE_TOKENS);
 
     const normalizedEmail = String(decodedToken?.email || '').trim().toLowerCase();
@@ -128,11 +154,28 @@ module.exports = async (req, res, next) => {
 
     const userRecord = await User.findOneAndUpdate(
       { firebaseUid: decodedToken.uid },
-      { lastActiveAt: new Date(), ...(appLanguage ? { language: appLanguage } : {}) },
+      {
+        lastActiveAt: new Date(),
+        ...(appLanguage ? { language: appLanguage } : {}),
+        ...(appCountry ? { country: appCountry } : {}),
+        ...(appTimezone ? { timezone: appTimezone } : {}),
+        ...(appDeviceIdHash ? { lastDeviceIdHash: appDeviceIdHash } : {}),
+        ...(appIpHash ? { lastIpHash: appIpHash } : {}),
+      },
       { new: false }
     ).select('+adminAccessStatus').lean();
     if (userRecord?.adminAccessStatus === 'suspended') {
       return res.status(403).json({ error: 'Le compte est suspendu par le support GoOn.', code: 'ACCOUNT_SUSPENDED' });
+    }
+
+    if (userRecord?._id) {
+      try {
+        require('../services/growthReferralRewardService')
+          .recordInviteeActivity(userRecord._id, req.path || '')
+          .catch(() => {});
+      } catch (_) {
+        // Referral activity tracking must never block authentication.
+      }
     }
 
     req.user = decodedToken; // uid ici

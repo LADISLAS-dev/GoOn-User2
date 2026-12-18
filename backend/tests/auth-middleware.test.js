@@ -15,6 +15,7 @@ function setup({ verificationError, userRecord = {}, deletedMarker = null, env =
     } }) },
     '../models/User': { findOneAndUpdate: () => query(userRecord) },
     '../models/DeletedAccount': { findOne: () => query(deletedMarker) },
+    '../services/growthReferralRewardService': { recordInviteeActivity: async () => null },
     crypto: require('node:crypto'),
   };
   const moduleUnderTest = { exports: {} };

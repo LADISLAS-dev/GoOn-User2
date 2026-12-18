@@ -12,6 +12,7 @@ import { API_BASE, apiRequest, downloadApiFile, queryString, uploadAttachment } 
 import GamificationPanel from './GamificationPanel'
 import AIPanel from './AIPanel'
 import GrowthPanel from './GrowthPanel'
+import ReferralAdminPanel from './ReferralAdminPanel'
 import EnterprisePanel from './EnterprisePanel'
 import IntegrationsPanel from './IntegrationsPanel'
 import HeaderDecorationPanel from './HeaderDecorationPanel'
@@ -38,6 +39,7 @@ const navigation = [
   { id: 'payments', label: 'Payments', icon: CreditCard, available: true },
   { id: 'catalog', label: 'Catalog', icon: Package, available: true },
   { id: 'rewards', label: 'GoOn Rewards', icon: Gift, available: true },
+  { id: 'referrals', label: 'Parrainage & paiements', icon: Gift, available: true },
   { id: 'gamification', label: 'Gamification', icon: Trophy, available: true },
   { id: 'ai', label: 'AI Intelligence', icon: Sparkles, available: true },
   { id: 'growth', label: 'Growth & Launch', icon: Rocket, available: true },
@@ -307,6 +309,7 @@ function App() {
           {section === 'orders' && <OrdersPage tokenUser={user} />}
           {section === 'subscriptions' && <SubscriptionsPage tokenUser={user} />}
           {section === 'rewards' && <RewardsPage tokenUser={user} />}
+          {section === 'referrals' && <ReferralAdminPanel tokenUser={user} />}
           {section === 'gamification' && <GamificationPanel tokenUser={user} />}
           {section === 'ai' && <AIPanel tokenUser={user} />}
           {section === 'growth' && <GrowthPanel tokenUser={user} />}

@@ -5,6 +5,7 @@ import { auth } from './firebase';
 import { API_URL } from '../env';
 import { isCompanyPubliclyVisible } from '../utils/companyVisibility';
 import { geocodeNativeDiscoveryAddress } from '../utils/discoveryLocation';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import secureStorage from './secureStorage';
 import { createOfflineCacheAdapter } from './offlineApiCache';
 export { subscribeOfflineApiCache } from './offlineApiCache';
@@ -123,6 +124,48 @@ export const setActiveAppLanguage = (language) => {
   activeAppLanguage = /^[a-z]{2,3}$/.test(normalized) ? normalized : '';
 };
 
+function detectDeviceCountry() {
+  try {
+    const locale = Intl.DateTimeFormat().resolvedOptions().locale || '';
+    const parts = String(locale).split(/[-_]/);
+    for (let index = 1; index < parts.length; index += 1) {
+      if (/^[A-Za-z]{2}$/.test(parts[index])) return parts[index].toUpperCase();
+    }
+  } catch (_) {
+    // Ignore unavailable Intl locale data.
+  }
+  return '';
+}
+
+function detectDeviceTimezone() {
+  try {
+    return String(Intl.DateTimeFormat().resolvedOptions().timeZone || '').slice(0, 64);
+  } catch (_) {
+    return '';
+  }
+}
+
+const DEVICE_COUNTRY_CODE = detectDeviceCountry();
+const DEVICE_TIMEZONE = detectDeviceTimezone();
+let deviceIdPromise = null;
+function detectDeviceId() {
+  if (!deviceIdPromise) {
+    deviceIdPromise = (async () => {
+      try {
+        let id = await AsyncStorage.getItem('goon_device_id');
+        if (!id) {
+          id = `goon-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+          await AsyncStorage.setItem('goon_device_id', id);
+        }
+        return id;
+      } catch (_) {
+        return '';
+      }
+    })();
+  }
+  return deviceIdPromise;
+}
+
 // LOG REQUEST
 api.interceptors.request.use(async (req) => {
   if (!req.headers) {
@@ -131,6 +174,21 @@ api.interceptors.request.use(async (req) => {
 
   if (activeAppLanguage) {
     req.headers['X-App-Language'] = activeAppLanguage;
+  }
+
+  if (DEVICE_COUNTRY_CODE) {
+    req.headers['X-Country-Code'] = DEVICE_COUNTRY_CODE;
+  }
+
+  if (DEVICE_TIMEZONE) {
+    req.headers['X-Timezone'] = DEVICE_TIMEZONE;
+  }
+
+  try {
+    const deviceId = await detectDeviceId();
+    if (deviceId) req.headers['X-Device-Id'] = deviceId;
+  } catch (_) {
+    // Device identification is optional for referral anti-fraud.
   }
 
   if (!req.headers.Authorization && auth.currentUser) {
@@ -2021,6 +2079,21 @@ export const acceptGrowthInvite = async (code) => {
 
 export const revokeGrowthInvite = async (codeId) => {
   const res = await api.post(`/growth/invites/${encodeURIComponent(codeId)}/revoke`);
+  return res.data?.data;
+};
+
+export const getGrowthReferralPayouts = async () => {
+  const res = await api.get('/growth/referral-payouts');
+  return res.data?.data || { wallet: {}, minPayoutMinor: 1000, payoutRequests: [], payouts: [] };
+};
+
+export const createGrowthReferralPayoutRequest = async (payload = {}) => {
+  const res = await api.post('/growth/referral-payouts', payload);
+  return res.data?.data;
+};
+
+export const cancelGrowthReferralPayoutRequest = async (requestId) => {
+  const res = await api.post(`/growth/referral-payouts/${encodeURIComponent(requestId)}/cancel`);
   return res.data?.data;
 };
 

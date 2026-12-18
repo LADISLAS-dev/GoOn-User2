@@ -3,6 +3,8 @@ import {
   GoogleAuthProvider,
   OAuthProvider,
   createUserWithEmailAndPassword,
+  reload,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithCredential,
   signInWithCustomToken,
@@ -28,11 +30,67 @@ const makeAuthError = (code, message) => {
 
 let googleConfigured = false;
 
-export const registerUser = async (email, password) => {
+export const registerUser = async (email, password, displayName = '') => {
   const response =
     await createUserWithEmailAndPassword(auth, email, password);
+  const user = response.user;
+  let verificationSent = true;
 
-  return response.user;
+  const cleanName = String(displayName || '').trim();
+  if (cleanName) {
+    try {
+      await updateProfile(user, { displayName: cleanName });
+    } catch (_) {}
+  }
+
+  try {
+    await sendEmailVerification(user);
+  } catch (_) {
+    // The account exists: the verification screen lets the user send the link again.
+    verificationSent = false;
+  }
+
+  try {
+    await signOut(auth);
+  } catch (_) {}
+
+  return { user, verificationSent };
+};
+
+/**
+ * Signs in just long enough to resend the Firebase verification link.
+ * The session is closed again so an unverified account never enters the app.
+ */
+export const resendVerificationEmail = async (email, password) => {
+  const response = await signInWithEmailAndPassword(auth, email, password);
+  const user = response.user;
+
+  await reload(user).catch(() => {});
+  if (user.emailVerified === true) {
+    await signOut(auth).catch(() => {});
+    return { verified: true };
+  }
+
+  await sendEmailVerification(user);
+  await signOut(auth).catch(() => {});
+  return { verified: false };
+};
+
+/**
+ * Checks whether the user clicked the verification link.
+ * Keeps the Firebase session open only when the email is verified.
+ */
+export const checkEmailVerification = async (email, password) => {
+  const response = await signInWithEmailAndPassword(auth, email, password);
+  const user = response.user;
+
+  await reload(user).catch(() => {});
+  if (user.emailVerified === true) {
+    return { verified: true, user };
+  }
+
+  await signOut(auth).catch(() => {});
+  return { verified: false, user };
 };
 
 export const loginUser = async (email, password) => {

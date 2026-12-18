@@ -33,6 +33,12 @@ const AUDIT_ACTIONS = new Set([
   'rewards.suspicious_award', 'rewards.daily_limit_reached',
   'rewards.suspicious_award.update_attempt', 'rewards.suspicious_award.update',
   'rewards.recovery.run_attempt', 'rewards.recovery.run',
+  'referral.approve_attempt', 'referral.approve', 'referral.reject_attempt', 'referral.reject',
+  'referral.wallet.adjust_attempt', 'referral.wallet.adjust',
+  'referral.payout.create_attempt', 'referral.payout.create', 'referral.payout.paid_attempt', 'referral.payout.paid', 'referral.payout.cancel_attempt', 'referral.payout.cancel',
+  'referral.payout.auto_attempt', 'referral.payout.auto',
+  'referral.payout_request.approve_attempt', 'referral.payout_request.approve', 'referral.payout_request.reject_attempt', 'referral.payout_request.reject',
+  'referral.settings.update_attempt', 'referral.settings.update', 'referral.backfill_attempt', 'referral.backfill',
   'loyalty.reward_offer.create_attempt', 'loyalty.reward_offer.create', 'loyalty.reward_offer.update_attempt', 'loyalty.reward_offer.update', 'loyalty.reward_offer.archive_attempt', 'loyalty.reward_offer.archive', 'loyalty.reward_redemption.confirm',
   'merchant.campaign.create', 'merchant.campaign.update', 'merchant.campaign.send', 'merchant.campaign.cancel',
   'merchant.review.reply', 'merchant.review.hide', 'merchant.review.report',
@@ -93,6 +99,7 @@ const AUDIT_ENTITY_TYPES = new Set([
   'business_memory_node', 'business_memory_relation', 'memory_access_policy', 'memory_embedding',
   'knowledge_document', 'knowledge_chunk', 'knowledge_embedding',
   'ai_quality_score', 'ai_feedback', 'ai_usage_analytics', 'business_insight',
+  'growth_referral', 'referral_wallet', 'referral_wallet_transaction', 'referral_payout', 'referral_payout_request', 'referral_settings',
 ]);
 
 const PLATFORM_ACTIONS = new Set([
@@ -115,6 +122,12 @@ const PLATFORM_ACTIONS = new Set([
   'rewards.suspicious_award.update_attempt', 'rewards.suspicious_award.update',
   'rewards.recovery.run_attempt', 'rewards.recovery.run',
   'rewards.points_claim.resolve_attempt', 'rewards.points_claim.resolve', 'rewards.points_claim.reject_attempt', 'rewards.points_claim.reject',
+  'referral.approve_attempt', 'referral.approve', 'referral.reject_attempt', 'referral.reject',
+  'referral.wallet.adjust_attempt', 'referral.wallet.adjust',
+  'referral.payout.create_attempt', 'referral.payout.create', 'referral.payout.paid_attempt', 'referral.payout.paid', 'referral.payout.cancel_attempt', 'referral.payout.cancel',
+  'referral.payout.auto_attempt', 'referral.payout.auto',
+  'referral.payout_request.approve_attempt', 'referral.payout_request.approve', 'referral.payout_request.reject_attempt', 'referral.payout_request.reject',
+  'referral.settings.update_attempt', 'referral.settings.update', 'referral.backfill_attempt', 'referral.backfill',
   'gamification.level.create', 'gamification.level.update', 'gamification.level.delete', 'gamification.level.seed',
   'gamification.badge.create', 'gamification.badge.update', 'gamification.badge.delete', 'gamification.badge.seed',
   'gamification.mission.create', 'gamification.mission.update', 'gamification.mission.delete', 'gamification.mission.seed',
@@ -163,6 +176,7 @@ const AUDIT_FIELDS = new Set([
   'customer', 'promotionCode', 'discountMinor', 'loyaltyPointsRedeemed', 'loyaltyDiscountMinor', 'fulfillmentType',
   'deliveryAddress', 'deliveryFeeMinor', 'sourceSalesOrderId', 'confirm', 'cancel', 'confirmedAt', 'dueAt', 'issuedAt',
   'sourceType', 'teamCallRoom', 'reviewNote', 'fixedPoints', 'outcome', 'version', 'executedAt', 'lastError',
+  'availableMinor', 'lifetimeEarnedMinor', 'lifetimePaidMinor', 'rewardAmountMinor', 'destination', 'note', 'countryCode',
 ]);
 
 function buildAuditLogRecord(req, event) {
