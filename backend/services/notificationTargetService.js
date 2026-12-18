@@ -7,7 +7,13 @@ const NOTIFICATION_METADATA_FIELDS = new Set([
   'businessCount', 'orderNumber', 'listingId', 'supportTicketId', 'requesterType',
   'mediaUrl', 'mediaType', 'campaignId',
   // Team video call: room link and label for the notification card.
-  'meetingUrl', 'roomCode', 'roomLabel',
+  'meetingUrl', 'roomCode', 'roomLabel', 'callType', 'callSessionId',
+  // Personal agenda reminders open the client's personal agenda.
+  'personalAppointmentId', 'videoLink',
+  // Personal AI assistant notifications open the assistant screen section.
+  'personalAssistantId', 'personalBriefId', 'personalSuggestionId', 'personalSection',
+  // Meeting-start prompt: ask the owner to record the meeting in one tap.
+  'personalMeetingRecordingPrompt', 'autoStartRecording', 'appointmentTitle', 'appointmentStartAt',
   // GoOn Rewards centre: category, kind and linked ids.
   'category', 'kind', 'claimId', 'redemptionId', 'offerId', 'sourceType', 'sourceId', 'points', 'status',
 ]);

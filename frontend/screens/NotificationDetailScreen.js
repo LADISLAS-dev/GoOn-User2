@@ -15,6 +15,8 @@ import { getNotificationById, recordNotificationInteraction } from '../services/
 import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
 
+const GOON_LOGO = require('../assets/icon.png');
+
 const CATEGORY = {
   BUSINESS: { Icon: Building2, color: '#176B55', fr: 'Entreprise', en: 'Business' },
   BUSINESS_EVENT: { Icon: CalendarDays, color: '#D65A32', fr: 'Événement', en: 'Event' },
@@ -301,10 +303,8 @@ export default function NotificationDetailScreen({ route, navigation }) {
               {imageUri ? (
                 <Image source={{ uri: imageUri }} style={styles.mediaCard} resizeMode="cover" />
               ) : (
-                <View style={[styles.mediaCard, styles.heroFallback, { backgroundColor: `${category.color}12` }]}>
-                  <View style={[styles.heroFallbackIcon, { backgroundColor: `${category.color}18` }]}>
-                    <CategoryIcon size={34} color={category.color} />
-                  </View>
+                <View style={[styles.mediaCard, styles.heroFallback]}>
+                  <Image source={GOON_LOGO} style={styles.heroGoonLogo} resizeMode="contain" />
                 </View>
               )}
 
@@ -417,7 +417,8 @@ const styles = StyleSheet.create({
   announcementImage: { width: '100%', height: '100%' },
   mediaHint: { position: 'absolute', right: 12, bottom: 12, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: 'rgba(25, 23, 29, 0.58)' },
   mediaHintText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
-  heroFallback: { alignItems: 'center', justifyContent: 'center' },
+  heroFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
+  heroGoonLogo: { width: 132, height: 132, borderRadius: 28 },
   heroFallbackIcon: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
 
   announcementBanner: {

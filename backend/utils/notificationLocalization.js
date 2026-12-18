@@ -423,6 +423,15 @@ function buildAppointmentReminderCopy(language, minutes, kind = 'reminder') {
   };
 }
 
+function buildPersonalAppointmentReminderCopy(language, minutes, title = '') {
+  const base = buildAppointmentReminderCopy(language, minutes, 'reminder');
+  const safeTitle = String(title || '').trim();
+  return {
+    title: base.title,
+    message: safeTitle ? `${safeTitle} · ${base.message}` : base.message,
+  };
+}
+
 function buildDigestCopy(language, totalCount, byType = {}) {
   const pack = getLanguagePack(language);
   const messageCount = Number(byType.message || 0);
@@ -634,6 +643,7 @@ module.exports = {
   buildAppointmentCreatedTitle,
   buildAppointmentReminderCopy,
   buildAppointmentStatusUpdateCopy,
+  buildPersonalAppointmentReminderCopy,
   buildDigestCopy,
   buildGamificationNotificationCopy,
   buildRewardNotificationCopy,

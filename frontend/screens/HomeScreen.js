@@ -40,7 +40,6 @@ import * as Location from 'expo-location';
 import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { shouldUseNativeVideo } from '../utils/nativeVideoSupport';
-import FallbackVideoPlayer from '../components/FallbackVideoPlayer';
 import { Swipeable } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
@@ -1169,19 +1168,8 @@ function BannerVideo({
 
   if (!uri) return null;
   if (!nativeVideoEnabled) {
-    if (!isActive) return <View style={style} pointerEvents="none" />;
-    return (
-      <FallbackVideoPlayer
-        uri={uri}
-        style={style}
-        contentFit={contentFit}
-        muted={muted}
-        looping={looping}
-        autoPlay={autoPlay}
-        controls={nativeControls}
-        isActive={isActive}
-      />
-    );
+    // Expo Go / iOS simulator: keep the Cloudinary poster visible instead of an empty black WebView.
+    return null;
   }
 
   return (
@@ -2659,6 +2647,8 @@ export default function HomeScreen({ onProAccessValidated } = {}) {
       items: [
         { key: 'payment-methods', icon: CreditCard, label: tr('drawerPaymentMethods', activeLanguage === 'fr' ? 'Mes cartes' : 'My cards'), onPress: () => openScreenFromDrawer('PaymentMethods') },
         { key: 'my-orders', icon: ClipboardList, label: tr('drawerMyOrders', activeLanguage === 'fr' ? 'Mes commandes' : 'My orders'), onPress: () => openScreenFromDrawer('MyOrders') },
+        { key: 'my-agenda', icon: CalendarDays, label: activeLanguage === 'fr' ? 'Mes rendez-vous' : 'My appointments', onPress: () => openScreenFromDrawer(isGuest ? 'Login' : 'MyAgenda') },
+        { key: 'my-ai-assistant', icon: Sparkles, label: activeLanguage === 'fr' ? 'Mon assistant IA' : 'My AI Assistant', onPress: () => openScreenFromDrawer(isGuest ? 'Login' : 'MyAIAssistant') },
         { key: 'goon-rewards', icon: Gift, label: 'GoOn Rewards', onPress: () => openScreenFromDrawer(isGuest ? 'Login' : 'GoOnRewards') },
         { key: 'messages', icon: MessageCircle, label: t('tabMessages'), onPress: openDrawerMessages },
         { key: 'bookings', icon: CalendarDays, label: t('bookings'), onPress: openDrawerBookings },

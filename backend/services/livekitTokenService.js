@@ -1,4 +1,4 @@
-const { AccessToken } = require('livekit-server-sdk');
+const { AccessToken, RoomServiceClient } = require('livekit-server-sdk');
 
 const ROOM_NAME_PATTERN = /^goon-[a-z0-9-]{4,64}$/;
 const CALL_TYPES = new Set(['audio', 'video']);
@@ -103,13 +103,44 @@ async function createLiveKitAccessToken({
   };
 }
 
+function roomNameFromUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  let candidate = raw;
+  try {
+    candidate = decodeURIComponent(new URL(raw).pathname.split('/').filter(Boolean).pop() || '');
+  } catch (_) {
+    candidate = raw.split('/').filter(Boolean).pop() || raw;
+  }
+  const normalized = normalizeRoomName(candidate.replace(/[^a-zA-Z0-9-]/g, ''));
+  return isValidRoomName(normalized) ? normalized : '';
+}
+
+// Closes a LiveKit room so every connected participant is disconnected.
+async function endLiveKitRoom(roomName, { env = process.env } = {}) {
+  const normalizedRoom = normalizeRoomName(roomName);
+  if (!isValidRoomName(normalizedRoom)) return { ended: false, reason: 'invalid_room' };
+  const config = getLiveKitConfig(env);
+  if (!config.configured) return { ended: false, reason: 'not_configured' };
+  try {
+    const httpUrl = config.url.replace(/^ws/i, 'http');
+    const client = new RoomServiceClient(httpUrl, config.apiKey, config.apiSecret);
+    await client.deleteRoom(normalizedRoom);
+    return { ended: true };
+  } catch (error) {
+    return { ended: false, reason: error?.message || 'delete_failed' };
+  }
+}
+
 module.exports = {
   CALL_TYPES,
   DEFAULT_TOKEN_TTL,
   ROOM_NAME_PATTERN,
   createLiveKitAccessToken,
+  endLiveKitRoom,
   getLiveKitConfig,
   isValidRoomName,
   normalizeLiveKitUrl,
   normalizeRoomName,
+  roomNameFromUrl,
 };

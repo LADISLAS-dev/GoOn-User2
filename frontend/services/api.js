@@ -385,6 +385,26 @@ export const getCompanyAppointmentStats = async (companyId) => {
   return res.data?.stats || null;
 };
 
+export const getMyAgenda = async () => {
+  const res = await api.get('/appointments/mine/agenda');
+  return res.data?.data || { appointments: [], personal: [] };
+};
+
+export const createPersonalAppointment = async (payload) => {
+  const res = await api.post('/appointments/personal', payload);
+  return res.data?.data || null;
+};
+
+export const updatePersonalAppointment = async (id, payload) => {
+  const res = await api.patch(`/appointments/personal/${encodeURIComponent(id)}`, payload);
+  return res.data?.data || null;
+};
+
+export const deletePersonalAppointment = async (id) => {
+  const res = await api.delete(`/appointments/personal/${encodeURIComponent(id)}`);
+  return res.data;
+};
+
 export const getCompanyBookingSettings = async (companyId) => {
   const res = await api.get(`/companies/${encodeURIComponent(companyId)}/booking-settings`);
   return {
@@ -1629,6 +1649,42 @@ export const requestLiveKitTokenApi = async ({ roomName, callType = 'video' } = 
   return data;
 };
 
+export const startCallSessionApi = async ({ companyId, receiverId, callType = 'video', callUrl, language } = {}) => {
+  const res = await api.post('/calls/sessions', { companyId, receiverId, callType, callUrl, language });
+  return res.data?.data || res.data;
+};
+
+export const getIncomingCallSessionsApi = async () => {
+  const res = await api.get('/calls/sessions/incoming');
+  const data = res.data?.data || res.data;
+  return Array.isArray(data) ? data : [];
+};
+
+export const getCallSessionApi = async (sessionId) => {
+  const res = await api.get(`/calls/sessions/${encodeURIComponent(sessionId)}`);
+  return res.data?.data || res.data;
+};
+
+export const acceptCallSessionApi = async (sessionId) => {
+  const res = await api.post(`/calls/sessions/${encodeURIComponent(sessionId)}/accept`);
+  return res.data?.data || res.data;
+};
+
+export const declineCallSessionApi = async (sessionId) => {
+  const res = await api.post(`/calls/sessions/${encodeURIComponent(sessionId)}/decline`);
+  return res.data?.data || res.data;
+};
+
+export const endCallSessionApi = async (sessionId) => {
+  const res = await api.post(`/calls/sessions/${encodeURIComponent(sessionId)}/end`);
+  return res.data?.data || res.data;
+};
+
+export const inviteToCallSessionApi = async ({ roomUrl, userIds, callType } = {}) => {
+  const res = await api.post('/calls/invite', { roomUrl, userIds, callType });
+  return res.data?.data || res.data;
+};
+
 // --- Messaging -------------------------------------------------------------
 // The chat screens call these five functions. They were missing from this file,
 // so every message list stayed empty ("getMessages is not a function").
@@ -1994,6 +2050,626 @@ export const markForYouRecommendation = async (recommendationId, action = 'click
   const res = await api.post(`/ai/for-you/${encodeURIComponent(recommendationId)}/${safeAction}`);
   return res.data;
 };
+
+// MEETING INTELLIGENCE (Phase 2.5)
+const meetingPath = (sessionId, suffix = '') => `/meetings/sessions/${encodeURIComponent(sessionId)}${suffix}`;
+
+export const getMeetingIntelligence = async (sessionId) => {
+  const res = await api.get(meetingPath(sessionId, '/intelligence'));
+  return res.data?.data || null;
+};
+
+export const runMeetingIntelligence = async (sessionId, options = {}) => {
+  const res = await api.post(meetingPath(sessionId, '/intelligence/run'), { force: options.force === true });
+  return res.data?.data || null;
+};
+
+export const getMeetingSummaries = async (sessionId) => {
+  const res = await api.get(meetingPath(sessionId, '/summaries'));
+  return res.data?.data || null;
+};
+
+export const getMeetingActions = async (sessionId) => {
+  const res = await api.get(meetingPath(sessionId, '/actions'));
+  return res.data?.data || { actions: [] };
+};
+
+export const getMeetingDecisions = async (sessionId) => {
+  const res = await api.get(meetingPath(sessionId, '/decisions'));
+  return res.data?.data || { decisions: [] };
+};
+
+export const getMeetingRisks = async (sessionId) => {
+  const res = await api.get(meetingPath(sessionId, '/risks'));
+  return res.data?.data || { risks: [] };
+};
+
+export const getMeetingOpportunities = async (sessionId) => {
+  const res = await api.get(meetingPath(sessionId, '/opportunities'));
+  return res.data?.data || { opportunities: [] };
+};
+
+export const getMeetingFollowUps = async (sessionId) => {
+  const res = await api.get(meetingPath(sessionId, '/follow-ups'));
+  return res.data?.data || { followUps: {} };
+};
+
+export const getMeetingCoach = async (sessionId) => {
+  const res = await api.get(meetingPath(sessionId, '/coach'));
+  return res.data?.data || { coach: {} };
+};
+
+export const getMeetingAnalytics = async (sessionId) => {
+  const res = await api.get(meetingPath(sessionId, '/analytics'));
+  return res.data?.data || { insights: {} };
+};
+
+export const getMeetingMemory = async (sessionId, params = {}) => {
+  const res = await api.get(meetingPath(sessionId, '/memory'), { params });
+  return res.data?.data || { memory: [] };
+};
+
+export const getMeetingTimeline = async (sessionId, params = {}) => {
+  const res = await api.get(meetingPath(sessionId, '/timeline'), { params });
+  return res.data?.data || { timeline: [] };
+};
+
+export const applyMeetingCRMProposal = async (sessionId, payload = {}) => {
+  const res = await api.post(meetingPath(sessionId, '/crm/apply'), payload);
+  return res.data?.data || null;
+};
+
+export const rejectMeetingCRMProposal = async (sessionId) => {
+  const res = await api.post(meetingPath(sessionId, '/crm/reject'));
+  return res.data?.data || null;
+};
+
+// AI EXPERIENCE & BUSINESS BRAIN (Phase 3)
+const aiExperienceUnwrap = (res) => res.data?.data ?? res.data;
+
+export const getAIHomeDashboard = async (params = {}) => {
+  const res = await api.get('/ai/home', { params });
+  return aiExperienceUnwrap(res);
+};
+
+export const getAIHomeWidgets = async (params = {}) => {
+  const res = await api.get('/ai/home/widgets', { params });
+  return aiExperienceUnwrap(res);
+};
+
+export const updateAIHomeWidgets = async (companyId, widgets) => {
+  const res = await api.patch('/ai/home/widgets', { companyId, widgets });
+  return aiExperienceUnwrap(res);
+};
+
+export const getTodayDailyBrief = async (params = {}) => {
+  const res = await api.get('/ai/brief/today', { params });
+  return aiExperienceUnwrap(res);
+};
+
+export const generateDailyBrief = async (companyId, options = {}) => {
+  const res = await api.post('/ai/brief/generate', {
+    companyId,
+    force: options.force === true,
+    timezoneOffsetMinutes: options.timezoneOffsetMinutes,
+  });
+  return aiExperienceUnwrap(res);
+};
+
+export const getDailyBriefHistory = async (companyId, limit = 30) => {
+  const res = await api.get('/ai/brief/history', { params: { companyId, limit } });
+  return aiExperienceUnwrap(res);
+};
+
+export const askBusinessBrain = async (companyId, question, options = {}) => {
+  const res = await api.post('/ai/brain/query', {
+    companyId,
+    question,
+    customerId: options.customerId || undefined,
+    conversationId: options.conversationId || undefined,
+    allowSemantic: options.allowSemantic !== false,
+    useAi: options.useAi === true,
+  });
+  return aiExperienceUnwrap(res);
+};
+
+export const runNaturalLanguageSearch = async (companyId, query, options = {}) => {
+  const res = await api.post('/ai/search/natural', {
+    companyId,
+    query,
+    customerId: options.customerId || undefined,
+    useAi: options.useAi === true,
+  });
+  return aiExperienceUnwrap(res);
+};
+
+export const runGlobalAISearch = async (companyId, query, filters = {}, limit = 60) => {
+  const res = await api.get('/ai/search/global', {
+    params: {
+      companyId,
+      query,
+      types: Array.isArray(filters.types) && filters.types.length ? filters.types.join(',') : undefined,
+      dateFrom: filters.dateFrom || undefined,
+      dateTo: filters.dateTo || undefined,
+      userId: filters.userId || undefined,
+      customerId: filters.customerId || undefined,
+      companyIdFilter: undefined,
+      project: filters.project || undefined,
+      priority: filters.priority || undefined,
+      limit,
+    },
+  });
+  return aiExperienceUnwrap(res);
+};
+
+export const prepareMeetingAI = async (meetingId, companyId, options = {}) => {
+  const res = await api.post(`/ai/meetings/${encodeURIComponent(meetingId)}/prepare`, {
+    companyId,
+    customerId: options.customerId || undefined,
+  });
+  return aiExperienceUnwrap(res);
+};
+
+export const generatePostMeetingAI = async (meetingId, companyId, options = {}) => {
+  const res = await api.post(`/ai/meetings/${encodeURIComponent(meetingId)}/post-meeting`, {
+    companyId,
+    language: options.language || undefined,
+  });
+  return aiExperienceUnwrap(res);
+};
+
+export const validateFollowUpDraftAI = async (meetingId, companyId, channel, approved) => {
+  const res = await api.post(`/ai/meetings/${encodeURIComponent(meetingId)}/follow-up/validate`, {
+    companyId,
+    channel,
+    approved: approved === true,
+  });
+  return aiExperienceUnwrap(res);
+};
+
+export const getRealtimeCoachSuggestions = async (meetingId, companyId, options = {}) => {
+  const res = await api.post(`/ai/meetings/${encodeURIComponent(meetingId)}/coach/suggestions`, {
+    companyId,
+    consentGranted: options.consentGranted === true,
+    consentConfirmed: options.consentConfirmed === true,
+    transcriptExcerpt: options.transcriptExcerpt || '',
+    section: options.section || 'all',
+  });
+  return aiExperienceUnwrap(res);
+};
+
+export const getEnterpriseMemory = async (companyId, params = {}) => {
+  const res = await api.get('/ai/memory', { params: { ...params, companyId } });
+  return aiExperienceUnwrap(res);
+};
+
+export const getEnterpriseMemoryLevels = async (companyId) => {
+  const res = await api.get('/ai/memory/levels', { params: { companyId } });
+  return aiExperienceUnwrap(res);
+};
+
+export const createEnterpriseMemory = async (companyId, payload) => {
+  const res = await api.post('/ai/memory', { companyId, ...payload });
+  return aiExperienceUnwrap(res);
+};
+
+export const updateEnterpriseMemory = async (memoryId, companyId, payload) => {
+  const res = await api.patch(`/ai/memory/${encodeURIComponent(memoryId)}`, { companyId, ...payload });
+  return aiExperienceUnwrap(res);
+};
+
+export const archiveEnterpriseMemory = async (memoryId, companyId) => {
+  const res = await api.delete(`/ai/memory/${encodeURIComponent(memoryId)}`, { params: { companyId } });
+  return aiExperienceUnwrap(res);
+};
+
+export const getSmartAutomations = async (companyId) => {
+  const res = await api.get('/ai/automations', { params: { companyId } });
+  return aiExperienceUnwrap(res);
+};
+
+export const configureSmartAutomation = async (companyId, type, settings = {}) => {
+  const res = await api.post('/ai/automations', { companyId, type, settings });
+  return aiExperienceUnwrap(res);
+};
+
+export const approveSmartAutomation = async (companyId, type) => {
+  const res = await api.post(`/ai/automations/${encodeURIComponent(type)}/approve`, { companyId });
+  return aiExperienceUnwrap(res);
+};
+
+export const rejectSmartAutomation = async (companyId, type) => {
+  const res = await api.post(`/ai/automations/${encodeURIComponent(type)}/reject`, { companyId });
+  return aiExperienceUnwrap(res);
+};
+
+export const configureCompanySmartAutomation = async (companyId, type, enabled = true, settings = {}) => {
+  const res = await api.post('/ai/automations/company-config', {
+    companyId,
+    type,
+    enabled: enabled === true,
+    explicitCompanyApproval: true,
+    settings,
+  });
+  return aiExperienceUnwrap(res);
+};
+
+export const runSmartAutomation = async (companyId, type, input = {}, idempotencyKey = '') => {
+  const res = await api.post(`/ai/automations/${encodeURIComponent(type)}/run`, { companyId, type, input, idempotencyKey });
+  return aiExperienceUnwrap(res);
+};
+
+export const getExecutiveAnalytics = async (companyId, params = {}) => {
+  const res = await api.get('/ai/analytics/executive', { params: { ...params, companyId } });
+  return aiExperienceUnwrap(res);
+};
+
+// ---------------------------------------------------------------------------
+// Phase 4 — AI Action Layer & Intelligent Automation
+// ---------------------------------------------------------------------------
+const aiActionUnwrap = async (promise) => {
+  const res = await promise;
+  return res?.data?.data ?? res?.data ?? res;
+};
+
+export const getApprovalCenter = async (companyId, params = {}) => aiActionUnwrap(
+  api.get('/ai/approval-center', { params: { ...params, companyId } })
+);
+
+export const getPendingAIActions = async (companyId, params = {}) => aiActionUnwrap(
+  api.get('/ai/actions/pending', { params: { ...params, companyId } })
+);
+
+export const getAIActionHistory = async (companyId, params = {}) => aiActionUnwrap(
+  api.get('/ai/actions/history', { params: { ...params, companyId } })
+);
+
+export const getAIActionAnalytics = async (companyId, params = {}) => aiActionUnwrap(
+  api.get('/ai/actions/analytics', { params: { ...params, companyId } })
+);
+
+export const getAIActionTimeline = async (companyId, actionId) => aiActionUnwrap(
+  api.get(`/ai/actions/${encodeURIComponent(actionId)}`, { params: { companyId } })
+);
+
+export const planAIActions = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/actions/plan', { ...payload, companyId })
+);
+
+export const planMeetingAIActions = async (companyId, meetingId, payload = {}) => aiActionUnwrap(
+  api.post(`/ai/meetings/${encodeURIComponent(meetingId)}/actions/plan`, { ...payload, companyId })
+);
+
+export const approveAIAction = async (companyId, actionId, payload = {}) => aiActionUnwrap(
+  api.post(`/ai/actions/${encodeURIComponent(actionId)}/approve`, { ...payload, companyId })
+);
+
+export const modifyAIAction = async (companyId, actionId, payload = {}) => aiActionUnwrap(
+  api.patch(`/ai/actions/${encodeURIComponent(actionId)}`, { ...payload, companyId })
+);
+
+export const rejectAIAction = async (companyId, actionId, payload = {}) => aiActionUnwrap(
+  api.post(`/ai/actions/${encodeURIComponent(actionId)}/reject`, { ...payload, companyId })
+);
+
+export const postponeAIAction = async (companyId, actionId, payload = {}) => aiActionUnwrap(
+  api.post(`/ai/actions/${encodeURIComponent(actionId)}/postpone`, { ...payload, companyId })
+);
+
+export const cancelAIAction = async (companyId, actionId, payload = {}) => aiActionUnwrap(
+  api.post(`/ai/actions/${encodeURIComponent(actionId)}/cancel`, { ...payload, companyId })
+);
+
+export const executeAIAction = async (companyId, actionId) => aiActionUnwrap(
+  api.post(`/ai/actions/${encodeURIComponent(actionId)}/execute`, { companyId })
+);
+
+export const rollbackAIAction = async (companyId, actionId, payload = {}) => aiActionUnwrap(
+  api.post(`/ai/actions/${encodeURIComponent(actionId)}/rollback`, { ...payload, companyId })
+);
+
+export const generateEmailDraft = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/communications/email/draft', { ...payload, companyId })
+);
+
+export const summarizeEmailBeforeSend = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/communications/email/summarize', { ...payload, companyId })
+);
+
+export const adaptEmailTone = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/communications/email/adapt', { ...payload, companyId })
+);
+
+export const generateSmsDraft = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/communications/sms/draft', { ...payload, companyId })
+);
+
+export const generateNotificationDraft = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/communications/notification/draft', { ...payload, companyId })
+);
+
+export const getCommunicationDrafts = async (companyId, params = {}) => aiActionUnwrap(
+  api.get('/ai/communications/drafts', { params: { ...params, companyId } })
+);
+
+export const suggestCalendarSlots = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/calendar/suggest-slots', { ...payload, companyId })
+);
+
+export const prepareCalendarAgenda = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/calendar/prepare-agenda', { ...payload, companyId })
+);
+
+export const detectCalendarConflicts = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/calendar/conflicts', { ...payload, companyId })
+);
+
+export const suggestCrmActions = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/crm/suggest', { ...payload, companyId })
+);
+
+export const getCrmAutopilotConfig = async (companyId) => aiActionUnwrap(
+  api.get('/ai/crm/autopilot', { params: { companyId } })
+);
+
+export const saveCrmAutopilotConfig = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/crm/autopilot-config', { ...payload, companyId })
+);
+
+export const generateAIDocument = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/documents/generate', { ...payload, companyId })
+);
+
+export const getAIWorkflows = async (companyId) => aiActionUnwrap(
+  api.get('/ai/workflows', { params: { companyId } })
+);
+
+export const createAIWorkflow = async (companyId, payload = {}) => aiActionUnwrap(
+  api.post('/ai/workflows', { ...payload, companyId })
+);
+
+export const updateAIWorkflow = async (companyId, workflowId, payload = {}) => aiActionUnwrap(
+  api.patch(`/ai/workflows/${encodeURIComponent(workflowId)}`, { ...payload, companyId })
+);
+
+export const approveAIWorkflow = async (companyId, workflowId) => aiActionUnwrap(
+  api.post(`/ai/workflows/${encodeURIComponent(workflowId)}/approve`, { companyId })
+);
+
+export const rejectAIWorkflow = async (companyId, workflowId) => aiActionUnwrap(
+  api.post(`/ai/workflows/${encodeURIComponent(workflowId)}/reject`, { companyId })
+);
+
+export const triggerAIWorkflow = async (companyId, workflowId, payload = {}) => aiActionUnwrap(
+  api.post(`/ai/workflows/${encodeURIComponent(workflowId)}/trigger`, { ...payload, companyId })
+);
+
+// ---------------------------------------------------------------------------
+// Phase 5 — Autonomous Business AI Platform
+// ---------------------------------------------------------------------------
+const aiBusinessUnwrap = aiActionUnwrap;
+
+export const getAIMemoryGraph = async (companyId, params = {}) => aiBusinessUnwrap(
+  api.get('/ai/memory/graph', { params: { ...params, companyId } })
+);
+
+export const retrieveAIMemories = async (companyId, params = {}) => aiBusinessUnwrap(
+  api.get('/ai/memory/retrieve', { params: { ...params, companyId } })
+);
+
+export const createAIMemoryNode = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/memory/nodes', { ...payload, companyId })
+);
+
+export const createAIMemoryRelation = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/memory/relations', { ...payload, companyId })
+);
+
+export const archiveAIMemoryNode = async (companyId, nodeId, payload = {}) => aiBusinessUnwrap(
+  api.post(`/ai/memory/nodes/${encodeURIComponent(nodeId)}/archive`, { ...payload, companyId })
+);
+
+export const getAIMemoryPolicies = async (companyId) => aiBusinessUnwrap(
+  api.get('/ai/memory/policies', { params: { companyId } })
+);
+
+export const createAIMemoryPolicy = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/memory/policies', { ...payload, companyId })
+);
+
+export const getAIMemoryQuality = async (companyId) => aiBusinessUnwrap(
+  api.get('/ai/memory/quality', { params: { companyId } })
+);
+
+export const queryAIRag = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/rag/query', { ...payload, companyId })
+);
+
+export const indexAIKnowledgeDocument = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/rag/index', { ...payload, companyId })
+);
+
+export const getAIKnowledgeDocuments = async (companyId, params = {}) => aiBusinessUnwrap(
+  api.get('/ai/rag/documents', { params: { ...params, companyId } })
+);
+
+export const getAIExecutiveCopilot = async (companyId, params = {}) => aiBusinessUnwrap(
+  api.get('/ai/executive/copilot', { params: { ...params, companyId } })
+);
+
+export const scheduleAIWorkflow = async (companyId, workflowId, payload = {}) => aiBusinessUnwrap(
+  api.post(`/ai/workflows/${encodeURIComponent(workflowId)}/schedule`, { ...payload, companyId })
+);
+
+export const evaluateAIWorkflowConditions = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/workflows/conditions/evaluate', { ...payload, companyId })
+);
+
+export const detectAIWorkflowAnomalies = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/workflows/anomalies/detect', { ...payload, companyId })
+);
+
+export const getAIWorkflowSchedulerStatus = async (companyId) => aiBusinessUnwrap(
+  api.get('/ai/workflows/scheduler/status', { params: { companyId } })
+);
+
+export const submitAIFeedback = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/feedback', { ...payload, companyId })
+);
+
+export const getAIQuality = async (companyId, params = {}) => aiBusinessUnwrap(
+  api.get('/ai/quality', { params: { ...params, companyId } })
+);
+
+export const evaluateAIQuality = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/quality/evaluate', { ...payload, companyId })
+);
+
+export const processAILearning = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/learning/process', { ...payload, companyId })
+);
+
+export const getAILearning = async (companyId, params = {}) => aiBusinessUnwrap(
+  api.get('/ai/learning', { params: { ...params, companyId } })
+);
+
+export const scanAISecurity = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/security/scan', { ...payload, companyId })
+);
+
+export const enforceAISecurityPolicy = async (companyId, payload = {}) => aiBusinessUnwrap(
+  api.post('/ai/security/enforce', { ...payload, companyId })
+);
+
+export const getAIBusinessAnalytics = async (companyId, params = {}) => aiBusinessUnwrap(
+  api.get('/ai/business/analytics', { params: { ...params, companyId } })
+);
+
+export const getAIBusinessInsights = async (companyId, params = {}) => aiBusinessUnwrap(
+  api.get('/ai/business/insights', { params: { ...params, companyId } })
+);
+
+export const getAIBusinessAnalyticsOverview = async (companyId, params = {}) => aiBusinessUnwrap(
+  api.get('/ai/business/analytics/overview', { params: { ...params, companyId } })
+);
+
+// PERSONAL AI ASSISTANT — Phase 6
+const personalAIUnwrap = async (promise) => {
+  const res = await promise;
+  return res?.data?.data ?? res?.data ?? res;
+};
+
+export const getPersonalAssistant = async (params = {}) => personalAIUnwrap(
+  api.get('/ai/me/assistant', { params })
+);
+
+export const updatePersonalAssistant = async (payload = {}) => personalAIUnwrap(
+  api.patch('/ai/me/assistant', payload)
+);
+
+export const updatePersonalPrivacy = async (payload = {}) => personalAIUnwrap(
+  api.patch('/ai/me/privacy', payload)
+);
+
+export const getPersonalAssistantDashboard = async (params = {}) => personalAIUnwrap(
+  api.get('/ai/me/dashboard', { params })
+);
+
+export const generatePersonalBrief = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/brief/generate', payload)
+);
+
+export const generatePersonalReflection = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/reflection/generate', payload)
+);
+
+export const getPersonalBriefs = async (params = {}) => personalAIUnwrap(
+  api.get('/ai/me/briefs', { params })
+);
+
+export const getPersonalMeetings = async (params = {}) => personalAIUnwrap(
+  api.get('/ai/me/meetings', { params })
+);
+
+export const preparePersonalMeeting = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/meetings/prepare', payload)
+);
+
+export const generatePersonalMeetingReport = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/meetings/report', payload)
+);
+
+export const getPersonalReports = async (params = {}) => personalAIUnwrap(
+  api.get('/ai/me/reports', { params })
+);
+
+export const createPersonalLiveInsights = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/live-insights', payload)
+);
+
+export const getPersonalLiveInsights = async (params = {}) => personalAIUnwrap(
+  api.get('/ai/me/live-insights', { params })
+);
+
+export const getPersonalMemories = async (params = {}) => personalAIUnwrap(
+  api.get('/ai/me/memory', { params })
+);
+
+export const createPersonalMemory = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/memory', payload)
+);
+
+export const deletePersonalMemory = async (id) => personalAIUnwrap(
+  api.delete(`/ai/me/memory/${encodeURIComponent(id)}`)
+);
+
+export const clearPersonalMemories = async () => personalAIUnwrap(
+  api.delete('/ai/me/memory')
+);
+
+export const searchPersonalAI = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/search', payload)
+);
+
+export const getPersonalSuggestions = async (params = {}) => personalAIUnwrap(
+  api.get('/ai/me/suggestions', { params })
+);
+
+export const createPersonalSuggestion = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/suggestions', payload)
+);
+
+export const decidePersonalSuggestion = async (id, decision, payload = {}) => personalAIUnwrap(
+  api.post(`/ai/me/suggestions/${encodeURIComponent(id)}/decide`, { ...payload, decision })
+);
+
+export const getPersonalCoach = async () => personalAIUnwrap(
+  api.get('/ai/me/coach')
+);
+
+export const generatePersonalCoach = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/coach/generate', payload)
+);
+
+export const deletePersonalData = async () => personalAIUnwrap(
+  api.delete('/ai/me/data')
+);
+
+export const startPersonalRecording = async (payload = {}) => personalAIUnwrap(
+  api.post('/ai/me/meetings/recordings/start', payload)
+);
+
+export const getPersonalRecordingUploadUrl = async (meetingId, payload = {}) => personalAIUnwrap(
+  api.post(`/ai/me/meetings/${encodeURIComponent(meetingId)}/recordings/upload-url`, payload)
+);
+
+export const completePersonalRecording = async (meetingId, recordingId, payload = {}) => personalAIUnwrap(
+  api.post(`/ai/me/meetings/${encodeURIComponent(meetingId)}/recordings/${encodeURIComponent(recordingId)}/complete`, payload)
+);
+
+export const getPersonalRecordingStatus = async (meetingId, recordingId, params = {}) => personalAIUnwrap(
+  api.get(`/ai/me/meetings/${encodeURIComponent(meetingId)}/recordings/${encodeURIComponent(recordingId)}/status`, { params })
+);
 
 export default api;
 

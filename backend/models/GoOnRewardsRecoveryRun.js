@@ -40,7 +40,7 @@ const schema = new mongoose.Schema({
   finishedAt: { type: Date, default: null },
   items: { type: [itemSchema], default: [] },
   summary: { type: summarySchema, default: () => ({}) },
-}, { timestamps: true });
+}, { timestamps: true, suppressReservedKeysWarning: true });
 
 schema.index({ status: 1, startedAt: 1 });
 

@@ -38,7 +38,21 @@
           "isAndroidBackgroundLocationEnabled": true
         }
       ],
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow GoOn to record meeting audio.",
+          "enableBackgroundRecording": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#8B2FC9",
+          "defaultChannel": "default"
+        }
+      ],
       "expo-asset",
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc",

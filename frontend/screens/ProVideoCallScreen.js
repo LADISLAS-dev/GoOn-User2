@@ -4,7 +4,6 @@ import {
   Alert,
   Linking,
   Platform,
-  Share,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -13,7 +12,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { X } from 'lucide-react-native';
-import * as Device from 'expo-device';
 import * as ImagePicker from 'expo-image-picker';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { useLanguage } from '../context/LanguageContext';
@@ -35,12 +33,12 @@ true;
 export default function VideoCallScreen({ route, navigation }) {
   const { t, activeLanguage } = useLanguage();
   const isFrench = activeLanguage === 'fr';
-  const isSimulator = Device.isDevice === false;
   const meetingUrl = route?.params?.meetingUrl || '';
   const callType = route?.params?.callType === 'audio' ? 'audio' : 'video';
   const isAudioCall = callType === 'audio';
   const roomLabel = route?.params?.roomLabel || t(isAudioCall ? 'audioRoomLabel' : 'videoRoomLabel');
-  const [linkCopied, setLinkCopied] = useState(false);
+  const callSessionId = String(route?.params?.sessionId || route?.params?.callSessionId || '');
+  const isHost = route?.params?.isHost === true;
   const [loadError, setLoadError] = useState(false);
   const [webviewKey, setWebviewKey] = useState(0);
   const [showStuckHelp, setShowStuckHelp] = useState(false);
@@ -104,14 +102,14 @@ export default function VideoCallScreen({ route, navigation }) {
   }, [isAudioCall]);
 
   useEffect(() => {
-    if (isSimulator || !finalUrl) return undefined;
+    if (!finalUrl) return undefined;
     let active = true;
     setMediaPermission('pending');
     checkMediaPermissions().then((granted) => {
       if (active) setMediaPermission(granted ? 'granted' : 'denied');
     });
     return () => { active = false; };
-  }, [checkMediaPermissions, finalUrl, isSimulator]);
+  }, [checkMediaPermissions, finalUrl]);
 
   if (LiveKitCallView && !liveKitFailed) {
     return (
@@ -120,6 +118,8 @@ export default function VideoCallScreen({ route, navigation }) {
         roomName={liveKitRoomName}
         callType={callType}
         roomLabel={roomLabel}
+        sessionId={callSessionId}
+        isHost={isHost}
         accentColor="#7C3AED"
         onClose={() => navigation.goBack()}
         onFallback={() => setLiveKitFailed(true)}
@@ -158,34 +158,6 @@ export default function VideoCallScreen({ route, navigation }) {
     }
   };
 
-  const copyMeetingLink = async () => {
-    if (!finalUrl) return;
-    try {
-      const clipboard = await import('expo-clipboard').catch(() => null);
-      if (clipboard?.setStringAsync) {
-        await clipboard.setStringAsync(finalUrl);
-        setLinkCopied(true);
-      } else {
-        await Share.share({ message: finalUrl });
-      }
-    } catch (_) {
-      setLinkCopied(false);
-    }
-  };
-
-  const simulatorTitle = isFrench
-    ? (isAudioCall ? 'Appel audio indisponible sur le simulateur' : 'Visio indisponible sur le simulateur')
-    : (isAudioCall ? 'Audio call unavailable on the simulator' : 'Video call unavailable on the simulator');
-  const simulatorBody = isFrench
-    ? (isAudioCall
-      ? 'Le simulateur iPhone ferme l’application quand l’appel audio active le micro. Copie le lien de la salle ou ouvre GoOn sur un vrai iPhone pour lancer l’appel.'
-      : 'Le simulateur iPhone ferme l’application quand la visio active le micro. Copie le lien de la salle ou ouvre GoOn sur un vrai iPhone pour lancer l’appel.')
-    : (isAudioCall
-      ? 'The iPhone simulator closes the app when the audio call turns on the microphone. Copy the room link or open GoOn on a real iPhone to start the call.'
-      : 'The iPhone simulator closes the app when the call turns on the microphone. Copy the room link or open GoOn on a real iPhone to start the call.');
-  const copyLinkLabel = isFrench ? 'Copier le lien' : 'Copy link';
-  const copiedLabel = isFrench ? 'Lien copié' : 'Link copied';
-
   const header = (
     <View style={styles.header}>
       <TouchableOpacity onPress={() => navigation.goBack()} activeOpacity={0.8} style={styles.headerPill}>
@@ -195,7 +167,7 @@ export default function VideoCallScreen({ route, navigation }) {
 
       <Text selectable style={styles.headerTitle} numberOfLines={1}>{roomLabel}</Text>
 
-      {finalUrl && !isSimulator ? (
+      {finalUrl ? (
         <TouchableOpacity onPress={handleOpenExternally} activeOpacity={0.8} style={styles.headerPillPrimary}>
           <Text style={styles.headerBtnPrimary}>{t('videoExternal')}</Text>
         </TouchableOpacity>
@@ -223,20 +195,7 @@ export default function VideoCallScreen({ route, navigation }) {
     <SafeAreaView style={styles.safe} edges={["top"]}>
       {header}
 
-      {isSimulator ? (
-        <View style={styles.centered}>
-          <View style={styles.errorCard}>
-            <Text style={styles.errorTitle}>{simulatorTitle}</Text>
-            <Text selectable style={styles.errorSub}>{simulatorBody}</Text>
-            <View style={styles.linkBox}>
-              <Text selectable style={styles.linkText}>{finalUrl}</Text>
-            </View>
-            <TouchableOpacity style={styles.retryBtn} onPress={copyMeetingLink} activeOpacity={0.85}>
-              <Text style={styles.retryText}>{linkCopied ? copiedLabel : copyLinkLabel}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      ) : mediaPermission === 'pending' ? (
+      {mediaPermission === 'pending' ? (
         <View style={styles.centered}>
           <ActivityIndicator size="large" color="#8B2FC9" />
           <Text style={styles.errorSub}>{isFrench ? 'Préparation de l’appel…' : 'Preparing the call…'}</Text>

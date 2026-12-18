@@ -49,6 +49,18 @@ const userPaymentMethodRoutes = require('./routes/userPaymentMethodRoutes');
 const aiAssistantRoutes = require('./routes/aiAssistantRoutes');
 const aiBusinessSuiteRoutes = require('./routes/aiBusinessSuiteRoutes');
 const aiIntelligenceRoutes = require('./routes/aiIntelligenceRoutes');
+const meetingAiRoutes = require('./routes/meetingAiRoutes');
+const aiExperienceRoutes = require('./routes/aiExperienceRoutes');
+const aiActionRoutes = require('./routes/aiActionRoutes');
+const aiBusinessRoutes = require('./routes/aiBusinessRoutes');
+const personalAssistantRoutes = require('./routes/personalAssistantRoutes');
+const { createAIExperienceWorker } = require('./workers/aiExperienceWorker');
+const { createAIActionWorker } = require('./workers/aiActionWorker');
+const { createPersonalAssistantWorker } = require('./workers/personalAssistantWorker');
+const { createAIWorkflowSchedulerWorker } = require('./workers/aiWorkflowSchedulerWorker');
+const { registerAIWorkflowEventListeners } = require('./services/aiAction/aiWorkflowEngine');
+const meetingWorkerManager = require('./workers/workerManager');
+const { registerIntelligenceEventListeners } = require('./services/meetingIntelligence/intelligenceEventListeners');
 const aiEngine = require('./services/ai/aiEngine');
 const { router: subscriptionRoutes, handleSubscriptionWebhook } = require('./routes/subscriptionRoutes');
 const { router: providerWebhookRoutes, stripeWebhookHandler } = require('./routes/providerWebhookRoutes');
@@ -170,6 +182,16 @@ app.use('/subscriptions', subscriptionRoutes);
 app.use('/ai', aiIntelligenceRoutes);
 app.use('/ai', aiAssistantRoutes);
 app.use('/ai', aiBusinessSuiteRoutes);
+app.use('/ai', aiExperienceRoutes);
+app.use('/v1/ai', aiExperienceRoutes);
+app.use('/ai', personalAssistantRoutes);
+app.use('/v1/ai', personalAssistantRoutes);
+app.use('/ai', aiActionRoutes);
+app.use('/v1/ai', aiActionRoutes);
+app.use('/ai', aiBusinessRoutes);
+app.use('/v1/ai', aiBusinessRoutes);
+app.use('/meetings', meetingAiRoutes);
+app.use('/v1/meetings', meetingAiRoutes);
 app.use('/online-payments', onlinePaymentRoutes);
 app.use('/online-payments/webhooks', providerWebhookRoutes);
 // Canonical payment API namespace. Legacy paths stay available above and under /payment-accounts.
@@ -200,6 +222,9 @@ app.get('/health', (req, res) => {
 });
 app.get('/health/live', healthLive);
 app.get('/health/ready', healthReady);
+app.get('/health/workers', (req, res) => {
+  res.json(meetingWorkerManager.workerHealth());
+});
 app.get('/health/payments', paymentsHealthHandler);
 app.get('/metrics', metricsEndpoint);
 
@@ -221,6 +246,25 @@ function startWorkers() {
   if (!WORKERS_ENABLED) {
     structuredLogger.warn('Background workers disabled by WORKERS_ENABLED=false.');
     return;
+  }
+  try {
+    registerIntelligenceEventListeners();
+    registerAIWorkflowEventListeners({ logger: structuredLogger });
+    if (!meetingWorkerManager.getWorker('aiExperience')) {
+      meetingWorkerManager.registerWorker(createAIExperienceWorker());
+    }
+    if (!meetingWorkerManager.getWorker('aiAction')) {
+      meetingWorkerManager.registerWorker(createAIActionWorker());
+    }
+    if (!meetingWorkerManager.getWorker('aiWorkflowScheduler')) {
+      meetingWorkerManager.registerWorker(createAIWorkflowSchedulerWorker());
+    }
+    if (!meetingWorkerManager.getWorker('personalAssistant')) {
+      meetingWorkerManager.registerWorker(createPersonalAssistantWorker());
+    }
+    meetingWorkerManager.startWorkers({ autoRegisterDefaults: true });
+  } catch (error) {
+    structuredLogger.warn('Meeting workers failed to start', { error: String(error?.message || error) });
   }
   if (isEventEngineEnabled()) {
     registerBusinessCreatedConsumer();
@@ -299,6 +343,11 @@ async function shutdown(signal = 'SIGTERM', exitCode = 0) {
   if (integrationMessageTimer) {
     clearInterval(integrationMessageTimer);
     integrationMessageTimer = null;
+  }
+  try {
+    await meetingWorkerManager.stopWorkers();
+  } catch (error) {
+    structuredLogger.warn('Meeting workers stop failed', { error: String(error?.message || error) });
   }
   if (httpServer?.listening) {
     await new Promise((resolve) => {

@@ -1,6 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildAuditLogRecord } = require('../services/auditLogService');
+const AuditLog = require('../models/AuditLog');
+const {
+  AUDIT_ACTIONS,
+  AUDIT_ENTITY_TYPES,
+  PLATFORM_ACTIONS,
+  buildAuditLogRecord,
+} = require('../services/auditLogService');
 
 test('platform user access changes retain the admin reason in the audit record', () => {
   const record = buildAuditLogRecord(
@@ -71,4 +77,45 @@ test('business category transfers preserve the old and new categories and type f
   assert.deepEqual(record.changedFields, ['businessTypeId', 'categoryId', 'categoryIds']);
   assert.equal(record.previousValue, '4');
   assert.equal(record.newValue, '9');
+});
+
+test('audit model enums stay aligned with the service allowlists', () => {
+  const actionEnum = new Set(AuditLog.schema.path('action').enumValues);
+  const entityEnum = new Set(AuditLog.schema.path('entityType').enumValues);
+  assert.deepEqual([...AUDIT_ACTIONS].filter((action) => !actionEnum.has(action)), []);
+  assert.deepEqual([...AUDIT_ENTITY_TYPES].filter((entity) => !entityEnum.has(entity)), []);
+  assert.deepEqual([...PLATFORM_ACTIONS].filter((action) => !AUDIT_ACTIONS.has(action)), []);
+});
+
+test('business documents, tasks, workflows and platform reward actions build valid audit records', () => {
+  const cases = [
+    ['document.create', 'business_document', ['attachments']],
+    ['task.create', 'business_task', ['status']],
+    ['workflow.start', 'business_workflow_run', ['taskIds']],
+    ['ai_content.review', 'company_ai_content_draft', ['reviewed']],
+    ['company.booking_settings.update', 'company', ['bookingSettings']],
+    ['sales_order.ready', 'sales_order', ['status']],
+  ];
+  for (const [action, entityType, changedFields] of cases) {
+    const record = buildAuditLogRecord(
+      { ip: '127.0.0.1', get: () => 'test-agent' },
+      { companyId: 'company-id', actorId: 'user-id', action, entityType, entityId: 'entity-id', changedFields },
+    );
+    assert.equal(record.action, action);
+    assert.deepEqual(record.changedFields, changedFields);
+  }
+  for (const action of [
+    'delegation.setup_link',
+    'rewards.points_claim.resolve_attempt',
+    'rewards.points_claim.resolve',
+    'rewards.points_claim.reject_attempt',
+    'rewards.points_claim.reject',
+  ]) {
+    const record = buildAuditLogRecord(
+      { ip: '127.0.0.1', get: () => 'admin-agent' },
+      { scope: 'platform', actorId: 'admin-id', action, entityType: 'rewards_point_claim', entityId: 'claim-id' },
+    );
+    assert.equal(record.action, action);
+    assert.equal(record.scope, 'platform');
+  }
 });

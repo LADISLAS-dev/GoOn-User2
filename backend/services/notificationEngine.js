@@ -44,7 +44,11 @@ function createNotificationEngine({ notifications = Notification, sendPush = sen
               priority: created.priority || 'normal',
               notificationId: String(created._id),
             },
-          }, { ...pushOptions, manageDigestState: false });
+          }, {
+            ...pushOptions,
+            categoryIdentifier: pushOptions.categoryIdentifier || push.categoryIdentifier || data.categoryIdentifier || '',
+            manageDigestState: false,
+          });
         } catch (error) {
           result = { error: error.message || 'Failed to send push notification', uncertain: true };
         }

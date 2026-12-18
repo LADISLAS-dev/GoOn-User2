@@ -204,3 +204,11 @@ export function addNotificationResponseListener(cb) {
 export async function getLastNotificationResponse() {
   return Notifications.getLastNotificationResponseAsync();
 }
+
+export async function clearLastNotificationResponse() {
+  try {
+    await Notifications.clearLastNotificationResponseAsync?.();
+  } catch (_) {
+    // Clearing the last response is best-effort.
+  }
+}

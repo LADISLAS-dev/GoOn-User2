@@ -52,7 +52,9 @@ import ProProfileScreen from "../screens/ProProfileScreen";
 import PaymentMethodsScreen from "../screens/PaymentMethodsScreen";
 import ProPaymentSettingsScreen from "../screens/ProPaymentSettingsScreen";
 import ProBookingSettingsScreen from "../screens/ProBookingSettingsScreen";
-import MyOrdersScreen from "../screens/MyOrdersScreen";
+import MyOrdersScreen           from "../screens/MyOrdersScreen";
+import MyAgendaScreen           from "../screens/MyAgendaScreen";
+import MyAIAssistantScreen     from "../screens/MyAIAssistantScreen";
 import GoOnRewardsScreen from "../screens/GoOnRewardsScreen";
 import GoOnRewardDetailScreen from "../screens/GoOnRewardDetailScreen";
 import GoOnRewardsNotificationsScreen from "../screens/GoOnRewardsNotificationsScreen";
@@ -98,9 +100,41 @@ import HelpCenterScreen from "../screens/HelpCenterScreen";
 import ReferralScreen from "../screens/ReferralScreen";
 import VideoCallScreen from "../screens/VideoCallScreen";
 import ProVideoCallScreen from "../screens/ProVideoCallScreen";
+import CallingScreen from "../screens/CallingScreen";
+import IncomingCallScreen from "../screens/IncomingCallScreen";
 import ProSubscriptionPlanScreen from "../screens/ProSubscriptionPlanScreen";
 import SupportCenterScreen from "../screens/SupportCenterScreen";
 import SupportAdminScreen from "../screens/SupportAdminScreen";
+import MeetingSummaryScreen from "../screens/MeetingSummaryScreen";
+import MeetingActionsScreen from "../screens/MeetingActionsScreen";
+import MeetingDecisionsScreen from "../screens/MeetingDecisionsScreen";
+import MeetingCoachScreen from "../screens/MeetingCoachScreen";
+import MeetingAnalyticsScreen from "../screens/MeetingAnalyticsScreen";
+import MeetingMemoryScreen from "../screens/MeetingMemoryScreen";
+import MeetingTimelineScreen from "../screens/MeetingTimelineScreen";
+import MeetingFollowUpScreen from "../screens/MeetingFollowUpScreen";
+import AIHomeScreen from "../screens/AIHomeScreen";
+import TodayBriefScreen from "../screens/TodayBriefScreen";
+import MeetingAssistantScreen from "../screens/MeetingAssistantScreen";
+import BusinessBrainScreen from "../screens/BusinessBrainScreen";
+import AISearchScreen from "../screens/AISearchScreen";
+import AITasksScreen from "../screens/AITasksScreen";
+import AIFollowUpScreen from "../screens/AIFollowUpScreen";
+import AINotificationsScreen from "../screens/AINotificationsScreen";
+import AIMemoryScreen from "../screens/AIMemoryScreen";
+import ExecutiveDashboardScreen from "../screens/ExecutiveDashboardScreen";
+import PendingActionsScreen from "../screens/PendingActionsScreen";
+import ApprovalCenterScreen from "../screens/ApprovalCenterScreen";
+import ActionHistoryScreen from "../screens/ActionHistoryScreen";
+import AutomationRulesScreen from "../screens/AutomationRulesScreen";
+import WorkflowBuilderScreen from "../screens/WorkflowBuilderScreen";
+import CommunicationDraftsScreen from "../screens/CommunicationDraftsScreen";
+import AIBusinessBrainScreen from "../screens/AIBusinessBrainScreen";
+import EnterpriseSearchScreen from "../screens/EnterpriseSearchScreen";
+import ExecutiveCopilotScreen from "../screens/ExecutiveCopilotScreen";
+import MemoryGraphScreen from "../screens/MemoryGraphScreen";
+import AIAnalyticsScreen from "../screens/AIAnalyticsScreen";
+import WorkflowAutomationScreen from "../screens/WorkflowAutomationScreen";
 
 // ─── Navigators ───────────────────────────────────────────────────────────────
 const RootStack    = createNativeStackNavigator();
@@ -114,6 +148,36 @@ const PROTECTED_PRO_ROUTE_NAMES = new Set([
   'BusinessModules',
   'SuperAdminCatalog',
   'JobApplications',
+  'MeetingSummary',
+  'MeetingActions',
+  'MeetingDecisions',
+  'MeetingCoach',
+  'MeetingAnalytics',
+  'MeetingMemory',
+  'MeetingTimeline',
+  'MeetingFollowUp',
+  'AIHome',
+  'TodayBrief',
+  'MeetingAssistant',
+  'BusinessBrain',
+  'AISearch',
+  'AITasks',
+  'AIFollowUp',
+  'AINotifications',
+  'AIMemory',
+  'ExecutiveDashboard',
+  'PendingActions',
+  'ApprovalCenter',
+  'ActionHistory',
+  'AutomationRules',
+  'WorkflowBuilder',
+  'CommunicationDrafts',
+  'AIBusinessBrain',
+  'EnterpriseSearch',
+  'ExecutiveCopilot',
+  'MemoryGraph',
+  'AIAnalytics',
+  'WorkflowAutomation',
 ]);
 
 function ProAccessPending() {
@@ -987,6 +1051,8 @@ export default function AppNavigator() {
         <RootStack.Screen name="PaymentMethods"     component={PaymentMethodsScreen}       />
         <RootStack.Screen name="SubscriptionPlan" component={ProSubscriptionPlanScreen} initialParams={{ companyId: proCompanyId }} />
         <RootStack.Screen name="MyOrders"           component={MyOrdersScreen}             />
+        <RootStack.Screen name="MyAgenda"           component={MyAgendaScreen}             />
+        <RootStack.Screen name="MyAIAssistant"     component={MyAIAssistantScreen}         />
         <RootStack.Screen name="ForYou" component={ForYouScreen} />
         <RootStack.Screen name="GrowthOnboarding" component={GrowthOnboardingScreen} />
         <RootStack.Screen name="HelpCenter" component={HelpCenterScreen} />
@@ -1022,8 +1088,100 @@ export default function AppNavigator() {
         <RootStack.Screen name="SuperAdminCatalog">
           {(props) => isProMode && proAccessValidated ? <ProAdminCatalogScreen {...props} /> : <ProAccessPending />}
         </RootStack.Screen>
+        <RootStack.Screen name="MeetingSummary">
+          {(props) => isProMode && proAccessValidated ? <MeetingSummaryScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="MeetingActions">
+          {(props) => isProMode && proAccessValidated ? <MeetingActionsScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="MeetingDecisions">
+          {(props) => isProMode && proAccessValidated ? <MeetingDecisionsScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="MeetingCoach">
+          {(props) => isProMode && proAccessValidated ? <MeetingCoachScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="MeetingAnalytics">
+          {(props) => isProMode && proAccessValidated ? <MeetingAnalyticsScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="MeetingMemory">
+          {(props) => isProMode && proAccessValidated ? <MeetingMemoryScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="MeetingTimeline">
+          {(props) => isProMode && proAccessValidated ? <MeetingTimelineScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="MeetingFollowUp">
+          {(props) => isProMode && proAccessValidated ? <MeetingFollowUpScreen {...props} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="AIHome">
+          {(props) => isProMode && proAccessValidated ? <AIHomeScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="TodayBrief">
+          {(props) => isProMode && proAccessValidated ? <TodayBriefScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="MeetingAssistant">
+          {(props) => isProMode && proAccessValidated ? <MeetingAssistantScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="BusinessBrain">
+          {(props) => isProMode && proAccessValidated ? <BusinessBrainScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="AISearch">
+          {(props) => isProMode && proAccessValidated ? <AISearchScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="AITasks">
+          {(props) => isProMode && proAccessValidated ? <AITasksScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="AIFollowUp">
+          {(props) => isProMode && proAccessValidated ? <AIFollowUpScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="AINotifications">
+          {(props) => isProMode && proAccessValidated ? <AINotificationsScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="AIMemory">
+          {(props) => isProMode && proAccessValidated ? <AIMemoryScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="ExecutiveDashboard">
+          {(props) => isProMode && proAccessValidated ? <ExecutiveDashboardScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="PendingActions">
+          {(props) => isProMode && proAccessValidated ? <PendingActionsScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="ApprovalCenter">
+          {(props) => isProMode && proAccessValidated ? <ApprovalCenterScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="ActionHistory">
+          {(props) => isProMode && proAccessValidated ? <ActionHistoryScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="AutomationRules">
+          {(props) => isProMode && proAccessValidated ? <AutomationRulesScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="WorkflowBuilder">
+          {(props) => isProMode && proAccessValidated ? <WorkflowBuilderScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="CommunicationDrafts">
+          {(props) => isProMode && proAccessValidated ? <CommunicationDraftsScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="AIBusinessBrain">
+          {(props) => isProMode && proAccessValidated ? <AIBusinessBrainScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="EnterpriseSearch">
+          {(props) => isProMode && proAccessValidated ? <EnterpriseSearchScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="ExecutiveCopilot">
+          {(props) => isProMode && proAccessValidated ? <ExecutiveCopilotScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="MemoryGraph">
+          {(props) => isProMode && proAccessValidated ? <MemoryGraphScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="AIAnalytics">
+          {(props) => isProMode && proAccessValidated ? <AIAnalyticsScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
+        <RootStack.Screen name="WorkflowAutomation">
+          {(props) => isProMode && proAccessValidated ? <WorkflowAutomationScreen {...props} companyId={proCompanyId} /> : <ProAccessPending />}
+        </RootStack.Screen>
         <RootStack.Screen name="AcceptTeamInvitation" component={ProAcceptTeamInvitationScreen} />
         <RootStack.Screen name="VideoCall"          component={VideoCallComponent}         />
+        <RootStack.Screen name="Calling"             component={CallingScreen}             options={{ animation: 'fade' }} />
+        <RootStack.Screen name="IncomingCall"        component={IncomingCallScreen}        options={{ animation: 'fade', gestureEnabled: false }} />
         <RootStack.Screen name="ProSubscriptionPlan" component={ProSubscriptionPlanScreen} />
 
         {/* Tab bar */}

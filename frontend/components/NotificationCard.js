@@ -15,6 +15,7 @@ import { API_URL } from '../env';
 import { resolveAvatarUri } from '../utils/profileUtils';
 
 const LOCALE_BY_LANGUAGE = { fr: 'fr-FR', en: 'en-US', es: 'es-ES', pt: 'pt-PT' };
+const GOON_LOGO = require('../assets/icon.png');
 
 const formatDate = (dateStr, t, locale) => {
   const date = new Date(dateStr);
@@ -173,9 +174,7 @@ export default function NotificationCard({ notification, compact = false, onNavi
   }, [opacity]);
 
   const imageFallback = (
-    <View style={[styles.standardImage, styles.imageFallback, { backgroundColor: `${category.color}14` }]}>
-      <CategoryIcon size={20} color={category.color} />
-    </View>
+    <Image source={GOON_LOGO} style={styles.standardImage} resizeMode="cover" />
   );
 
   const standardCard = (

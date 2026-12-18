@@ -283,7 +283,7 @@ export const UserProvider = ({ children }) => {
     hasServerToken: false,
     tokenCount: 0,
     isExpoGo: false,
-    requiresAttention: true,
+    requiresAttention: false,
     reason: 'not-checked',
   });
   const profileWriteAtRef = useRef(0);
@@ -328,6 +328,9 @@ export const UserProvider = ({ children }) => {
       let reason = 'ready';
       if (permissionStatus !== 'granted' && permissionResponse?.ios?.status !== Notifications.IosAuthorizationStatus.PROVISIONAL) {
         reason = 'permission-denied';
+      } else if (!diagnostic) {
+        // The server check failed (offline or API error): do not claim push is broken.
+        reason = 'check-unavailable';
       } else if (!hasServerToken) {
         reason = 'missing-server-token';
       } else if (isExpoGo) {
@@ -339,7 +342,7 @@ export const UserProvider = ({ children }) => {
         hasServerToken,
         tokenCount,
         isExpoGo,
-        requiresAttention: reason !== 'ready',
+        requiresAttention: reason !== 'ready' && reason !== 'check-unavailable',
         reason,
       };
 
@@ -351,8 +354,8 @@ export const UserProvider = ({ children }) => {
         hasServerToken: false,
         tokenCount: 0,
         isExpoGo: false,
-        requiresAttention: true,
-        reason: 'diagnostic-error',
+        requiresAttention: false,
+        reason: 'check-unavailable',
       };
       setPushReadiness(fallback);
       return fallback;
@@ -543,6 +546,7 @@ export const UserProvider = ({ children }) => {
                 if (cached?.firebaseUid === fbUser.uid) {
                   setUser(cached);
                   setIsAuthenticated(true); setIsGuest(false);
+                  await refreshPushReadiness();
                   return;
                 }
               }
@@ -558,6 +562,7 @@ export const UserProvider = ({ children }) => {
             setUser(fallback);
             setIsAuthenticated(true); setIsGuest(false);
             await AsyncStorage.setItem('user', JSON.stringify(fallback));
+            await refreshPushReadiness();
           }
         } else {
           // no firebase user

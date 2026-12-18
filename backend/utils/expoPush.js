@@ -126,7 +126,7 @@ const removeStaleToken = async (token) => {
  * @param {Object} [params.data] - Extra data payload
  * @returns {Promise<{success: boolean, ticketId?: string, error?: string, deviceNotRegistered?: boolean}>}
  */
-const sendExpoPushNotification = async ({ to, title, body, data = {} }) => {
+const sendExpoPushNotification = async ({ to, title, body, data = {}, categoryIdentifier = '' }) => {
   if (!isValidExpoPushToken(to)) {
     logger.warn('Invalid or missing Expo push token');
     return { success: false, error: 'Invalid or missing Expo push token' };
@@ -140,6 +140,7 @@ const sendExpoPushNotification = async ({ to, title, body, data = {} }) => {
     data,
     priority: 'high',
     channelId: 'default',
+    ...(categoryIdentifier ? { categoryIdentifier: String(categoryIdentifier) } : {}),
   };
 
   const attemptSend = async () => {
@@ -265,7 +266,7 @@ const sendExpoPushNotification = async ({ to, title, body, data = {} }) => {
   }
 };
 
-const sendExpoPushNotifications = async ({ tokens = [], title, body, data = {}, skipTokens = [] }) => {
+const sendExpoPushNotifications = async ({ tokens = [], title, body, data = {}, skipTokens = [], categoryIdentifier = '' }) => {
   const skipSet = new Set(normalizePushTokens(skipTokens));
   const candidateTokens = normalizePushTokens(tokens).filter((token) => !skipSet.has(token));
 
@@ -287,6 +288,7 @@ const sendExpoPushNotifications = async ({ tokens = [], title, body, data = {}, 
         title,
         body,
         data,
+        categoryIdentifier,
       })
     )
   );
@@ -362,6 +364,7 @@ const sendExpoPushNotificationToUser = async (user, payload = {}, options = {}) 
     body: payload.body,
     data: payload.data || {},
     skipTokens: options.skipTokens || [],
+    categoryIdentifier: options.categoryIdentifier || payload.categoryIdentifier || '',
   });
 };
 

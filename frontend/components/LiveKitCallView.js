@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  FlatList,
   Linking,
+  Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -9,10 +12,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  Check,
   Mic,
   MicOff,
   PhoneOff,
   SwitchCamera,
+  UserPlus,
   Video,
   VideoOff,
   X,
@@ -33,7 +38,8 @@ import {
 } from '@livekit/react-native';
 import { ConnectionState, Room, Track } from 'livekit-client';
 import { useLanguage } from '../context/LanguageContext';
-import { requestLiveKitTokenApi } from '../services/api';
+import { useUser } from '../context/UserContext';
+import { endCallSessionApi, getAllUsers, inviteToCallSessionApi, requestLiveKitTokenApi } from '../services/api';
 
 registerGlobals();
 
@@ -87,12 +93,75 @@ function CallTile({ tile, accentColor, isLocal, t }) {
   );
 }
 
-function RoomView({ isAudioCall, accentColor, onLeave, t }) {
+function RoomView({ isAudioCall, accentColor, onLeave, t, meetingUrl, callType }) {
   const room = useRoomContext();
   const participants = useParticipants();
   const connectionState = useConnectionState();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
+  const { user } = useUser();
   const [switchingCamera, setSwitchingCamera] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteUsers, setInviteUsers] = useState([]);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviteBusyId, setInviteBusyId] = useState('');
+  const [invitedIds, setInvitedIds] = useState([]);
+  const [inviteError, setInviteError] = useState('');
+
+  const callParticipantIds = useMemo(() => {
+    const ids = new Set();
+    (participants || []).forEach((participant) => {
+      if (participant?.identity) ids.add(String(participant.identity));
+    });
+    if (user?._id) ids.add(String(user._id));
+    if (user?.firebaseUid) ids.add(String(user.firebaseUid));
+    return ids;
+  }, [participants, user?._id, user?.firebaseUid]);
+
+  const openInvitePicker = async () => {
+    setInviteOpen(true);
+    setInviteError('');
+    setInviteLoading(true);
+    try {
+      const res = await getAllUsers();
+      const list = (res?.users || []).filter((item) => {
+        const id = String(item?._id || '');
+        return id && !callParticipantIds.has(id);
+      });
+      setInviteUsers(list);
+    } catch (error) {
+      console.warn('Load users for call invite failed:', error?.message || error);
+      setInviteUsers([]);
+      setInviteError(t('callInviteLoadFailed'));
+    } finally {
+      setInviteLoading(false);
+    }
+  };
+
+  const inviteUser = async (target) => {
+    const targetId = String(target?._id || '');
+    if (!targetId || inviteBusyId) return;
+    setInviteBusyId(targetId);
+    try {
+      await inviteToCallSessionApi({
+        roomUrl: meetingUrl,
+        userIds: [targetId],
+        callType: callType === 'audio' ? 'audio' : 'video',
+      });
+      setInvitedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+      Alert.alert(
+        t('callInviteSentTitle'),
+        t('callInviteSentBody').replace('{name}', target?.name || target?.email || '')
+      );
+    } catch (error) {
+      console.warn('Invite to call failed:', error?.response?.data?.error || error?.message || error);
+      Alert.alert(
+        t('callInviteFailedTitle'),
+        error?.response?.data?.error || t('callInviteFailedBody')
+      );
+    } finally {
+      setInviteBusyId('');
+    }
+  };
 
   const cameraTiles = useTracks([{ source: Track.Source.Camera, withPlaceholder: true }]);
   const tiles = useMemo(() => {
@@ -142,11 +211,46 @@ function RoomView({ isAudioCall, accentColor, onLeave, t }) {
   };
 
   const endCall = async () => {
+    onLeave?.();
     try {
       await room.disconnect();
     } catch (_) {}
-    onLeave?.();
   };
+
+  const endCallRef = useRef(null);
+  endCallRef.current = endCall;
+  const hadMultipleParticipantsRef = useRef(false);
+  const autoEndTimerRef = useRef(null);
+  const participantCount = (participants || []).length;
+
+  // The call stays alive while at least two people are connected. Once the call
+  // had two or more participants and only one remains, the last one leaves.
+  useEffect(() => {
+    if (participantCount >= 2) {
+      hadMultipleParticipantsRef.current = true;
+      if (autoEndTimerRef.current) {
+        clearTimeout(autoEndTimerRef.current);
+        autoEndTimerRef.current = null;
+      }
+      return undefined;
+    }
+    if (
+      hadMultipleParticipantsRef.current
+      && participantCount <= 1
+      && connectionState === ConnectionState.Connected
+    ) {
+      autoEndTimerRef.current = setTimeout(() => {
+        autoEndTimerRef.current = null;
+        endCallRef.current?.();
+      }, 2500);
+    }
+    return () => {
+      if (autoEndTimerRef.current) {
+        clearTimeout(autoEndTimerRef.current);
+        autoEndTimerRef.current = null;
+      }
+    };
+  }, [participantCount, connectionState]);
 
   return (
     <View style={styles.stage}>
@@ -228,6 +332,15 @@ function RoomView({ isAudioCall, accentColor, onLeave, t }) {
         ) : null}
 
         <TouchableOpacity
+          style={[styles.controlButton, styles.inviteControl, { backgroundColor: `${accentColor}33`, borderColor: `${accentColor}77` }]}
+          onPress={openInvitePicker}
+          activeOpacity={0.85}
+          accessibilityLabel={t('callAddParticipant')}
+        >
+          <UserPlus size={22} color="#FFFFFF" strokeWidth={2.2} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
           style={[styles.controlButton, styles.endButton]}
           onPress={endCall}
           activeOpacity={0.85}
@@ -236,6 +349,85 @@ function RoomView({ isAudioCall, accentColor, onLeave, t }) {
           <PhoneOff size={22} color="#FFFFFF" strokeWidth={2.3} />
         </TouchableOpacity>
       </View>
+
+      <Modal
+        visible={inviteOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setInviteOpen(false)}
+      >
+        <View style={styles.inviteBackdrop}>
+          <View style={styles.inviteSheet}>
+            <View style={styles.inviteHeader}>
+              <Text style={styles.inviteTitle}>{t('callInviteTitle')}</Text>
+              <TouchableOpacity
+                style={styles.inviteClose}
+                onPress={() => setInviteOpen(false)}
+                activeOpacity={0.8}
+                accessibilityLabel={t('close', 'Fermer')}
+              >
+                <X size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+            {inviteLoading ? (
+              <View style={styles.inviteEmptyWrap}>
+                <ActivityIndicator size="large" color={accentColor} />
+              </View>
+            ) : inviteError ? (
+              <View style={styles.inviteEmptyWrap}>
+                <Text style={styles.inviteEmptyText}>{inviteError}</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={inviteUsers}
+                keyExtractor={(item) => String(item._id)}
+                style={styles.inviteList}
+                contentContainerStyle={styles.inviteListContent}
+                ListEmptyComponent={
+                  <View style={styles.inviteEmptyWrap}>
+                    <Text style={styles.inviteEmptyText}>{t('callInviteEmpty')}</Text>
+                  </View>
+                }
+                renderItem={({ item }) => {
+                  const itemId = String(item._id);
+                  const invited = invitedIds.includes(itemId);
+                  const busy = inviteBusyId === itemId;
+                  const label = item.name || item.email || 'GoOn';
+                  return (
+                    <View style={styles.inviteRow}>
+                      <View style={[styles.inviteAvatar, { backgroundColor: `${accentColor}26`, borderColor: `${accentColor}55` }]}>
+                        <Text style={styles.inviteAvatarText}>{String(label).charAt(0).toUpperCase()}</Text>
+                      </View>
+                      <View style={styles.inviteCopy}>
+                        <Text style={styles.inviteName} numberOfLines={1}>{label}</Text>
+                        {item.email ? <Text style={styles.inviteEmail} numberOfLines={1}>{item.email}</Text> : null}
+                      </View>
+                      <TouchableOpacity
+                        style={[styles.inviteAction, { backgroundColor: accentColor }, (invited || busy) && styles.inviteActionDisabled]}
+                        onPress={() => inviteUser(item)}
+                        disabled={invited || busy}
+                        activeOpacity={0.85}
+                        accessibilityLabel={t('callAddParticipant')}
+                      >
+                        {busy ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : invited ? (
+                          <Check size={15} color="#FFFFFF" strokeWidth={2.6} />
+                        ) : (
+                          <UserPlus size={15} color="#FFFFFF" strokeWidth={2.4} />
+                        )}
+                        <Text style={styles.inviteActionText}>
+                          {invited ? t('callInviteInvited') : t('callInviteAction')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                }}
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -245,6 +437,8 @@ export default function LiveKitCallView({
   roomName,
   callType = 'video',
   roomLabel = '',
+  sessionId = '',
+  isHost = false,
   accentColor = '#8B2FC9',
   onClose,
   onFallback,
@@ -264,6 +458,19 @@ export default function LiveKitCallView({
     closedRef.current = true;
     onClose?.();
   }, [onClose]);
+
+  const endingRef = useRef(false);
+  const leaveCall = useCallback(async () => {
+    // Only the host (caller) ends the call for everyone. Invited participants
+    // simply leave; the call continues while at least two people stay connected.
+    if (isHost && sessionId && !endingRef.current) {
+      endingRef.current = true;
+      try {
+        await endCallSessionApi(sessionId);
+      } catch (_) {}
+    }
+    closeOnce();
+  }, [closeOnce, isHost, sessionId]);
 
   const checkPermissions = useCallback(async () => {
     let granted = true;
@@ -330,7 +537,7 @@ export default function LiveKitCallView({
 
   const header = (
     <View style={styles.header}>
-      <TouchableOpacity onPress={closeOnce} activeOpacity={0.8} style={styles.headerPill}>
+      <TouchableOpacity onPress={leaveCall} activeOpacity={0.8} style={styles.headerPill}>
         <X size={15} color="#FFFFFF" />
         <Text style={styles.headerBtn}>{t('videoClose')}</Text>
       </TouchableOpacity>
@@ -440,8 +647,10 @@ export default function LiveKitCallView({
         <RoomView
           isAudioCall={isAudioCall}
           accentColor={accentColor}
-          onLeave={closeOnce}
+          onLeave={leaveCall}
           t={t}
+          meetingUrl={meetingUrl}
+          callType={callType}
         />
       </LiveKitRoom>
     );
@@ -604,8 +813,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 14,
-    paddingHorizontal: 16,
+    gap: 10,
+    paddingHorizontal: 12,
     paddingTop: 10,
     paddingBottom: 18,
   },
@@ -626,6 +835,116 @@ const styles = StyleSheet.create({
     backgroundColor: DANGER,
     borderColor: DANGER,
     paddingHorizontal: 8,
+  },
+  inviteControl: {
+    borderWidth: 1,
+  },
+  inviteBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  inviteSheet: {
+    maxHeight: '75%',
+    minHeight: 280,
+    backgroundColor: SURFACE,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    borderColor: BORDER,
+    paddingTop: 14,
+    paddingBottom: 24,
+    paddingHorizontal: 16,
+  },
+  inviteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  inviteTitle: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  inviteClose: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  inviteList: {
+    flexGrow: 0,
+  },
+  inviteListContent: {
+    gap: 8,
+    paddingBottom: 6,
+  },
+  inviteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  inviteAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  inviteAvatarText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  inviteCopy: {
+    flex: 1,
+  },
+  inviteName: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  inviteEmail: {
+    color: TEXT_MUTED,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  inviteAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+  },
+  inviteActionDisabled: {
+    opacity: 0.65,
+  },
+  inviteActionText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  inviteEmptyWrap: {
+    paddingVertical: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inviteEmptyText: {
+    color: TEXT_MUTED,
+    fontSize: 13,
+    textAlign: 'center',
   },
   centered: {
     flex: 1,

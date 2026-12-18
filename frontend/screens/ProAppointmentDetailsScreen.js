@@ -17,6 +17,7 @@ import {
   Platform,
   Linking,
 } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import {
   AlertCircle,
   Building2,
@@ -48,26 +49,28 @@ import { useUser } from '../context/UserContext';
 import { useLanguage } from '../context/LanguageContext';
 // ─── Palette ─────────────────────────────────────────────────────────────────
 const C = {
-  bg: '#F7F5F1',
+  bg: '#F7F4FB',
   card: '#FFFFFF',
-  border: '#ECE7E0',
-  separator: '#EFEAE3',
-  label: '#6B6875',
-  primary: '#7C3AED',
-  primaryLight: '#F3EEFF',
+  border: '#ECE4F5',
+  separator: '#F1EAF8',
+  label: '#7A6E8C',
+  primary: '#8B2FC9',
+  primaryDark: '#6A1FA0',
+  primaryLight: '#F3E8FC',
+  primarySoft: '#FAF5FF',
   success: '#15803D',
   successLight: '#E8F6EE',
   danger: '#C2410C',
   dangerLight: '#FDF0E9',
   warning: '#B45309',
   warningLight: '#FDF3E3',
-  purple: '#6D28D9',
-  purpleLight: '#F1ECFE',
+  purple: '#6A1FA0',
+  purpleLight: '#F3E8FC',
   gray: '#78757F',
-  grayLight: '#F1EEEA',
-  textPrimary: '#17161D',
-  textSecondary: '#6B6875',
-  textTertiary: '#9A94A6',
+  grayLight: '#F1EEF6',
+  textPrimary: '#1A1026',
+  textSecondary: '#6B6278',
+  textTertiary: '#9B91AA',
 };
 
 // ─── Config ───────────────────────────────────────────────────────────────────
@@ -204,7 +207,12 @@ function normalizePhone(value) {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 function SectionLabel({ text }) {
-  return <Text style={styles.sectionLabel}>{text.toUpperCase()}</Text>;
+  return (
+    <View style={styles.sectionLabelRow}>
+      <View style={styles.sectionLabelBar} />
+      <Text style={styles.sectionLabel}>{text.toUpperCase()}</Text>
+    </View>
+  );
 }
 
 function Card({ children }) {
@@ -218,7 +226,11 @@ function RowSeparator() {
 function InfoRow({ Icon, label, value, valueColor }) {
   return (
     <View style={styles.infoRow}>
-      {Icon ? <Icon size={18} color={C.textTertiary} strokeWidth={2} /> : null}
+      {Icon ? (
+        <View style={styles.infoIconWrap}>
+          <Icon size={17} color={C.primary} strokeWidth={2.2} />
+        </View>
+      ) : null}
       <Text style={styles.infoLabel}>{label}</Text>
       <Text style={[styles.infoValue, valueColor && { color: valueColor }]}>{value || '—'}</Text>
     </View>
@@ -229,7 +241,9 @@ function CompletedBanner({ senderName }) {
   const { t } = useLanguage();
   return (
     <View style={styles.completedBanner}>
-      <Sparkles size={28} color={C.purple} strokeWidth={2} />
+      <View style={styles.completedIconWrap}>
+        <Sparkles size={24} color={C.primary} strokeWidth={2.2} />
+      </View>
       <Text style={styles.completedTitle}>{t('appointmentFinalizedTitle', 'Rendez-vous finalisé')}</Text>
       <Text style={styles.completedSub}>{t('appointmentFinalizedTitle', 'Rendez-vous finalisé')} · {senderName}</Text>
     </View>
@@ -815,27 +829,40 @@ export default function AppointmentDetailsScreen({ route, navigation }) {
         >
           {/* ── Hero ── */}
           <View style={styles.heroCard}>
+            <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+              <Defs>
+                <LinearGradient id="appointmentHeroGradient" x1="0" y1="0" x2="1" y2="1">
+                  <Stop offset="0" stopColor="#8B2FC9" />
+                  <Stop offset="1" stopColor="#6A1FA0" />
+                </LinearGradient>
+              </Defs>
+              <Rect width="100%" height="100%" fill="url(#appointmentHeroGradient)" />
+            </Svg>
+            <View pointerEvents="none" style={styles.heroOrbA} />
+            <View pointerEvents="none" style={styles.heroOrbB} />
             <View style={styles.heroTopRow}>
-              <View style={[styles.statusBadge, { backgroundColor: statusCfg.bg }]}>
-                <StatusIcon size={14} color={statusCfg.color} strokeWidth={2.4} />
-                <Text style={[styles.statusText, { color: statusCfg.color }]}>{statusCfg.label}</Text>
+              <View style={styles.statusBadge}>
+                <StatusIcon size={14} color="#FFFFFF" strokeWidth={2.4} />
+                <Text style={styles.statusText}>{statusCfg.label}</Text>
               </View>
               {heroPriceMinor > 0 ? (
-                <Text style={styles.heroPrice}>{(heroPriceMinor / 100).toFixed(2)} {data.currency || 'USD'}</Text>
+                <View style={styles.heroPricePill}>
+                  <Text style={styles.heroPrice}>{(heroPriceMinor / 100).toFixed(2)} {data.currency || 'USD'}</Text>
+                </View>
               ) : null}
             </View>
             <Text style={styles.heroTitle}>{data.title || tr('appointmentsTitle', { fr: 'Rendez-vous', en: 'Appointments', ja: '予約' })}</Text>
             <View style={styles.heroMetaRow}>
-              <TypeIcon size={16} color={C.textSecondary} strokeWidth={2} />
+              <TypeIcon size={16} color="rgba(255,255,255,0.85)" strokeWidth={2.2} />
               <Text style={styles.heroMetaText}>{typeCfg.label}</Text>
             </View>
             <View style={styles.heroDivider} />
             <View style={styles.heroInfoRow}>
-              <CalendarDays size={17} color={C.textSecondary} strokeWidth={2} />
+              <CalendarDays size={17} color="rgba(255,255,255,0.85)" strokeWidth={2.2} />
               <Text style={styles.heroInfoText}>{displayDate}</Text>
             </View>
             <View style={styles.heroInfoRow}>
-              <Clock3 size={17} color={C.textSecondary} strokeWidth={2} />
+              <Clock3 size={17} color="rgba(255,255,255,0.85)" strokeWidth={2.2} />
               <Text style={styles.heroInfoText}>{displayTime}</Text>
             </View>
             {senderName ? (
@@ -1323,113 +1350,148 @@ const styles = StyleSheet.create({
   // Nav
   navBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 12, paddingVertical: 10,
-    backgroundColor: C.bg,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border,
+    paddingHorizontal: 16, paddingVertical: 12,
+    backgroundColor: C.card,
+    borderBottomWidth: 1, borderBottomColor: C.border,
   },
   navSide: { width: 92, flexDirection: 'row', alignItems: 'center' },
   navSideRight: { justifyContent: 'flex-end' },
   navBackRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  navBack:   { fontSize: 16, color: C.primary, fontWeight: '600' },
-  navTitle:  { flex: 1, fontSize: 16, fontWeight: '800', color: C.textPrimary, textAlign: 'center', letterSpacing: -0.2 },
+  navBack:   { fontSize: 16, color: C.primary, fontWeight: '700' },
+  navTitle:  { flex: 1, fontSize: 17, fontWeight: '800', color: C.textPrimary, textAlign: 'center', letterSpacing: -0.2 },
   navCancel: { fontSize: 15, color: C.danger, fontWeight: '700' },
 
   // Hero
   heroCard: {
-    backgroundColor: C.card, marginHorizontal: 16, marginTop: 16,
-    borderRadius: 18, padding: 18, gap: 8,
-    borderWidth: 1, borderColor: C.border,
+    backgroundColor: C.primaryDark, marginHorizontal: 16, marginTop: 16,
+    borderRadius: 24, padding: 20, gap: 8, overflow: 'hidden',
+    shadowColor: '#6A1FA0', shadowOpacity: 0.25, shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 }, elevation: 6,
+  },
+  heroOrbA: {
+    position: 'absolute', width: 190, height: 190, borderRadius: 95,
+    backgroundColor: 'rgba(255,255,255,0.10)', top: -90, right: -60,
+  },
+  heroOrbB: {
+    position: 'absolute', width: 130, height: 130, borderRadius: 65,
+    backgroundColor: 'rgba(255,255,255,0.07)', bottom: -70, left: -40,
   },
   heroTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   statusBadge: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999,
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)',
   },
-  statusText:   { fontSize: 12, fontWeight: '700', letterSpacing: 0.2 },
-  heroPrice:    { fontSize: 15, fontWeight: '800', color: C.textPrimary },
-  heroTitle:    { fontSize: 26, fontWeight: '800', color: C.textPrimary, letterSpacing: -0.5, lineHeight: 32, marginTop: 2 },
+  statusText:   { fontSize: 12, fontWeight: '800', letterSpacing: 0.2, color: '#FFFFFF' },
+  heroPricePill: {
+    backgroundColor: '#FFFFFF', borderRadius: 999,
+    paddingHorizontal: 12, paddingVertical: 6,
+  },
+  heroPrice:    { fontSize: 15, fontWeight: '800', color: C.primaryDark },
+  heroTitle:    { fontSize: 27, fontWeight: '800', color: '#FFFFFF', letterSpacing: -0.5, lineHeight: 33, marginTop: 4 },
   heroMetaRow:  { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  heroMetaText: { fontSize: 14, color: C.textSecondary, fontWeight: '500' },
-  heroDivider:  { height: 1, backgroundColor: C.border, marginVertical: 10 },
-  heroInfoRow:  { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 4 },
-  heroInfoText: { flex: 1, fontSize: 15, color: C.textPrimary },
+  heroMetaText: { fontSize: 14, color: 'rgba(255,255,255,0.9)', fontWeight: '600' },
+  heroDivider:  { height: 1, backgroundColor: 'rgba(255,255,255,0.2)', marginVertical: 12 },
+  heroInfoRow:  { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 5 },
+  heroInfoText: { flex: 1, fontSize: 15, color: '#FFFFFF', fontWeight: '500' },
   heroAvatar: {
-    width: 26, height: 26, borderRadius: 13,
-    backgroundColor: C.primaryLight, alignItems: 'center', justifyContent: 'center',
+    width: 28, height: 28, borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)',
   },
-  heroAvatarText: { fontSize: 11, fontWeight: '800', color: C.primary },
-  serviceSelectionRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  serviceSelectionImage: { width: 82, height: 82, borderRadius: 10, backgroundColor: C.grayLight },
+  heroAvatarText: { fontSize: 11, fontWeight: '800', color: '#FFFFFF' },
+  serviceSelectionRow: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14 },
+  serviceSelectionImage: { width: 88, height: 88, borderRadius: 16, backgroundColor: C.grayLight },
   serviceSelectionCopy: { flex: 1, gap: 4 },
-  serviceSelectionName: { color: C.textPrimary, fontSize: 15, fontWeight: '700' },
+  serviceSelectionName: { color: C.textPrimary, fontSize: 16, fontWeight: '800' },
   serviceSelectionMeta: { color: C.textSecondary, fontSize: 12 },
-  serviceSelectionPrice: { color: C.primary, fontSize: 13, fontWeight: '700' },
-  paymentStatusNotice: { marginTop: 12, padding: 10, borderRadius: 9, backgroundColor: C.successLight },
+  serviceSelectionPrice: { color: C.primary, fontSize: 15, fontWeight: '800' },
+  paymentStatusNotice: { marginHorizontal: 14, marginBottom: 14, padding: 12, borderRadius: 12, backgroundColor: C.successLight },
   paymentStatusNoticePending: { backgroundColor: C.warningLight },
   paymentStatusNoticeText: { color: C.textPrimary, fontSize: 12, lineHeight: 17, fontWeight: '600' },
 
   // Completed banner
   completedBanner: {
-    backgroundColor: C.purpleLight, marginHorizontal: 16, marginTop: 16,
-    borderRadius: 14, padding: 20, alignItems: 'center', gap: 6,
+    backgroundColor: C.primaryLight, marginHorizontal: 16, marginTop: 16,
+    borderRadius: 20, padding: 22, alignItems: 'center', gap: 6,
+    borderWidth: 1, borderColor: '#E4D2F7',
+  },
+  completedIconWrap: {
+    width: 52, height: 52, borderRadius: 26, backgroundColor: '#FFFFFF',
+    alignItems: 'center', justifyContent: 'center', marginBottom: 4,
+    shadowColor: '#6A1FA0', shadowOpacity: 0.12, shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 }, elevation: 3,
   },
   completedEmoji: { fontSize: 36 },
-  completedTitle: { fontSize: 17, fontWeight: '700', color: C.purple },
-  completedSub:   { fontSize: 14, color: C.purple, textAlign: 'center', opacity: 0.8 },
+  completedTitle: { fontSize: 17, fontWeight: '800', color: C.primaryDark },
+  completedSub:   { fontSize: 13.5, color: C.primaryDark, textAlign: 'center', opacity: 0.75 },
 
   // Cancelled banner
   cancelledBanner: {
     backgroundColor: C.grayLight, marginHorizontal: 16, marginTop: 16,
-    borderRadius: 14, padding: 18, gap: 10,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator,
+    borderRadius: 20, padding: 18, gap: 10,
+    borderWidth: 1, borderColor: C.border,
   },
-  cancelledTitle:      { fontSize: 16, fontWeight: '600', color: C.gray },
-  cancelledReasonBox:  { backgroundColor: C.card, borderRadius: 10, padding: 12, gap: 4 },
-  cancelledReasonLabel:{ fontSize: 11, fontWeight: '500', color: C.textTertiary, letterSpacing: 0.4 },
+  cancelledTitle:      { fontSize: 16, fontWeight: '700', color: C.gray },
+  cancelledReasonBox:  { backgroundColor: C.card, borderRadius: 12, padding: 12, gap: 4 },
+  cancelledReasonLabel:{ fontSize: 11, fontWeight: '700', color: C.textTertiary, letterSpacing: 0.4 },
   cancelledReasonText: { fontSize: 15, color: C.textPrimary, lineHeight: 21 },
   cancelledNoReason:   { fontSize: 14, color: C.textTertiary, fontStyle: 'italic' },
 
   // Sender
   senderRow: { flexDirection: 'row', alignItems: 'center', padding: 16, gap: 14 },
   avatar: {
-    width: 40, height: 40, borderRadius: 20,
+    width: 44, height: 44, borderRadius: 22,
     backgroundColor: C.primaryLight, alignItems: 'center', justifyContent: 'center',
   },
-  avatarText:  { fontSize: 14, fontWeight: '600', color: C.primary },
-  senderName:  { fontSize: 16, fontWeight: '500', color: C.textPrimary },
+  avatarText:  { fontSize: 15, fontWeight: '800', color: C.primaryDark },
+  senderName:  { fontSize: 16, fontWeight: '700', color: C.textPrimary },
   senderSub:   { fontSize: 13, color: C.textSecondary, marginTop: 1 },
 
   // Section
+  sectionLabelRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    marginTop: 24, marginBottom: 10, marginHorizontal: 20,
+  },
+  sectionLabelBar: {
+    width: 3, height: 14, borderRadius: 2, backgroundColor: C.primary,
+  },
   sectionLabel: {
-    fontSize: 11, fontWeight: '700', color: C.label,
-    letterSpacing: 1, marginTop: 22, marginBottom: 8, marginHorizontal: 20,
+    fontSize: 11, fontWeight: '800', color: C.primaryDark, letterSpacing: 1.1,
   },
 
   // Card
   card: {
-    backgroundColor: C.card, borderRadius: 18, marginHorizontal: 16, overflow: 'hidden',
+    backgroundColor: C.card, borderRadius: 20, marginHorizontal: 16, overflow: 'hidden',
     borderWidth: 1, borderColor: C.border,
+    shadowColor: '#6A1FA0', shadowOpacity: 0.06, shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 }, elevation: 2,
   },
-  separator: { height: 1, backgroundColor: C.border, marginLeft: 16 },
+  separator: { height: 1, backgroundColor: C.separator, marginLeft: 14 },
 
   // Info row
-  infoRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, gap: 10 },
+  infoRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, gap: 12 },
+  infoIconWrap: {
+    width: 34, height: 34, borderRadius: 12, backgroundColor: C.primarySoft,
+    alignItems: 'center', justifyContent: 'center',
+  },
   infoIcon:  { fontSize: 18, width: 24, textAlign: 'center' },
-  infoLabel: { flex: 1, fontSize: 15, color: C.textSecondary },
-  infoValue: { fontSize: 15, color: C.textPrimary, fontWeight: '600', maxWidth: 175, textAlign: 'right', lineHeight: 20 },
+  infoLabel: { flex: 1, fontSize: 14, color: C.textSecondary },
+  infoValue: { fontSize: 14, color: C.textPrimary, fontWeight: '700', maxWidth: 170, textAlign: 'right', lineHeight: 20 },
 
   // Quick actions
   quickActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 14,
     gap: 12,
   },
   quickActionIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1441,11 +1503,11 @@ const styles = StyleSheet.create({
   actionBtnInner: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   quickActionLabel: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
     color: C.textPrimary,
   },
   quickActionSubLabel: {
-    fontSize: 13,
+    fontSize: 12.5,
     color: C.textSecondary,
     marginTop: 2,
   },
@@ -1459,10 +1521,10 @@ const styles = StyleSheet.create({
   messageBox:  { padding: 16 },
   messageBlock: { padding: 16, gap: 6 },
   messageBlockLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: C.textTertiary,
-    letterSpacing: 0.4,
+    fontSize: 11,
+    fontWeight: '800',
+    color: C.primaryDark,
+    letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
   messageText: { fontSize: 15, color: C.textPrimary, lineHeight: 22 },
@@ -1471,16 +1533,16 @@ const styles = StyleSheet.create({
   appreciationLikeRow: {
     flexDirection: 'row',
     gap: 10,
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingHorizontal: 14,
+    paddingTop: 14,
   },
   appreciationChoice: {
     flex: 1,
-    borderRadius: 10,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: C.separator,
-    backgroundColor: C.bg,
-    paddingVertical: 10,
+    borderColor: C.border,
+    backgroundColor: C.primarySoft,
+    paddingVertical: 12,
     alignItems: 'center',
   },
   appreciationChoiceActiveGood: {
@@ -1494,7 +1556,7 @@ const styles = StyleSheet.create({
   appreciationChoiceText: {
     color: C.textSecondary,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   appreciationChoiceTextActiveGood: {
     color: C.success,
@@ -1506,15 +1568,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingHorizontal: 14,
+    paddingTop: 14,
   },
   starBtn: {
     paddingHorizontal: 2,
   },
   starText: {
-    fontSize: 24,
-    color: '#D1D5DB',
+    fontSize: 28,
+    color: '#D9D0E3',
   },
   starTextActive: {
     color: '#F59E0B',
@@ -1523,16 +1585,16 @@ const styles = StyleSheet.create({
     marginLeft: 8,
     color: C.primary,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   appreciationCommentWrap: {
-    marginTop: 10,
-    marginHorizontal: 16,
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: C.separator,
-    backgroundColor: C.bg,
-    padding: 10,
+    marginTop: 12,
+    marginHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: C.border,
+    backgroundColor: C.primarySoft,
+    padding: 12,
   },
   appreciationCommentInput: {
     minHeight: 80,
@@ -1540,23 +1602,25 @@ const styles = StyleSheet.create({
     color: C.textPrimary,
   },
   appreciationSubmitBtn: {
-    marginTop: 12,
-    marginHorizontal: 16,
-    marginBottom: 10,
-    borderRadius: 10,
+    marginTop: 14,
+    marginHorizontal: 14,
+    marginBottom: 12,
+    borderRadius: 14,
     backgroundColor: C.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 44,
+    minHeight: 48,
     paddingHorizontal: 12,
+    shadowColor: '#6A1FA0', shadowOpacity: 0.22, shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 }, elevation: 3,
   },
   appreciationSubmitBtnText: {
     color: '#fff',
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   appreciationMetaText: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingBottom: 14,
     color: C.textTertiary,
     fontSize: 12,
@@ -1567,7 +1631,7 @@ const styles = StyleSheet.create({
   },
   receivedAppreciationTitle: {
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '800',
     color: C.textPrimary,
   },
   receivedAppreciationBadge: {
@@ -1577,7 +1641,7 @@ const styles = StyleSheet.create({
   receivedAppreciationRating: {
     fontSize: 14,
     color: '#B45309',
-    fontWeight: '600',
+    fontWeight: '700',
   },
   receivedAppreciationComment: {
     fontSize: 14,
@@ -1592,12 +1656,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-around',
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 14,
   },
   appreciationSummaryText: {
     fontSize: 14,
     color: C.textSecondary,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 
   // Actions
@@ -1606,62 +1670,62 @@ const styles = StyleSheet.create({
   actionBtnFull: { marginHorizontal: 16, paddingVertical: 14, borderRadius: 16, alignItems: 'center', justifyContent: 'center', minHeight: 52 },
   actionAccept:  { backgroundColor: C.success },
   actionRefuse:  { backgroundColor: C.card, borderWidth: 1.5, borderColor: C.danger },
-  actionVideo:   { backgroundColor: C.primary },
-  actionComplete:{ backgroundColor: C.purpleLight, borderWidth: 1.5, borderColor: C.purple },
+  actionVideo:   { backgroundColor: C.primary, shadowColor: '#6A1FA0', shadowOpacity: 0.22, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
+  actionComplete:{ backgroundColor: C.primaryLight, borderWidth: 1.5, borderColor: C.primary },
   actionNoShow: { marginTop: 10, backgroundColor: C.dangerLight, borderWidth: 1.5, borderColor: C.danger },
   actionDisabled:{ opacity: 0.5 },
-  depositRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  depositRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 14, paddingVertical: 13 },
   depositLabel: { fontSize: 14, color: C.textSecondary, flex: 1 },
-  depositValue: { fontSize: 14, fontWeight: '700', color: C.textPrimary },
-  actionBtnText: { fontSize: 16, fontWeight: '700', color: '#FFFFFF' },
+  depositValue: { fontSize: 15, fontWeight: '800', color: C.textPrimary },
+  actionBtnText: { fontSize: 16, fontWeight: '800', color: '#FFFFFF' },
 
-  answeredBanner: { marginHorizontal: 16, borderRadius: 12, padding: 16, alignItems: 'center' },
-  answeredText:   { fontSize: 15, fontWeight: '500' },
+  answeredBanner: { marginHorizontal: 16, borderRadius: 16, padding: 16, alignItems: 'center' },
+  answeredText:   { fontSize: 15, fontWeight: '600' },
 
   // ── Cancel sheet ──
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    backgroundColor: 'rgba(26,16,38,0.45)',
   },
   sheet: {
     position: 'absolute',
     bottom: 0, left: 0, right: 0,
     backgroundColor: C.card,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     padding: 20,
     paddingBottom: Platform.OS === 'ios' ? 36 : 24,
     gap: 14,
   },
   sheetHandle: {
-    width: 36, height: 4, borderRadius: 2,
-    backgroundColor: C.separator,
+    width: 40, height: 4, borderRadius: 2,
+    backgroundColor: '#D9CCE8',
     alignSelf: 'center', marginBottom: 4,
   },
-  sheetTitle: { fontSize: 18, fontWeight: '700', color: C.textPrimary },
+  sheetTitle: { fontSize: 18, fontWeight: '800', color: C.textPrimary },
   sheetSub:   { fontSize: 14, color: C.textSecondary, lineHeight: 20 },
 
   // Quick reason chips
   quickScroll:        { flexGrow: 0 },
   quickScrollContent: { gap: 8, paddingBottom: 2 },
   quickChip: {
-    paddingHorizontal: 14, paddingVertical: 8,
+    paddingHorizontal: 14, paddingVertical: 9,
     borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator,
-    backgroundColor: C.bg,
+    borderWidth: 1, borderColor: C.border,
+    backgroundColor: C.primarySoft,
   },
-  quickChipSelected:     { backgroundColor: '#FFF0F0', borderColor: C.danger },
-  quickChipText:         { fontSize: 13, color: C.textSecondary },
-  quickChipTextSelected: { color: C.danger, fontWeight: '500' },
+  quickChipSelected:     { backgroundColor: C.dangerLight, borderColor: C.danger },
+  quickChipText:         { fontSize: 13, color: C.textSecondary, fontWeight: '600' },
+  quickChipTextSelected: { color: C.danger, fontWeight: '700' },
 
   // Reason input
   reasonInputWrap: {
-    backgroundColor: C.bg,
-    borderRadius: 12,
+    backgroundColor: C.primarySoft,
+    borderRadius: 14,
     padding: 12,
     minHeight: 80,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: C.separator,
+    borderWidth: 1,
+    borderColor: C.border,
   },
   reasonInput: {
     fontSize: 15, color: C.textPrimary,
@@ -1672,24 +1736,24 @@ const styles = StyleSheet.create({
   // Sheet buttons
   sheetActions: { flexDirection: 'row', gap: 12, marginTop: 4 },
   sheetBtnCancel: {
-    flex: 1, paddingVertical: 14, borderRadius: 12,
+    flex: 1, paddingVertical: 14, borderRadius: 14,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: C.bg,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: C.separator,
+    backgroundColor: C.primarySoft,
+    borderWidth: 1, borderColor: C.border,
   },
-  sheetBtnCancelText: { fontSize: 16, fontWeight: '500', color: C.textSecondary },
+  sheetBtnCancelText: { fontSize: 16, fontWeight: '700', color: C.textSecondary },
   sheetBtnConfirm: {
-    flex: 2, paddingVertical: 14, borderRadius: 12,
+    flex: 2, paddingVertical: 14, borderRadius: 14,
     alignItems: 'center', justifyContent: 'center',
     backgroundColor: C.danger,
   },
-  sheetBtnConfirmText: { fontSize: 16, fontWeight: '600', color: '#FFFFFF' },
+  sheetBtnConfirmText: { fontSize: 16, fontWeight: '800', color: '#FFFFFF' },
 
   // Loading / error
   loadingText: { fontSize: 14, color: C.textSecondary, marginTop: 12 },
   errorIcon:   { fontSize: 48, marginBottom: 12 },
-  errorTitle:  { fontSize: 20, fontWeight: '600', color: C.textPrimary, marginBottom: 6 },
+  errorTitle:  { fontSize: 20, fontWeight: '800', color: C.textPrimary, marginBottom: 6 },
   errorSub:    { fontSize: 14, color: C.textSecondary, textAlign: 'center', lineHeight: 20 },
-  backBtn:     { marginTop: 24, paddingHorizontal: 28, paddingVertical: 12, backgroundColor: C.primary, borderRadius: 12 },
-  backBtnText: { color: '#fff', fontWeight: '600', fontSize: 15 },
+  backBtn:     { marginTop: 24, paddingHorizontal: 28, paddingVertical: 12, backgroundColor: C.primary, borderRadius: 14 },
+  backBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 });

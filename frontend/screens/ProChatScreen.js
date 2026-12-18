@@ -25,6 +25,7 @@ import {
   getMessages,
   getAppointmentsByCompany,
   sendMessageApi,
+  startCallSessionApi,
   updateMessageApi,
   deleteMessageApi,
   sendTypingStatus,
@@ -173,6 +174,7 @@ export default function ChatScreen(props) {
   const [loading, setLoading]   = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [sending, setSending]   = useState(false);
+  const [callStarting, setCallStarting] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [activeMessageId, setActiveMessageId] = useState(null);
@@ -641,42 +643,46 @@ export default function ChatScreen(props) {
 
   const startCall = async (callType = 'video') => {
     const isAudioCall = callType === 'audio';
-    if (!companyId || !selectedUser?._id || callStartLockRef.current || sending || !user?._id) return;
+    if (callStartLockRef.current || callStarting) return;
+    const effectiveCompanyId = String(companyId || company?._id || '').trim();
+    const receiverId = String(selectedUser?._id || selectedUser?.id || '').trim();
+    if (!effectiveCompanyId || !receiverId) {
+      Alert.alert(t(isAudioCall ? 'audioCallFailedTitle' : 'videoCallFailedTitle'), t('videoCallFailedBody'));
+      return;
+    }
     setAttachMenuOpen(false);
     setReplyingTo(null);
-    setActiveOwnMessageId(null);
-    const callUrl = createCallRoomUrl(companyId);
-    const tempMsg = {
-      _id: `temp_call_${Date.now()}`,
-      text: '',
-      callUrl,
-      callType,
-      senderId: user._id,
-      receiverId: selectedUser._id,
-      createdAt: new Date().toISOString(),
-    };
+    setActiveMessageId(null);
+    const callUrl = createCallRoomUrl(effectiveCompanyId);
     callStartLockRef.current = true;
+    setCallStarting(true);
     try {
-      setMessages((prev) => [...prev, tempMsg]);
-      joinVideoCall(callUrl, callType);
+      const result = await startCallSessionApi({
+        companyId: effectiveCompanyId,
+        receiverId,
+        callType,
+        callUrl,
+        language: activeLanguage,
+      });
+      const createdMessage = result?.message;
+      if (createdMessage?._id) {
+        setMessages((prev) => [...prev, createdMessage]);
+      }
+      stopTyping();
+      navigateRoot('Calling', {
+        sessionId: result?.session?.id || '',
+        receiverName: selectedUser?.name || t(isAudioCall ? 'audioCallTitle' : 'videoCallTitle'),
+        callType,
+        roomUrl: callUrl,
+        companyId: effectiveCompanyId,
+      });
+    } catch (err) {
+      console.warn(`Start ${isAudioCall ? 'audio' : 'video'} call failed:`, err);
+      Alert.alert(t(isAudioCall ? 'audioCallFailedTitle' : 'videoCallFailedTitle'), err?.response?.data?.error || t('videoCallFailedBody'));
     } finally {
       callStartLockRef.current = false;
+      setCallStarting(false);
     }
-    sendMessageApi({
-      companyId,
-      receiverId: selectedUser._id,
-      text: '',
-      callUrl,
-      callType,
-      language: activeLanguage,
-    }).then((created) => {
-      setMessages((prev) => prev.map((m) => (m._id === tempMsg._id ? created : m)));
-      stopTyping();
-    }).catch((err) => {
-      console.warn(`Start ${isAudioCall ? 'audio' : 'video'} call failed:`, err);
-      setMessages((prev) => prev.filter((m) => m._id !== tempMsg._id));
-      Alert.alert(t(isAudioCall ? 'audioCallFailedTitle' : 'videoCallFailedTitle'), err?.response?.data?.error || t('videoCallFailedBody'));
-    });
   };
   const startVideoCall = () => startCall('video');
   const startAudioCall = () => startCall('audio');
@@ -826,9 +832,9 @@ export default function ChatScreen(props) {
         {selectedUser ? (
           <>
             <TouchableOpacity
-              style={[styles.callHeaderBtn, sending && styles.callHeaderBtnDisabled]}
+              style={[styles.callHeaderBtn, callStarting && styles.callHeaderBtnDisabled]}
               onPress={startAudioCall}
-              disabled={sending}
+              disabled={callStarting}
               activeOpacity={0.82}
               accessibilityRole="button"
               accessibilityLabel={t('audioCallAction')}
@@ -836,9 +842,9 @@ export default function ChatScreen(props) {
               <Phone size={18} color="#FFFFFF" strokeWidth={2.4} />
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.callHeaderBtn, sending && styles.callHeaderBtnDisabled]}
+              style={[styles.callHeaderBtn, callStarting && styles.callHeaderBtnDisabled]}
               onPress={startVideoCall}
-              disabled={sending}
+              disabled={callStarting}
               activeOpacity={0.82}
               accessibilityRole="button"
               accessibilityLabel={t('videoCallAction')}

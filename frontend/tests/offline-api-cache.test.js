@@ -347,7 +347,7 @@ test('video meetings require trusted HTTPS origins and move legacy Talky and Jit
 test('chat screens start a video call in the conversation header and show a join card', () => {
   for (const screen of ['ChatScreen.js', 'ProChatScreen.js']) {
     const source = fs.readFileSync(path.join(__dirname, '../screens', screen), 'utf8');
-    assert.match(source, /createCallRoomUrl\(companyId\)/);
+    assert.match(source, /createCallRoomUrl\((?:companyId|effectiveCompanyId)\)/);
     assert.match(source, /sendMessageApi\(\{[\s\S]*?callUrl,[\s\S]*?\}\)/);
     assert.match(source, /navigateRoot\('VideoCall', \{[\s\S]*?meetingUrl: callUrl/);
     assert.match(source, /item\.callUrl/);

@@ -19,12 +19,14 @@ import {
   recordNotificationInteraction,
   updatePushToken,
   subscribeOfflineApiCache,
+  getIncomingCallSessionsApi,
 } from '../services/api';
 
 import {
   addNotificationReceivedListener,
   addNotificationResponseListener,
   getLastNotificationResponse,
+  clearLastNotificationResponse,
   setInAppNotificationFilter,
   setNotificationDisplayPreferences,
   registerForPushNotifications,
@@ -35,6 +37,7 @@ import {
   getNotificationPreferences,
   shouldAllowNotificationType,
 } from '../services/notificationPreferences';
+import { ensurePersonalMeetingNotificationCategory } from '../services/personalMeetingNotifications';
 
 import { useUser } from './UserContext';
 import { navigateToAppointmentDetails, navigateToCompany, navigateToMessages, navigateToMyOrders, navigate } from '../navigation/navigationRef';
@@ -47,6 +50,7 @@ function readNotificationResponseData(response) {
   if (!data || typeof data !== 'object') return null;
   return {
     ...data,
+    ...(response?.actionIdentifier ? { notificationActionIdentifier: String(response.actionIdentifier) } : {}),
     ...(String(data.title || '').trim() ? {} : (content?.title ? { title: content.title } : {})),
     ...(String(data.message || '').trim() ? {} : (content?.body ? { message: content.body } : {})),
   };
@@ -125,6 +129,8 @@ export const NotificationProvider = ({ children }) => {
   const pollingRef = useRef(null);
   const lastNetworkLogAtRef = useRef(0);
   const activeMessageConversationRef = useRef({ senderId: null, companyId: null });
+  const handledNotificationResponsesRef = useRef(new Set());
+  const handledIncomingCallIdsRef = useRef(new Set());
   const [notificationPrefs, setNotificationPrefs] = useState(DEFAULT_NOTIFICATION_PREFERENCES);
 
   useEffect(() => {
@@ -149,6 +155,24 @@ export const NotificationProvider = ({ children }) => {
   const normalizeEntityId = useCallback((value) => {
     return String(value?._id || value?.id || value || '').trim();
   }, []);
+
+  const openIncomingCall = useCallback((data = {}) => {
+    const sessionId = normalizeEntityId(data.callSessionId || data.metadata?.callSessionId);
+    if (!sessionId) return false;
+    if (handledIncomingCallIdsRef.current.has(sessionId)) return true;
+    handledIncomingCallIdsRef.current.add(sessionId);
+    const rawCallType = String(data.metadata?.callType || data.callType || '').toLowerCase();
+    const callType = String(data.type || '').toLowerCase() === 'audio_call' || rawCallType === 'audio' ? 'audio' : 'video';
+    navigate('IncomingCall', {
+      sessionId,
+      callerName: String(data.metadata?.roomLabel || data.roomLabel || data.senderName || data.title || '').trim(),
+      callType,
+      roomUrl: String(data.metadata?.meetingUrl || data.meetingUrl || '').trim(),
+      companyId: normalizeEntityId(data.companyId || data.metadata?.companyId),
+      messageId: normalizeEntityId(data.messageId || data.metadata?.messageId),
+    });
+    return true;
+  }, [navigate, normalizeEntityId]);
 
   const isMessageForActiveConversation = useCallback((data) => {
     const type = String(data?.type || '').toLowerCase();
@@ -398,11 +422,58 @@ export const NotificationProvider = ({ children }) => {
         return;
       }
 
+      if (type === 'video_call' || type === 'audio_call') {
+        openIncomingCall(data);
+      } else if (type === 'call_invite') {
+        const meetingUrl = String(data?.meetingUrl || data?.metadata?.meetingUrl || '').trim();
+        if (meetingUrl) {
+          const rawCallType = String(data?.callType || data?.metadata?.callType || '').toLowerCase();
+          navigate('VideoCall', {
+            meetingUrl,
+            roomLabel: String(data?.roomLabel || data?.metadata?.roomLabel || data?.title || '').trim(),
+            callType: rawCallType === 'audio' ? 'audio' : 'video',
+            sessionId: normalizeEntityId(data?.callSessionId || data?.metadata?.callSessionId),
+            isHost: false,
+          });
+        }
+      }
+
       fetchNotifications();
     });
 
     return () => sub.remove();
-  }, [fetchNotifications, isMessageForActiveConversation, markConversationMessagesAsRead, notificationPrefs]);
+  }, [fetchNotifications, isMessageForActiveConversation, markConversationMessagesAsRead, notificationPrefs, openIncomingCall]);
+
+  // Poll ringing call sessions so incoming calls still ring without push (simulator, Expo Go, no token).
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    let active = true;
+    const pollIncomingCalls = async () => {
+      try {
+        const sessions = await getIncomingCallSessionsApi();
+        if (!active || !Array.isArray(sessions)) return;
+        for (const session of sessions) {
+          if (!session?.id || session.status !== 'ringing') continue;
+          if (handledIncomingCallIdsRef.current.has(String(session.id))) continue;
+          openIncomingCall({
+            callSessionId: session.id,
+            callType: session.callType,
+            meetingUrl: session.roomUrl,
+            roomLabel: session.callerName,
+            companyId: session.companyId,
+            messageId: session.messageId,
+          });
+          break;
+        }
+      } catch (_) {}
+    };
+    pollIncomingCalls();
+    const interval = setInterval(pollIncomingCalls, 2000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [isAuthenticated, openIncomingCall]);
 
   // ================= CLICK NOTIFICATION =================
   const handleNotificationNavigation = useCallback(async (data, { source = 'push' } = {}) => {
@@ -466,6 +537,27 @@ export const NotificationProvider = ({ children }) => {
       return;
     }
 
+    if (notificationType === 'call_invite') {
+      const meetingUrl = String(data.metadata?.meetingUrl || data.meetingUrl || '').trim();
+      const roomLabel = String(data.metadata?.roomLabel || data.roomLabel || data.title || '').trim();
+      const rawCallType = String(data.metadata?.callType || data.callType || '').toLowerCase();
+      const invitationId = normalizeEntityId(data.notificationId || data._id);
+      if (invitationId) {
+        markOneAsRead(invitationId);
+        recordNotificationInteraction(invitationId, 'opened', { source: source === 'inbox' ? 'center' : source }).catch(() => {});
+      }
+      if (meetingUrl) {
+        navigate('VideoCall', {
+          meetingUrl,
+          roomLabel,
+          callType: rawCallType === 'audio' ? 'audio' : 'video',
+          sessionId: normalizeEntityId(data.metadata?.callSessionId || data.callSessionId),
+          isHost: false,
+        });
+        return;
+      }
+    }
+
     if (notificationType === 'team_call' || notificationType === 'video_call' || notificationType === 'audio_call') {
       const meetingUrl = String(data.metadata?.meetingUrl || data.meetingUrl || '').trim();
       const roomLabel = String(data.metadata?.roomLabel || data.roomLabel || data.title || '').trim();
@@ -474,7 +566,20 @@ export const NotificationProvider = ({ children }) => {
         if (callNotificationId) markOneAsRead(callNotificationId);
         const rawCallType = String(data.metadata?.callType || data.callType || '').toLowerCase();
         const callType = notificationType === 'audio_call' || rawCallType === 'audio' ? 'audio' : 'video';
-        navigate('VideoCall', { meetingUrl, roomLabel, callType });
+        const callSessionId = normalizeEntityId(data.metadata?.callSessionId || data.callSessionId);
+        if (callSessionId) {
+          openIncomingCall({
+            callSessionId,
+            callType,
+            meetingUrl,
+            roomLabel,
+            companyId: data.companyId || data.metadata?.companyId,
+            messageId: data.messageId || data.metadata?.messageId,
+            type: notificationType,
+          });
+        } else {
+          navigate('VideoCall', { meetingUrl, roomLabel, callType });
+        }
         return;
       }
     }
@@ -488,6 +593,47 @@ export const NotificationProvider = ({ children }) => {
     const interactionSource = source === 'push' ? 'push' : source === 'deep_link' ? 'deep_link' : 'center';
     if (notificationId) {
       recordNotificationInteraction(notificationId, 'opened', { source: interactionSource }).catch(() => {});
+    }
+
+    const isPersonalRecordingPrompt = Boolean(
+      data.personalMeetingRecordingPrompt
+      || data.metadata?.personalMeetingRecordingPrompt
+      || data.autoStartRecording
+      || data.metadata?.autoStartRecording
+      || String(data.type || '').toLowerCase() === 'personal_meeting_recording_local'
+    );
+    if (isPersonalRecordingPrompt) {
+      const actionIdentifier = String(data.notificationActionIdentifier || '').trim();
+      if (notificationId) markOneAsRead(notificationId);
+      if (actionIdentifier === 'dismiss') return;
+      const promptAppointmentId = normalizeEntityId(data.personalAppointmentId || data.metadata?.personalAppointmentId);
+      const invite = {
+        appointmentId: promptAppointmentId,
+        title: String(data.appointmentTitle || data.metadata?.appointmentTitle || data.title || '').trim(),
+        startAt: data.appointmentStartAt || data.metadata?.appointmentStartAt || data.startAt || null,
+      };
+      const promptSection = String(data.metadata?.personalSection || data.personalSection || 'meetings').trim() || 'meetings';
+      const canAutoStart = source !== 'inbox' && source !== 'center' && source !== 'detail';
+      if (canAutoStart && invite.appointmentId) {
+        navigate('MyAIAssistant', { initialSection: promptSection, autoStartRecording: invite });
+      } else {
+        navigate('MyAIAssistant', { initialSection: promptSection, recordingPrompt: invite });
+      }
+      return;
+    }
+
+    const personalSection = String(data.metadata?.personalSection || data.personalSection || '').trim();
+    if (personalSection) {
+      if (notificationId) markOneAsRead(notificationId);
+      navigate('MyAIAssistant', { initialSection: personalSection });
+      return;
+    }
+
+    const personalAppointmentId = normalizeEntityId(data.metadata?.personalAppointmentId || data.personalAppointmentId);
+    if (personalAppointmentId) {
+      if (notificationId) markOneAsRead(notificationId);
+      navigate('MyAgenda');
+      return;
     }
 
     if (notificationType === 'announcement' || data.metadata?.campaignId || data.campaignId) {
@@ -685,19 +831,43 @@ export const NotificationProvider = ({ children }) => {
       });
     }
     if (notificationId) markOneAsRead(notificationId);
-  }, [markOneAsRead, normalizeEntityId]);
+  }, [markOneAsRead, normalizeEntityId, openIncomingCall]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return undefined;
     let isMounted = true;
+
+    // Register the meeting prompt category (Yes / No buttons) as soon as the app starts.
+    (async () => {
+      let language = String(user?.language || '').trim();
+      if (!language) {
+        try {
+          language = String((await AsyncStorage.getItem('app_language')) || '').trim();
+        } catch (_) {
+          language = '';
+        }
+      }
+      if (!isMounted) return;
+      await ensurePersonalMeetingNotificationCategory(language || 'fr');
+    })();
+
+    const processResponse = async (response) => {
+      const responseId = String(response?.notification?.request?.identifier || '').trim();
+      const responseKey = `${responseId}:${String(response?.actionIdentifier || '')}`;
+      if (responseId && handledNotificationResponsesRef.current.has(responseKey)) return;
+      if (responseId) handledNotificationResponsesRef.current.add(responseKey);
+      const data = readNotificationResponseData(response);
+      if (!data) return;
+      await handleNotificationNavigation(data);
+    };
 
     const hydrateInitialResponse = async () => {
       try {
         const response = await getLastNotificationResponse();
         if (!isMounted) return;
 
-        const data = readNotificationResponseData(response);
-        handleNotificationNavigation(data);
+        await processResponse(response);
+        await clearLastNotificationResponse();
       } catch (e) {
         console.warn('Failed to process initial notification response:', e?.message || e);
       }
@@ -706,15 +876,14 @@ export const NotificationProvider = ({ children }) => {
     hydrateInitialResponse();
 
     const sub = addNotificationResponseListener((response) => {
-      const data = readNotificationResponseData(response);
-      handleNotificationNavigation(data);
+      processResponse(response);
     });
 
     return () => {
       isMounted = false;
       sub.remove();
     };
-  }, [handleNotificationNavigation]);
+  }, [handleNotificationNavigation, user?.language]);
 
   return (
     <NotificationContext.Provider

@@ -6,6 +6,7 @@ const router = express.Router();
 const Appointment = require('../models/Appointment');
 const AppointmentHold = require('../models/AppointmentHold');
 const AppointmentWaitlist = require('../models/AppointmentWaitlist');
+const PersonalAppointment = require('../models/PersonalAppointment');
 const Company = require('../models/company');
 const MarketplaceListing = require('../models/MarketplaceListing');
 const User = require('../models/User');
@@ -35,6 +36,11 @@ const {
 } = require('../services/appointmentAvailabilityService');
 const { businessEventEngine } = require('../services/businessEventEngine');
 const { buildAppointmentCancelledEvent, buildReviewCreatedEvent } = require('../services/businessEventPayloads');
+const {
+  normalizePersonalAppointmentInput,
+  serializePersonalAppointment,
+  serializeAgendaAppointment,
+} = require('../services/personalAppointmentService');
 
 const {
   createAppointment,
@@ -647,6 +653,114 @@ router.get('/mine/company/:companyId', authMiddleware, async (req, res) => {
     res.json(appointments);
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/mine/agenda', authMiddleware, async (req, res) => {
+  try {
+    const currentUser = await getCurrentMongoUser(req);
+    if (!currentUser) {
+      return res.status(401).json({ error: 'Authenticated user not found in MongoDB' });
+    }
+
+    const [appointments, personal] = await Promise.all([
+      Appointment.find({ senderId: currentUser._id })
+        .populate('companyId', 'name logo location neighborhood city')
+        .sort({ createdAt: -1 })
+        .limit(200)
+        .lean(),
+      PersonalAppointment.find({ userId: currentUser._id })
+        .sort({ startAt: 1 })
+        .limit(500)
+        .lean(),
+    ]);
+
+    return res.json({
+      success: true,
+      data: {
+        appointments: appointments.map(serializeAgendaAppointment),
+        personal: personal.map(serializePersonalAppointment),
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de charger vos rendez-vous.' });
+  }
+});
+
+router.post('/personal', authMiddleware, async (req, res) => {
+  try {
+    const currentUser = await getCurrentMongoUser(req);
+    if (!currentUser) {
+      return res.status(401).json({ error: 'Authenticated user not found in MongoDB' });
+    }
+    let payload;
+    try {
+      payload = normalizePersonalAppointmentInput(req.body);
+    } catch (error) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
+    const created = await PersonalAppointment.create({ userId: currentUser._id, ...payload });
+    return res.status(201).json({ success: true, data: serializePersonalAppointment(created) });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible d’enregistrer ce rendez-vous.' });
+  }
+});
+
+router.patch('/personal/:id', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Identifiant de rendez-vous invalide.' });
+    }
+    const currentUser = await getCurrentMongoUser(req);
+    if (!currentUser) {
+      return res.status(401).json({ error: 'Authenticated user not found in MongoDB' });
+    }
+    let payload;
+    try {
+      payload = normalizePersonalAppointmentInput(req.body, { partial: true });
+    } catch (error) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
+    const rescheduleOrReminderChange = ['startAt', 'reminderMinutesBefore', 'status']
+      .some((field) => Object.prototype.hasOwnProperty.call(payload, field));
+    const update = {
+      $set: rescheduleOrReminderChange
+        ? { ...payload, reminderSentAt: null, startPromptSentAt: null }
+        : payload,
+    };
+    const updated = await PersonalAppointment.findOneAndUpdate(
+      { _id: req.params.id, userId: currentUser._id },
+      update,
+      { new: true, runValidators: true },
+    );
+    if (!updated) {
+      return res.status(404).json({ error: 'Rendez-vous introuvable.' });
+    }
+    return res.json({ success: true, data: serializePersonalAppointment(updated) });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de modifier ce rendez-vous.' });
+  }
+});
+
+router.delete('/personal/:id', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Identifiant de rendez-vous invalide.' });
+    }
+    const currentUser = await getCurrentMongoUser(req);
+    if (!currentUser) {
+      return res.status(401).json({ error: 'Authenticated user not found in MongoDB' });
+    }
+    const deleted = await PersonalAppointment.findOneAndDelete({
+      _id: req.params.id,
+      userId: currentUser._id,
+    });
+    if (!deleted) {
+      return res.status(404).json({ error: 'Rendez-vous introuvable.' });
+    }
+    return res.json({ success: true });
+  } catch (error) {
+    return res.status(500).json({ error: 'Impossible de supprimer ce rendez-vous.' });
   }
 });
 

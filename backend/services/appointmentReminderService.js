@@ -1,19 +1,25 @@
 const Appointment = require('../models/Appointment');
+const PersonalAppointment = require('../models/PersonalAppointment');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
 const { extractPreferredPushTokens } = require('../utils/pushTokenSelection');
 const { notificationEngine } = require('./notificationEngine');
 const {
   buildAppointmentReminderCopy,
+  buildPersonalAppointmentReminderCopy,
   getUserNotificationLanguage,
 } = require('../utils/notificationLocalization');
+const { PERSONAL_REMINDER_OPTIONS } = require('./personalAppointmentService');
 
 const REMINDER_WINDOWS_MINUTES = [24 * 60, 60, 15];
 const POLL_INTERVAL_MS = 60 * 1000;
 const TRIGGER_GRACE_MS = 2 * 60 * 1000;
 const MISSED_AFTER_MINUTES = 15;
 const REMINDER_SCAN_LIMIT = 500;
+const PERSONAL_REMINDER_SCAN_LIMIT = 500;
+const MAX_PERSONAL_REMINDER_MINUTES = Math.max(...PERSONAL_REMINDER_OPTIONS);
 const MAX_REMINDER_HORIZON_MINUTES = 24 * 60 + MISSED_AFTER_MINUTES + 5;
+const MAX_PERSONAL_SCAN_HORIZON_MINUTES = MAX_REMINDER_HORIZON_MINUTES + MAX_PERSONAL_REMINDER_MINUTES;
 const REMINDER_LOOKBACK_MINUTES = MISSED_AFTER_MINUTES + 5;
 
 let intervalRef = null;
@@ -117,6 +123,128 @@ async function processAppointmentReminder(appointment, usersById, now) {
   }
 }
 
+async function processPersonalAppointmentReminder(appointment, usersById, now) {
+  if (!appointment || appointment.status !== 'planned' || appointment.reminderSentAt) return false;
+
+  const reminderMinutes = Number(appointment.reminderMinutesBefore);
+  if (!PERSONAL_REMINDER_OPTIONS.includes(reminderMinutes) || reminderMinutes <= 0) return false;
+
+  const startDate = new Date(appointment.startAt);
+  if (Number.isNaN(startDate.getTime())) return false;
+
+  const reminderAtMs = startDate.getTime() - (reminderMinutes * 60 * 1000);
+  if (!isInTriggerWindow({ nowMs: now.getTime(), targetMs: reminderAtMs })) return false;
+
+  const userId = String(appointment.userId || '');
+  if (!userId) return false;
+
+  const receiver = usersById?.get(userId) || { _id: appointment.userId };
+  const language = getUserNotificationLanguage(receiver);
+  const { title, message } = buildPersonalAppointmentReminderCopy(language, reminderMinutes, appointment.title);
+  const receiverTokens = extractPreferredPushTokens(receiver);
+  const notificationIdKey = `personal-appointment:${appointment._id}:${startDate.toISOString()}:reminder_${reminderMinutes}m`;
+
+  await notificationEngine.notify({
+    receiver,
+    notification: {
+      senderType: 'system',
+      senderName: 'GoOn',
+      title,
+      message,
+      type: 'appointment',
+      status: `personal_reminder_${reminderMinutes}m`,
+      date: startDate.toISOString(),
+      read: false,
+      metadata: {
+        personalAppointmentId: String(appointment._id),
+        ...(appointment.videoLink ? { videoLink: appointment.videoLink } : {}),
+      },
+      idempotencyKey: notificationIdKey,
+    },
+    data: {
+      type: 'appointment',
+      personalAppointmentId: String(appointment._id),
+      ...(appointment.videoLink ? { videoLink: appointment.videoLink } : {}),
+      status: `personal_reminder_${reminderMinutes}m`,
+    },
+    pushOptions: { tokens: receiverTokens },
+    skipDelivery: receiverTokens.length === 0,
+  });
+
+  await PersonalAppointment.updateOne(
+    { _id: appointment._id, reminderSentAt: null },
+    { $set: { reminderSentAt: now } },
+  );
+
+  return true;
+}
+
+async function processPersonalAppointmentStartPrompt(appointment, usersById, now) {
+  if (!appointment || appointment.status !== 'planned' || appointment.startPromptSentAt) return false;
+
+  const startDate = new Date(appointment.startAt);
+  if (Number.isNaN(startDate.getTime())) return false;
+
+  if (!isInTriggerWindow({ nowMs: now.getTime(), targetMs: startDate.getTime() })) return false;
+
+  const userId = String(appointment.userId || '');
+  if (!userId) return false;
+
+  const receiver = usersById?.get(userId) || { _id: appointment.userId };
+  const language = getUserNotificationLanguage(receiver);
+  const isFrench = String(language || '').toLowerCase().startsWith('fr');
+  const meetingTitle = String(appointment.title || '').trim();
+  const title = isFrench ? 'Réunion maintenant' : 'Meeting now';
+  const message = isFrench
+    ? `Voulez-vous enregistrer la réunion « ${meetingTitle} » ?`
+    : `Do you want to record the meeting "${meetingTitle}"?`;
+  const receiverTokens = extractPreferredPushTokens(receiver);
+  const startIso = startDate.toISOString();
+  const notificationIdKey = `personal-appointment:${appointment._id}:${startIso}:start_record_prompt`;
+
+  await notificationEngine.notify({
+    receiver,
+    notification: {
+      senderType: 'system',
+      senderName: 'GoOn',
+      title,
+      message,
+      type: 'appointment',
+      status: 'personal_start_record_prompt',
+      date: startIso,
+      read: false,
+      metadata: {
+        personalAppointmentId: String(appointment._id),
+        personalSection: 'meetings',
+        personalMeetingRecordingPrompt: true,
+        autoStartRecording: true,
+        appointmentTitle: meetingTitle,
+        appointmentStartAt: startIso,
+      },
+      idempotencyKey: notificationIdKey,
+    },
+    data: {
+      type: 'appointment',
+      personalAppointmentId: String(appointment._id),
+      personalSection: 'meetings',
+      personalMeetingRecordingPrompt: true,
+      autoStartRecording: true,
+      appointmentTitle: meetingTitle,
+      appointmentStartAt: startIso,
+      status: 'personal_start_record_prompt',
+    },
+    pushOptions: { tokens: receiverTokens, categoryIdentifier: 'personal_meeting_recording' },
+    skipDelivery: receiverTokens.length === 0,
+  });
+
+  await PersonalAppointment.updateOne(
+    { _id: appointment._id, startPromptSentAt: null },
+    { $set: { startPromptSentAt: now } },
+  );
+
+  return true;
+}
+
 async function reminderTick() {
   if (isTickRunning) return;
   isTickRunning = true;
@@ -126,22 +254,53 @@ async function reminderTick() {
     // Bound the scan to appointments whose reminder window can be active now.
     const from = new Date(now.getTime() - REMINDER_LOOKBACK_MINUTES * 60 * 1000).toISOString();
     const to = new Date(now.getTime() + MAX_REMINDER_HORIZON_MINUTES * 60 * 1000).toISOString();
+    const personalTo = new Date(now.getTime() + MAX_PERSONAL_SCAN_HORIZON_MINUTES * 60 * 1000);
 
-    const appointments = await Appointment.find({
-      status: { $in: ['pending', 'accepted'] },
-      date: { $gte: from, $lte: to },
-    })
-      .select('_id companyId senderId receiverId date status')
-      .sort({ date: 1 })
-      .limit(REMINDER_SCAN_LIMIT)
-      .lean();
+    const [appointments, personalAppointments, startPromptAppointments] = await Promise.all([
+      Appointment.find({
+        status: { $in: ['pending', 'accepted'] },
+        date: { $gte: from, $lte: to },
+      })
+        .select('_id companyId senderId receiverId date status')
+        .sort({ date: 1 })
+        .limit(REMINDER_SCAN_LIMIT)
+        .lean(),
+      PersonalAppointment.find({
+        status: 'planned',
+        reminderSentAt: null,
+        reminderMinutesBefore: { $gt: 0 },
+        startAt: { $gte: now, $lte: personalTo },
+      })
+        .select('_id userId title startAt status videoLink reminderMinutesBefore reminderSentAt')
+        .sort({ startAt: 1 })
+        .limit(PERSONAL_REMINDER_SCAN_LIMIT)
+        .lean(),
+      PersonalAppointment.find({
+        status: 'planned',
+        startPromptSentAt: null,
+        startAt: {
+          $gte: new Date(now.getTime() - TRIGGER_GRACE_MS),
+          $lte: now,
+        },
+      })
+        .select('_id userId title startAt status startPromptSentAt')
+        .sort({ startAt: 1 })
+        .limit(PERSONAL_REMINDER_SCAN_LIMIT)
+        .lean(),
+    ]);
 
-    if (!appointments.length) return;
+    if (!appointments.length && !personalAppointments.length && !startPromptAppointments.length) return;
 
     const userIds = new Set();
     appointments.forEach((a) => {
       if (a.senderId) userIds.add(String(a.senderId));
       if (a.receiverId) userIds.add(String(a.receiverId));
+    });
+    personalAppointments.forEach((a) => {
+      if (a.userId) userIds.add(String(a.userId));
+    });
+    startPromptAppointments.forEach((a) => {
+      if (a.userId) userIds.add(String(a.userId));
     });
 
     const users = await User.find({ _id: { $in: Array.from(userIds) } })
@@ -152,6 +311,12 @@ async function reminderTick() {
 
     for (const appointment of appointments) {
       await processAppointmentReminder(appointment, usersById, now);
+    }
+    for (const appointment of personalAppointments) {
+      await processPersonalAppointmentReminder(appointment, usersById, now);
+    }
+    for (const appointment of startPromptAppointments) {
+      await processPersonalAppointmentStartPrompt(appointment, usersById, now);
     }
   } catch (error) {
     console.error('Reminder tick error:', error.message);
@@ -179,4 +344,6 @@ module.exports = {
   startAppointmentReminderService,
   stopAppointmentReminderService,
   processAppointmentReminder,
+  processPersonalAppointmentReminder,
+  processPersonalAppointmentStartPrompt,
 };

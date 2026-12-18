@@ -26,7 +26,6 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Device from 'expo-device';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { shouldUseNativeVideo } from '../utils/nativeVideoSupport';
-import FallbackVideoPlayer from '../components/FallbackVideoPlayer';
 import { Swipeable } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -380,19 +379,8 @@ function BannerVideo({
 
   if (!uri) return null;
   if (!nativeVideoEnabled) {
-    if (!isActive) return <View style={style} pointerEvents="none" />;
-    return (
-      <FallbackVideoPlayer
-        uri={uri}
-        style={style}
-        contentFit={contentFit}
-        muted={muted}
-        looping={looping}
-        autoPlay={autoPlay}
-        controls={nativeControls}
-        isActive={isActive}
-      />
-    );
+    // Expo Go / iOS simulator: keep the Cloudinary poster visible instead of an empty black WebView.
+    return null;
   }
 
   return (
@@ -1852,6 +1840,29 @@ export default function HomeScreen() {
     action();
   };
 
+  const openAIHome = async () => {
+    setDrawerOpen(false);
+    try {
+      let companyId = '';
+      try {
+        const company = await getMyCompany();
+        companyId = String(company?._id || '').trim();
+      } catch (_) {
+        companyId = '';
+      }
+      if (!companyId) companyId = defaultCompanyIdFromContext;
+      if (!companyId) {
+        throw new Error(activeLanguage === 'fr' ? 'Aucune entreprise active pour GoOn AI.' : 'No active company for GoOn AI.');
+      }
+      navigation.navigate('AIHome', { companyId: String(companyId) });
+    } catch (error) {
+      Alert.alert(
+        'GoOn AI',
+        error?.response?.data?.error || error?.message || (activeLanguage === 'fr' ? 'Impossible d’ouvrir GoOn AI.' : 'Unable to open GoOn AI.'),
+      );
+    }
+  };
+
   const drawerMainItems = [
     { key: 'search', icon: '🔍', label: activeLanguage === 'fr' ? 'Recherche' : 'Search', onPress: () => openScreenFromDrawer('GlobalSearch', { mode: 'pro', companyId: defaultCompanyIdFromContext || '' }) },
     { key: 'support-center', icon: '🛟', label: activeLanguage === 'fr' ? 'Centre d’aide' : 'Help center', onPress: guardGuest(() => openScreenFromDrawer('SupportCenter', { audience: 'professional' })) },
@@ -1860,6 +1871,8 @@ export default function HomeScreen() {
     ...(isSuperAdmin ? [{ key: 'super-admin', icon: '🛡️', label: 'Super Admin', onPress: () => openScreenFromDrawer('SuperAdminCatalog') }] : []),
     ...(isSuperAdmin ? [{ key: 'support-admin', icon: '🎧', label: activeLanguage === 'fr' ? 'Administration Support' : 'Support administration', onPress: () => openScreenFromDrawer('SupportAdmin') }] : []),
     { key: 'dashboard', icon: '📊', label: t('drawerDashboard'), onPress: guardGuest(() => openScreenFromDrawer('AnalyticsDashboard')) },
+    { key: 'goon-ai', icon: '✨', label: 'GoOn AI', onPress: guardGuest(openAIHome) },
+    { key: 'personal-ai', icon: '🤖', label: activeLanguage === 'fr' ? 'Mon assistant IA' : 'My AI Assistant', onPress: guardGuest(() => openScreenFromDrawer('MyAIAssistant')) },
     { key: 'messages', icon: '💬', label: t('tabMessages'), onPress: guardGuest(openDrawerMessages) },
     {
       key: 'bookings',
